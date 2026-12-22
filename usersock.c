@@ -94,6 +94,10 @@ CUserSock_CloseAndDetachPlayer(CUserSock *this, CPlayer *player)
  *
  * MODIFIED: 0x91 goes to the custom HandlePacket_POSTLOGIN rather than
  * the binary's 0x0047E768, which the account-scoped login flow replaces.
+ *
+ * FIXED: a variable-length packet waits for the three bytes that hold its
+ * type and length. The binary reads the length with one byte in, from what
+ * an earlier packet left in the buffer.
  */
 uint16_t
 UserSock_DoHandlePacket(CUserSock *this)
@@ -258,6 +262,8 @@ seed_done:;
 		packetType = &buf[0];
 
 		if (PacketIsDynamicSize(buf)) {
+			if (this->curr < 3)
+				return 0;
 			memcpy(&g_PacketSize, &buf[1], 2);
 			result = ntohs_inplace(&g_PacketSize);
 		} else {
@@ -499,6 +505,9 @@ CUserSock_Delete(CUserSock *this)
  * Twofish/Blowfish/XOR decrypt, the four-byte login seed the binary
  * never consumes, and a per-connection packet size table in place of
  * the fixed global one.
+ *
+ * FIXED: waits for a variable-length packet's three header bytes, as
+ * UserSock_DoHandlePacket does.
  */
 int16_t
 CUserSock_Handle_Input(CUserSock *this)
@@ -555,6 +564,8 @@ CUserSock_Handle_Input(CUserSock *this)
 			buf = this->buf;
 			packetType = buf[0];
 			if (IsPacketDynamicSize2(packetType)) {
+				if (this->curr < 3)
+					return 0;
 				memcpy(&g_PacketSize, &buf[1], 2);
 				ntohs_inplace(&g_PacketSize);
 			} else {
