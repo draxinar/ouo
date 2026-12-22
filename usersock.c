@@ -79,8 +79,9 @@ CUserSock_CloseAndDetachPlayer(CUserSock *this, CPlayer *player)
  *
  * MODIFIED: seed consumption handles multi-client encryption (Blowfish,
  * Twofish, XOR auto-detect, GodClient plaintext) for clients >= 1.25.35
- * that send a 4-byte login seed. Packet type limit raised from 0xB6 to
- * 0xE3 for 1.26+ through 5.0.x.
+ * that send a 4-byte login seed. A game connection's seed is its relay
+ * key, which brings the ciphers and the account of the login connection.
+ * Packet type limit raised from 0xB6 to 0xE3 for 1.26+ through 5.0.x.
  *
  * MODIFIED: the size lookup reads this->packetTable, where the binary
  * reads the fixed table at 0x0061F138. The per-connection table is what
@@ -139,7 +140,7 @@ UserSock_DoHandlePacket(CUserSock *this)
 		{
 			PendingAuth *pa = PendingAuth_Find(seed);
 			if (pa) {
-				// Game connection - cipher config from login handoff.
+				// Game connection: account and cipher config from login handoff.
 				if (pa->gameCipher == GAME_BF_TF && this->curr <= 4)
 					return 0;
 				this->packetTable = pa->packetTable;
@@ -215,6 +216,7 @@ UserSock_DoHandlePacket(CUserSock *this)
 					}
 					break;
 				}
+				this->account = pa->account;
 				PendingAuth_Remove(seed);
 			} else if (g_AutoDetect) {
 				if (this->curr <= 4)
@@ -412,6 +414,7 @@ CUserSock_Constructor(CUserSock *this, int s, int addr)
 	this->detectedGodClient = 0;
 	this->clientVersion[0] = '\0';
 	this->account = NULL;
+	this->relayKey = 0;
 
 	// Copy global cipher constants to per-connection fields.
 	// In auto-detect mode, these stay zero until AutoDetectXorKeys

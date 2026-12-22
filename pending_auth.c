@@ -1,59 +1,73 @@
 /*
- * PendingAuth - nonce-keyed table for login-to-game cipher handoff.
+ * PendingAuth - nonce-keyed table for the login-to-game handoff.
  *
- * When a client picks a shard in BRITANNIA_SELECT, the cipher context
- * is parked here under a random nonce; the client presents the nonce
- * on the new game connection to retrieve it, avoiding the races that
- * the binary's globals would have had under concurrent logins.
+ * When a client picks a shard in BRITANNIA_SELECT, its account and the
+ * cipher context are parked here under a random nonce. The client
+ * presents the nonce on the new game connection to retrieve them,
+ * avoiding the races that the binary's globals would have had under
+ * concurrent logins.
  *
  * CUSTOM - no binary equivalent.
  */
 
 #include <fcntl.h>
 #include <stdint.h>
-#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
 
 #include "pending_auth.h"
 
-#define MAX_PENDING 16
+#define MAX_PENDING 256
 #define EXPIRY_SECS 30
 
 // Custom - nonce-keyed pending authentication slots
 static PendingAuth pending[MAX_PENDING];
 
+/*
+ * Custom - generateNonce
+ *
+ * Returns a random nonce that no pending entry has, or 0 when the system
+ * has no random bytes to give: whoever guesses a nonce gets the account.
+ */
 static uint32_t
 generateNonce(void)
 {
-	uint32_t nonce = 0;
-	int fd = open("/dev/urandom", O_RDONLY);
-	if (fd >= 0) {
-		read(fd, &nonce, 4);
-		close(fd);
-	} else {
-		nonce = (uint32_t)rand();
-	}
-	// Avoid zero - a zero seed means "no seed" in the client protocol.
-	if (nonce == 0)
-		nonce = 1;
+	uint32_t nonce;
+	int fd;
+
+	fd = open("/dev/urandom", O_RDONLY);
+	if (fd < 0)
+		return 0;
+	do {
+		if (read(fd, &nonce, sizeof(nonce)) != sizeof(nonce)) {
+			nonce = 0;
+			break;
+		}
+	} while (nonce == 0 || PendingAuth_Find(nonce) != NULL);
+	close(fd);
 	return nonce;
 }
 
 /*
  * Custom - PendingAuth_Create
  *
- * Allocate a pending auth entry with the given cipher config.
- * Returns the random nonce to send in USER_SERVER (0x8C).
+ * Allocate a pending auth entry with the given account and cipher config.
+ * Returns the random nonce to send in USER_SERVER (0x8C), or 0 when
+ * generateNonce has none.
  */
 uint32_t
-PendingAuth_Create(int gameCipher, int bfIndex, uint16_t *packetTable, int xorVersion, int clientEnum)
+PendingAuth_Create(CAccount *account, int gameCipher, int bfIndex, uint16_t *packetTable, int xorVersion, int clientEnum)
 {
 	int i;
+	uint32_t nonce;
 	PendingAuth *pa;
 
 	PendingAuth_ExpireStale();
+
+	nonce = generateNonce();
+	if (nonce == 0)
+		return 0;
 
 	// Find a free slot (nonce == 0 means empty).
 	for (i = 0; i < MAX_PENDING; i++) {
@@ -71,7 +85,8 @@ PendingAuth_Create(int gameCipher, int bfIndex, uint16_t *packetTable, int xorVe
 	}
 
 	pa = &pending[i];
-	pa->nonce = generateNonce();
+	pa->nonce = nonce;
+	pa->account = account;
 	pa->gameCipher = gameCipher;
 	pa->bfIndex = bfIndex;
 	pa->packetTable = packetTable;
@@ -79,13 +94,14 @@ PendingAuth_Create(int gameCipher, int bfIndex, uint16_t *packetTable, int xorVe
 	pa->clientEnum = clientEnum;
 	pa->created = time(NULL);
 
-	return pa->nonce;
+	return nonce;
 }
 
 /*
  * Custom - PendingAuth_Find
  *
- * Look up a pending auth entry by nonce. Returns NULL if not found.
+ * Look up a pending auth entry by nonce. Returns NULL if not found or
+ * older than EXPIRY_SECS.
  */
 PendingAuth *
 PendingAuth_Find(uint32_t nonce)
@@ -94,6 +110,7 @@ PendingAuth_Find(uint32_t nonce)
 
 	if (nonce == 0)
 		return NULL;
+	PendingAuth_ExpireStale();
 	for (i = 0; i < MAX_PENDING; i++) {
 		if (pending[i].nonce == nonce)
 			return &pending[i];

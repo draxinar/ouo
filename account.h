@@ -57,6 +57,7 @@ CAccount *Account_FindByNum(uint32_t accountNum);
 CAccount *Account_FindByChatName(const char *chatName);
 void Account_SetChatName(CAccount *acct, const char *chatName);
 int Account_CheckPassword(CAccount *acct, const char *password);
+CAccount *Account_Authenticate(const char *login, const char *password);
 CAccount *Account_Create(const char *login, const char *password);
 CAccount *Account_FindOrCreate(const char *login, const char *password);
 int Account_Count(void);

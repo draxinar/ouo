@@ -390,6 +390,23 @@ Account_CheckPassword(CAccount *acct, const char *password)
 }
 
 /*
+ * Custom - Account_Authenticate
+ *
+ * Returns the account of a login name, or NULL when there is none, it is
+ * banned or the password is wrong.
+ */
+CAccount *
+Account_Authenticate(const char *login, const char *password)
+{
+	CAccount *acct;
+
+	acct = Account_FindByLogin(login);
+	if (acct == NULL || (acct->flags & ACCT_BANNED) != 0 || !Account_CheckPassword(acct, password))
+		return NULL;
+	return acct;
+}
+
+/*
  * Custom - Account_Create
  */
 CAccount *
@@ -490,21 +507,12 @@ Account_ValidatePassword(const char *password)
 CAccount *
 Account_FindOrCreate(const char *login, const char *password)
 {
-	CAccount *acct;
-
 	if (!Account_ValidateLogin(login) || !Account_ValidatePassword(password))
 		return NULL;
 
-	acct = Account_FindByLogin(login);
-	if (acct == NULL)
+	if (Account_FindByLogin(login) == NULL)
 		return Account_Create(login, password);
-
-	if (acct->flags & ACCT_BANNED)
-		return NULL;
-	if (!Account_CheckPassword(acct, password))
-		return NULL;
-
-	return acct;
+	return Account_Authenticate(login, password);
 }
 
 /*

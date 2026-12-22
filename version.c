@@ -295,11 +295,11 @@ AutoDetectPolynomial(CUserSock *this, uint32_t seed, uint8_t *encrypted, int len
  * connection (all encryption patched out).
  *
  * Two valid plaintext patterns:
- *   0x80 (ACCT_LOGIN_REQ): standard UI login flow.
+ *   0x80 (ACCT_LOGIN_REQ): login connection.
  *     Bytes 1-30 = account name (printable ASCII or null).
- *   0x91 (POSTLOGIN): direct .con command or game connection.
+ *   0x91 (POSTLOGIN): game connection without a relay key.
  *     Bytes 1-4 = encryption key (any value).
- *     Bytes 5-34 = character name (printable ASCII or null).
+ *     Bytes 5-34 = account name (printable ASCII or null).
  *
  * Returns 1 if plaintext detected, 0 otherwise.
  */

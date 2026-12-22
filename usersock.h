@@ -46,6 +46,7 @@ struct CUserSock {
 	uint16_t *packetTable;       // proto-specific packet sizes
 	char clientVersion[24];      // version string from 0xBD
 	CAccount *account;
+	uint32_t relayKey;           // key this login connection got in 0x8C, or 0
 	uint8_t serverAddr[4];       // relay IP advertised to this connection
 };
 

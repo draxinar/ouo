@@ -1829,7 +1829,7 @@ HandlePacket_ACCT_LOGIN_REQ_original(CUserSock *this, uint8_t *buf)
  * Custom - HandlePacket_ACCT_LOGIN_REQ
  *
  * The packet table's entry for account login. The demo binary handled it
- * in one function, sending ACCT_LOGIN_OK (0x86) with the character list
+ * in one function, sending ACCT_LOGIN_OK (0x81) with the character list
  * directly on the login connection; that body is
  * HandlePacket_ACCT_LOGIN_REQ_original, which this dispatches to for demo
  * clients. Clients from 1.25.30+ handle BRITANNIA_LIST (0xA8) instead.
@@ -6025,7 +6025,8 @@ HandlePacket_MOBNAME(CPlayer *this, uint8_t *buf)
  * MODIFIED: binary is a stub (reads and discards one Word). We perform
  * a multi-client encryption dispatch, sending a USER_SERVER packet and
  * configuring game-connection encryption based on the detected client
- * version.
+ * version. The packet's relay key gives the game connection the account
+ * that logged in here, so a connection without one gets no answer.
  */
 void
 HandlePacket_BRITANNIA_SELECT(CUserSock *this, uint8_t *buf)
@@ -6033,7 +6034,6 @@ HandlePacket_BRITANNIA_SELECT(CUserSock *this, uint8_t *buf)
 	uint8_t obuf[bufSize];
 	uint32_t off;
 	uint16_t v;
-	uint32_t nonce;
 	uint16_t port;
 	int gc;
 	int bfIdx;
@@ -6047,6 +6047,11 @@ HandlePacket_BRITANNIA_SELECT(CUserSock *this, uint8_t *buf)
 
 	off = 0;
 	GetWord(buf, &off, &v);
+
+	if (this->account == NULL) {
+		Log_Auth(this->addr, "rejected a shard selection (not authenticated)");
+		return;
+	}
 
 	gc = GAME_NONE;
 	bfIdx = 0;
@@ -6080,8 +6085,14 @@ HandlePacket_BRITANNIA_SELECT(CUserSock *this, uint8_t *buf)
 		}
 	}
 
-	nonce = PendingAuth_Create(gc, bfIdx, pktTable, xorVer, clientEnum);
-	PacketManager_MakePacket_USER_SERVER(&obuf[0], v, port, nonce, this->serverAddr);
+	// A connection has one key at most: the latest.
+	PendingAuth_Remove(this->relayKey);
+	this->relayKey = PendingAuth_Create(this->account, gc, bfIdx, pktTable, xorVer, clientEnum);
+	if (this->relayKey == 0) {
+		Log_Auth(this->addr, "no relay key for '%s' (/dev/urandom failed)", this->account->login);
+		return;
+	}
+	PacketManager_MakePacket_USER_SERVER(&obuf[0], v, port, this->relayKey, this->serverAddr);
 	Socket_Copy_To_CSocketBuffer(&this->socket, &obuf[0], -1);
 }
 
@@ -9496,7 +9507,9 @@ DeadDoubleClick(CPlayer *this, CItem *entity)
  *
  * Enables Huffman compression, sends character list. The client
  * responds with PRELOGIN (0x5D) to select a character or LOGIN (0x00)
- * to create one.
+ * to create one. A name other than the account's gets LOGIN_REJECT, whose
+ * code 6 the client shows as "An error has occurred in the synchronization
+ * between the login servers and this world."
  *
  * FEATURES (0xB9) is only sent for clients >= 1.25.35 - the packet
  * does not exist in client 1.25.32's packet table (ends at 0xB2).
@@ -9506,18 +9519,16 @@ HandlePacket_POSTLOGIN(CUserSock *this, uint8_t *buf)
 {
 	uint8_t obuf[bufSize];
 	uint32_t off;
-	char *characterName;
-	char *characterPassword;
+	char *login;
+	char *password;
 	uint32_t encryptionKey;
 
 	memset(obuf, 0, sizeof(obuf));
 
-	USED(this);
-
 	off = 0;
 	GetDWord(buf, &off, &encryptionKey);
-	GetString(buf, &off, &characterName, 30);
-	GetString(buf, &off, &characterPassword, 30);
+	GetString(buf, &off, &login, 30);
+	GetString(buf, &off, &password, 30);
 
 	USED(encryptionKey);
 
@@ -9528,24 +9539,25 @@ HandlePacket_POSTLOGIN(CUserSock *this, uint8_t *buf)
 	memset(characterNames, 0, sizeof(characterNames));
 	memset(characterPasswords, 0, sizeof(characterPasswords));
 
-	// Custom: account lookup. The client already authenticated via 0x80
-	// on the login connection. The game connection (0x91) sends the
-	// account name but NOT the password - the relay key from 0x8C
-	// provides implicit authentication.
-	CAccount *acct = Account_FindByLogin(characterName);
-	if (acct == NULL) {
-		// 1.25.30 does not Huffman-decompress game connection data.
-		if (Version_GetConnVer(this, CLIENT_12600) > CLIENT_12530)
-			this->socket.comp = 1;
-		if (Version_GetConnVer(this, CLIENT_12600) >= CLIENT_12535) {
-			PacketManager_MakePacket_FEATURES(obuf);
-			Socket_Copy_To_CSocketBuffer(&this->socket, &obuf[0], -1);
-		}
-		PacketManager_MakePacket_CITIES_AND_CHARS(obuf, &characterNames[0], &characterPasswords[0]);
+	// 1.25.30 does not Huffman-decompress game connection data.
+	if (Version_GetConnVer(this, CLIENT_12600) > CLIENT_12530)
+		this->socket.comp = 1;
+
+	// Custom: the relay key gave the game connection the account that
+	// logged in, and a client at the server's own address plays on its
+	// login connection. The name has to be that account's. 0x80 checked
+	// its password, so this one counts on a connection without an account
+	// alone.
+	if (this->account == NULL)
+		this->account = Account_Authenticate(login, password);
+	if (this->account == NULL || strcasecmp(this->account->login, login) != 0) {
+		Log_Auth(this->addr, "failed game login for '%s'", login);
+		PacketManager_MakePacket_LOGIN_REJECT(obuf, 0x06);
 		Socket_Copy_To_CSocketBuffer(&this->socket, &obuf[0], -1);
 		return;
 	}
-	this->account = acct;
+	// A login connection that plays on needs its key no more.
+	PendingAuth_Remove(this->relayKey);
 
 	numCharacters = 0;
 	{
@@ -9553,7 +9565,7 @@ HandlePacket_POSTLOGIN(CUserSock *this, uint8_t *buf)
 		char typeFlag = '\x01';
 		uint32_t i, count;
 		CVector_Constructor(&charVec, &typeFlag);
-		CPlayerList_CollectByAccountIDSorted(&charVec, acct->accountNum);
+		CPlayerList_CollectByAccountIDSorted(&charVec, this->account->accountNum);
 		count = CVector_GetCount(&charVec);
 		for (i = 0; i < count && numCharacters < 5; i++) {
 			CPlayer *p = (CPlayer *)((uintptr_t *)charVec.begin)[i];
@@ -9567,10 +9579,6 @@ HandlePacket_POSTLOGIN(CUserSock *this, uint8_t *buf)
 		}
 		CVector_Destructor(&charVec);
 	}
-
-	// 1.25.30 does not Huffman-decompress game connection data.
-	if (Version_GetConnVer(this, CLIENT_12600) > CLIENT_12530)
-		this->socket.comp = 1;
 
 	if (Version_GetConnVer(this, CLIENT_12600) >= CLIENT_12535) {
 		PacketManager_MakePacket_FEATURES(obuf);
