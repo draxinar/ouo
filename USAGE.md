@@ -81,10 +81,12 @@ Accounts are stored in `../.rundir/access.list`, one line per account:
 login salt_hex:hash_hex accountNum flags plevel
 ```
 
+The login may hold spaces: it ends before the first field with a colon. A chat nickname may follow the `plevel`.
+
 Accounts auto-create on first login, so to promote a user:
 
 1. Have them log in once with the client to create the entry.
-2. Edit the account's last two columns (both decimal).
+2. Edit the account's `flags` and `plevel` (both decimal).
 
    `flags` is a bitmask - add values to combine (e.g. `3` = banned + godmode):
 

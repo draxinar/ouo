@@ -28,6 +28,7 @@ static void generateSalt(uint8_t *salt);
 static void computePassHash(const uint8_t *salt, const char *password, uint8_t *out);
 static void hexEncode(const uint8_t *data, int len, char *out);
 static int hexDecode(const char *hex, uint8_t *out, int len);
+static char *splitLogin(char *line, char login[31]);
 static void copyChatName(char *dst, const char *src);
 static void appendLogAddress(char *buf, size_t bufSize, int formattedLen, uint32_t addr);
 
@@ -100,6 +101,39 @@ hexDecode(const char *hex, uint8_t *out, int len)
 }
 
 /*
+ * Custom - splitLogin
+ *
+ * Copies the login name that starts an access.list line into login, and
+ * returns the rest of the line, from the credential on, or NULL when no
+ * name fits. A name may contain spaces but no colon, so the credential is
+ * the field with the line's first colon. A line without a colon has a bad
+ * credential, and its name is the first field.
+ */
+static char *
+splitLogin(char *line, char login[31])
+{
+	char *credential, *end;
+
+	while (*line == ' ' || *line == '\t')
+		line++;
+	credential = strchr(line, ':');
+	if (credential != NULL) {
+		while (credential > line && credential[-1] != ' ' && credential[-1] != '\t')
+			credential--;
+	} else {
+		credential = line + strcspn(line, " \t");
+	}
+	end = credential;
+	while (end > line && (end[-1] == ' ' || end[-1] == '\t'))
+		end--;
+	if (end == line || end - line > 30)
+		return NULL;
+	memcpy(login, line, end - line);
+	login[end - line] = '\0';
+	return credential;
+}
+
+/*
  * Custom - copyChatName
  *
  * Copies the optional trailing chat-name field of an access.list line into
@@ -155,7 +189,8 @@ Account_LoadAll(void)
 
 	while (fgets(line, sizeof(line), fp) != NULL) {
 		int consumed = 0;
-		if (sscanf(line, "%30s %127s %u %u %u%n", login, credential, &accountNum, &flags, &plevel, &consumed) != 5)
+		char *rest = splitLogin(line, login);
+		if (rest == NULL || sscanf(rest, "%127s %u %u %u%n", credential, &accountNum, &flags, &plevel, &consumed) != 4)
 			continue;
 
 		CAccount *acct = malloc(sizeof(CAccount));
@@ -164,7 +199,7 @@ Account_LoadAll(void)
 		acct->accountNum = accountNum;
 		acct->flags = flags;
 		acct->plevel = (uint8_t)plevel;
-		copyChatName(acct->chatName, line + consumed);
+		copyChatName(acct->chatName, rest + consumed);
 
 		char *colon = strchr(credential, ':');
 		if (colon != NULL && colon - credential == 16 && strlen(colon + 1) == 64) {
@@ -250,14 +285,15 @@ Account_ReloadAll(void)
 
 	while (fgets(line, sizeof(line), fp) != NULL) {
 		int consumed = 0;
-		if (sscanf(line, "%30s %127s %u %u %u%n", login, credential, &accountNum, &flags, &plevel, &consumed) != 5)
+		char *rest = splitLogin(line, login);
+		if (rest == NULL || sscanf(rest, "%127s %u %u %u%n", credential, &accountNum, &flags, &plevel, &consumed) != 4)
 			continue;
 
 		CAccount *acct = Account_FindByLogin(login);
 		if (acct != NULL) {
 			acct->flags = flags;
 			acct->plevel = (uint8_t)plevel;
-			copyChatName(acct->chatName, line + consumed);
+			copyChatName(acct->chatName, rest + consumed);
 			char *colon = strchr(credential, ':');
 			if (colon != NULL && colon - credential == 16 && strlen(colon + 1) == 64) {
 				hexDecode(credential, acct->salt, 8);
@@ -274,7 +310,7 @@ Account_ReloadAll(void)
 			acct->accountNum = accountNum;
 			acct->flags = flags;
 			acct->plevel = (uint8_t)plevel;
-			copyChatName(acct->chatName, line + consumed);
+			copyChatName(acct->chatName, rest + consumed);
 			hexDecode(credential, acct->salt, 8);
 			hexDecode(colon + 1, acct->passHash, 32);
 
