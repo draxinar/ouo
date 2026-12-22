@@ -198,7 +198,7 @@ Server_Loop(void)
 	CListenSocket *listenSocket;
 	uint32_t lastPeriodicTime, lastTickTime, now;
 	uint32_t beforeTick, afterTick;
-	int i;
+	int i, loaded;
 
 	g_GameTick = GetTickCount_UO();
 
@@ -253,6 +253,9 @@ Server_Loop(void)
 	// 0x004681B3: ShowWindow(hwnd, SW_HIDE)    - Win32-only. CUSTOM: skipped.
 	// 0x004681C2: GetDlgItem(hwnd, 2) and, when it resolves, a second
 	// ShowWindow(SW_HIDE)                      - Win32-only. CUSTOM: skipped.
+
+	// CUSTOM: the loaders stop short when g_shutdown is set.
+	loaded = !g_shutdown;
 
 	while (!g_shutdown) {
 		// 0x004681F2: ClientWindowPoll(&localBuf), which sets the
@@ -321,10 +324,12 @@ Server_Loop(void)
 
 	// CUSTOM: world-state persistence (binary has no disk-save path).
 	Watchdog_Shutdown();
-	SaveDynamic0();
-	Account_SaveAll();
-	// CUSTOM (FEAT_CLOSED_ECONOMY): final bank snapshot on clean exit.
-	SaveAll_ResBank();
+	if (loaded) {
+		SaveDynamic0();
+		Account_SaveAll();
+		// CUSTOM (FEAT_CLOSED_ECONOMY): final bank snapshot on clean exit.
+		SaveAll_ResBank();
+	}
 
 	// The binary's ContainerHandle::ShutdownAll runs after the return, in
 	// the destructor of g_Config (0x004683CF). The logouts of the players
