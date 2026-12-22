@@ -57,7 +57,7 @@ static void DropItemAtMobLocation(CItem *item, CLocation *mobLoc);
 static CCorpse *FindCorpseBySerial(uint32_t serial);
 static int CalcDecayChance(int totalWeight); // 0x00471EAE
 static uint16_t CMobile_GetMountBodyType(CMobile *mount); // 0x00472C4C
-static void DecaySkill(CMobile *mob, int8_t skillId, int delta); // 0x00473511
+static void DecaySkill(CMobile *mob, int8_t skillId, int delta, uint8_t *decayed); // 0x00473511
 static int VendorStock_GetResourceRatio(CItem *item); // 0x004C3930
 static void VendorStock_RemoveResources(CItem *item, int resourceParam, CLocation *vendorLoc); // 0x004C393D
 static void CMobile_VendorStock_Buy(CMobile *vendor, CItem *item, int buyCount, int resourceParam, int *goldPtr); // 0x004C39F9
@@ -5106,12 +5106,17 @@ CMobile_CalcTotalSkillWeight(CMobile *mob)
 /*
  * 0x00473511 - CMobile::DecaySkill
  *
- * Drains the skill-weight budget by delta; if the budget can't cover
- * it, time-weighted-randomly picks another skill to decay and credits
- * its freed weight back. Skill-lock feature excludes Up/Locked skills.
+ * Drains the skill-weight budget by delta. If the budget can't cover it,
+ * time-weighted-randomly picks another skill to decay and credits its
+ * freed weight back. Without another skill to pick, the gained skill
+ * itself decays. Skill-lock feature excludes Up/Locked skills.
+ *
+ * MODIFIED: sets the entry of the decayed skill in decayed, for the caller
+ * to send its update. The binary decays through AddToSkill, which sends an
+ * update, and sends another.
  */
 static void
-DecaySkill(CMobile *mob, int8_t skillId, int delta)
+DecaySkill(CMobile *mob, int8_t skillId, int delta, uint8_t *decayed)
 {
 	CVector candidates;
 	char typeFlag = 0;
@@ -5156,10 +5161,10 @@ DecaySkill(CMobile *mob, int8_t skillId, int delta)
 	if (numCandidates == 0) {
 		// No candidates - decay the gained skill itself
 		if (CMobile_GetBaseSkill(mob, skillId) >= delta)
-			CMobile_AddToSkill(mob, skillId, -delta);
+			mob->skills[skillId] -= (uint16_t)delta;
 		else
 			CMobile_SetSkill(mob, skillId, 0);
-		CSkillManager_SendSkillUpdate(mob, skillId);
+		decayed[skillId] = 1;
 		CVector_Destructor(&candidates);
 		return;
 	}
@@ -5184,14 +5189,14 @@ DecaySkill(CMobile *mob, int8_t skillId, int delta)
 	chosenSkillId = (int)*(uintptr_t *)CVector_At(&candidates, (uint32_t)i);
 
 	CMobile_GetBaseSkill(mob, (int8_t)chosenSkillId);
-	CMobile_AddToSkill(mob, (int8_t)chosenSkillId, -delta);
+	mob->skills[chosenSkillId] -= (uint16_t)delta;
+	decayed[chosenSkillId] = 1;
 
 	def = CSkillManager_GetSkillEntry(&g_SkillManager, chosenSkillId);
 	weightDelta = def->skillWeight - delta;
 	if (weightDelta > 0)
 		mob->skillWeightBudget += (uint32_t)weightDelta;
 
-	CSkillManager_SendSkillUpdate(mob, (int8_t)chosenSkillId);
 	CVector_Destructor(&candidates);
 }
 
@@ -5201,35 +5206,43 @@ DecaySkill(CMobile *mob, int8_t skillId, int delta)
  * Runs weight-based skill decay after a gain: players above the 7000
  * cap decay excess weight deterministically; everyone else rolls the
  * probabilistic decay curve.
+ *
+ * FIXED: sends one update for each skill that decayed. The binary sends
+ * two for each point: 82,000 packets at one gain of a character with 48
+ * skills at 100.0.
  */
 void
 CMobile_NotifySkillGain(CMobile *mob, int8_t skillId, int actualGain)
 {
+	uint8_t decayed[MAX_SKILLS] = { 0 };
 	int totalWeight;
 	int isPlayer;
+	int i;
 
 	totalWeight = CMobile_CalcTotalSkillWeight(mob);
 	isPlayer = VT_IsPlayer((CItem *)mob);
 
-	// Player path - deterministic excess decay
 	if (isPlayer && totalWeight > 7000) {
+		// Player path: deterministic excess decay
 		int excess = totalWeight - 7000;
+
 		while (excess > 0) {
-			DecaySkill(mob, skillId, -1);
+			DecaySkill(mob, skillId, -1, decayed);
 			excess--;
 		}
-		return;
+	} else if (actualGain > 0) {
+		// Probabilistic decay path (players under 7000, all NPCs)
+		int decayChance = CalcDecayChance(totalWeight);
+
+		for (i = 0; i < actualGain; i++) {
+			if (GetRandom(1000) < decayChance)
+				DecaySkill(mob, skillId, -1, decayed);
+		}
 	}
 
-	// Probabilistic decay path (players under 7000, all NPCs)
-	if (actualGain > 0) {
-		int decayChance = CalcDecayChance(totalWeight);
-		int j;
-
-		for (j = 0; j < actualGain; j++) {
-			if (GetRandom(1000) < decayChance)
-				DecaySkill(mob, skillId, -1);
-		}
+	for (i = 0; i < MAX_SKILLS; i++) {
+		if (decayed[i])
+			CSkillManager_SendSkillUpdate(mob, (int8_t)i);
 	}
 }
 
