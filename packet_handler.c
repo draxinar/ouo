@@ -1519,6 +1519,10 @@ BroadcastToRangeWithLOS(uint8_t *buf, CLocation *loc, int maxCount, int range)
  * check and the five-character-per-account limit are custom. The fixed
  * name and password fields are copied into terminated buffers before
  * use, since the packet fields carry no guaranteed terminator.
+ *
+ * FIXED: a connection keeps the character it plays. The binary gives it
+ * the new one, and the first goes on pointing at the connection after it
+ * has closed and is freed.
  */
 void
 HandlePacket_LOGIN(CUserSock *this, uint8_t *buf)
@@ -1554,6 +1558,11 @@ HandlePacket_LOGIN(CUserSock *this, uint8_t *buf)
 		Log_Game(this->addr, "rejected (not authenticated)");
 		PacketManager_MakePacket_LOGIN_REJECT(&obuf[0], 0x02);
 		Socket_Copy_To_CSocketBuffer(&this->socket, &obuf[0], -1);
+		return;
+	}
+
+	if (this->player != NULL) {
+		Log_Game(this->addr, "'%s' character create ignored (already in the world)", this->account->login);
 		return;
 	}
 
@@ -1667,6 +1676,8 @@ HandlePacket_POSTLOGIN_UserSock(CUserSock *this)
  * MODIFIED: the connection must be authenticated first, and the character
  * is selected by slot index within the account rather than by the binary's
  * global name lookup. Both belong to the custom account system.
+ *
+ * FIXED: a connection keeps the character it plays, as in HandlePacket_LOGIN.
  */
 void
 HandlePacket_PRELOGIN(CUserSock *this, uint8_t *buf)
@@ -1685,6 +1696,11 @@ HandlePacket_PRELOGIN(CUserSock *this, uint8_t *buf)
 		Log_Game(this->addr, "rejected (not authenticated)");
 		PacketManager_MakePacket_LOGIN_REJECT(&obuf[0], 0x00);
 		Socket_Copy_To_CSocketBuffer(&this->socket, &obuf[0], -1);
+		return;
+	}
+
+	if (this->player != NULL) {
+		Log_Game(this->addr, "'%s' character select ignored (already in the world)", this->account->login);
 		return;
 	}
 
