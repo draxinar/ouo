@@ -56,6 +56,7 @@
 static void StaticInit_WeaponManager(void); // 0x00467BC6
 static void freeWorld(void);
 static void shutdown_handler(int sig);
+static void onSignal(int sig, void (*handler)(int));
 
 static void parseargs(int argc, char **argv);
 
@@ -201,8 +202,8 @@ Server_Loop(void)
 
 	g_GameTick = GetTickCount_UO();
 
-	signal(SIGTERM, shutdown_handler);
-	signal(SIGINT, shutdown_handler);
+	onSignal(SIGTERM, shutdown_handler);
+	onSignal(SIGINT, shutdown_handler);
 
 	Noop_47DF20("startup");
 
@@ -508,6 +509,23 @@ reload_handler(int sig)
 }
 
 /*
+ * Custom - onSignal
+ *
+ * Installs a signal handler that stays. signal(3) in a C99 build drops it
+ * at the first signal, and the second would kill the server.
+ */
+static void
+onSignal(int sig, void (*handler)(int))
+{
+	struct sigaction sa;
+
+	memset(&sa, 0, sizeof(sa));
+	sa.sa_handler = handler;
+	sa.sa_flags = SA_RESTART;
+	sigaction(sig, &sa, NULL);
+}
+
+/*
  * Custom - Server_Init
  *
  * Linux surrogate for MSVC's _initterm(_xc_a, _xc_z), which runs the 128
@@ -524,7 +542,7 @@ Server_Init(void)
 {
 	// CUSTOM: Linux-only signal setup.
 	signal(SIGPIPE, SIG_IGN);
-	signal(SIGHUP, reload_handler);
+	onSignal(SIGHUP, reload_handler);
 
 	// CUSTOM: Linux needs explicit vtable init (binary uses MSVC C++ vtables).
 	VT_Init();

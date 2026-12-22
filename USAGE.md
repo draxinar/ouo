@@ -107,10 +107,10 @@ Accounts auto-create on first login, so to promote a user:
 3. Reload the server without dropping players:
 
 ```
-$ sudo kill -HUP $(pgrep ouo)
+$ sudo kill -HUP $(pgrep -o ouo)
 ```
 
-or restart it.
+Do so at once: the server writes the file at every new account or chat nickname, every 17 minutes and when it stops, and an edit that it has not read is lost. To edit the file at leisure, stop the server first.
 
 `plevel` and `flags` are applied in `Player_Login` and cleared on logout, so they affect every character on the account on every login. Already-connected users must disconnect and reconnect for a change to take effect.
 
