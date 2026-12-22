@@ -29,6 +29,7 @@ static void computePassHash(const uint8_t *salt, const char *password, uint8_t *
 static void hexEncode(const uint8_t *data, int len, char *out);
 static int hexDecode(const char *hex, uint8_t *out, int len);
 static char *splitLogin(char *line, char login[31]);
+static void skipLine(const char *login, const char *why);
 static void copyChatName(char *dst, const char *src);
 static void appendLogAddress(char *buf, size_t bufSize, int formattedLen, uint32_t addr);
 
@@ -134,6 +135,20 @@ splitLogin(char *line, char login[31])
 }
 
 /*
+ * Custom - skipLine
+ *
+ * Logs an access.list line that the loaders drop.
+ */
+static void
+skipLine(const char *login, const char *why)
+{
+	char buf[128];
+
+	snprintf(buf, sizeof(buf), "skipping '%s' (%s)", login, why);
+	EventLogger_Log(&g_EventLogger, 0, 0, 0, "", "account", "misc", buf);
+}
+
+/*
  * Custom - copyChatName
  *
  * Copies the optional trailing chat-name field of an access.list line into
@@ -193,35 +208,37 @@ Account_LoadAll(void)
 		if (rest == NULL || sscanf(rest, "%127s %u %u %u%n", credential, &accountNum, &flags, &plevel, &consumed) != 4)
 			continue;
 
-		CAccount *acct = malloc(sizeof(CAccount));
-		strncpy(acct->login, login, 30);
-		acct->login[30] = '\0';
+		char *colon = strchr(credential, ':');
+		if (colon == NULL || colon - credential != 16 || strlen(colon + 1) != 64) {
+			skipLine(login, "bad credential format");
+			continue;
+		}
+
+		// An older server made another account, with a higher number,
+		// at every login of a 30-character name: keep the lowest.
+		CAccount *acct = Account_FindByLogin(login);
+		if (acct != NULL) {
+			skipLine(login, "second account of that name");
+			if (accountNum > acct->accountNum)
+				continue;
+		} else {
+			acct = malloc(sizeof(CAccount));
+			strncpy(acct->login, login, 30);
+			acct->login[30] = '\0';
+			uint32_t bucket = hashLogin(acct->login);
+			acct->next = accountHash[bucket];
+			accountHash[bucket] = acct;
+			count++;
+		}
 		acct->accountNum = accountNum;
 		acct->flags = flags;
 		acct->plevel = (uint8_t)plevel;
 		copyChatName(acct->chatName, rest + consumed);
-
-		char *colon = strchr(credential, ':');
-		if (colon != NULL && colon - credential == 16 && strlen(colon + 1) == 64) {
-			hexDecode(credential, acct->salt, 8);
-			hexDecode(colon + 1, acct->passHash, 32);
-		} else {
-			{
-				char buf[128];
-				snprintf(buf, sizeof(buf), "skipping '%s' (bad credential format)", login);
-				EventLogger_Log(&g_EventLogger, 0, 0, 0, "", "account", "misc", buf);
-			}
-			free(acct);
-			continue;
-		}
-
-		uint32_t bucket = hashLogin(acct->login);
-		acct->next = accountHash[bucket];
-		accountHash[bucket] = acct;
+		hexDecode(credential, acct->salt, 8);
+		hexDecode(colon + 1, acct->passHash, 32);
 
 		if (accountNum >= nextAccountNum)
 			nextAccountNum = accountNum + 1;
-		count++;
 	}
 
 	fclose(fp);
@@ -290,6 +307,10 @@ Account_ReloadAll(void)
 			continue;
 
 		CAccount *acct = Account_FindByLogin(login);
+		if (acct != NULL && acct->accountNum != accountNum) {
+			skipLine(login, "another account number");
+			continue;
+		}
 		if (acct != NULL) {
 			acct->flags = flags;
 			acct->plevel = (uint8_t)plevel;

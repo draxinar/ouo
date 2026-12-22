@@ -101,6 +101,8 @@ void OpenPaperdoll(CPlayer *player, uint32_t playerSerial, CItem *target); // 0x
 static void OpenSpellbook(CPlayer *player, uint32_t playerSerial, CItem *spellbook); // 0x004DC511
 static void DoDoubleClick(CPlayer *this, uint32_t playerSerial, CLocation *playerLoc, CItem *entity, int isPaperdoll); // 0x004DC611
 static void DeadDoubleClick(CPlayer *this, CItem *entity); // 0x004DCD62
+static void GetAccountString(uint8_t *buf, uint32_t *off, char str[31]);
+static CAccount *loginAccount(uint8_t *buf, char login[31]);
 static uint16_t LightToggleLookup(uint16_t graphic);
 static int CItem_GetSortKey(CItem *ent); // 0x00490C6D
 static const char *TriggerEdit_CString_GetCStr(void *cstr); // 0x004D3387
@@ -1767,8 +1769,8 @@ HandlePacket_PRELOGIN(CUserSock *this, uint8_t *buf)
  * Unused in client >= 1.25.35.
  *
  * MODIFIED: the account layer the demo binary shipped without.
- * Account_FindOrCreate resolves the login and the reply carries the
- * account number where the binary sends the connection's IP; the
+ * loginAccount resolves the login, and the characters are those of
+ * its account, where the binary looks for the connection's IP. The
  * character sweep skips empty slots and stops at five instead of
  * clamping the vector count, reads the name field directly rather
  * than through vtable[0x34], and bounds the copy with strncpy where
@@ -1781,18 +1783,13 @@ HandlePacket_ACCT_LOGIN_REQ_original(CUserSock *this, uint8_t *buf)
 	char characterNames[150];
 	char characterPasswords[150];
 	int numCharacters;
-	char *characterName;
-	char *characterPassword;
-	uint32_t off;
+	char login[31];
 
-	off = 0;
 	memset(characterNames, 0, sizeof(characterNames));
 	memset(characterPasswords, 0, sizeof(characterPasswords));
-	GetString(buf, &off, &characterName, 30);
-	GetString(buf, &off, &characterPassword, 30);
 
 	// Custom: account validation
-	CAccount *acct = Account_FindOrCreate(characterName, characterPassword);
+	CAccount *acct = loginAccount(buf, login);
 	if (acct == NULL) {
 		// Bad password or banned - send empty list
 		PacketManager_MakePacket_ACCT_LOGIN_OK(obuf, 0, 0xCD, &characterNames[0], &characterPasswords[0]);
@@ -1850,21 +1847,17 @@ HandlePacket_ACCT_LOGIN_REQ(CUserSock *this, uint8_t *buf)
 		// Send 0x82 (ACCT_LOGIN_FAIL) on bad password, which tells
 		// the client to show the appropriate error and return to the
 		// login screen.
-		char *characterName, *characterPassword;
-		uint32_t off = 0;
-		GetString(buf, &off, &characterName, 30);
-		GetString(buf, &off, &characterPassword, 30);
-
-		CAccount *acct = Account_FindOrCreate(characterName, characterPassword);
+		char login[31];
+		CAccount *acct = loginAccount(buf, login);
 		if (acct == NULL) {
 			// Bad login/password, banned, or validation failure
-			Log_Auth(this->addr, "failed login for '%s'", characterName);
+			Log_Auth(this->addr, "failed login for '%s'", login);
 			PacketManager_MakePacket_ACCT_LOGIN_FAIL(&obuf[0], 0x03);
 			Socket_Copy_To_CSocketBuffer(&this->socket, &obuf[0], -1);
 			return;
 		}
 		this->account = acct;
-		Log_Auth(this->addr, "accepted login for '%s'", characterName);
+		Log_Auth(this->addr, "accepted login for '%s'", login);
 
 		PacketManager_MakePacket_BRITANNIA_LIST(&obuf[0], this->serverAddr);
 		Socket_Copy_To_CSocketBuffer(&this->socket, &obuf[0], -1);
@@ -9519,16 +9512,16 @@ HandlePacket_POSTLOGIN(CUserSock *this, uint8_t *buf)
 {
 	uint8_t obuf[bufSize];
 	uint32_t off;
-	char *login;
-	char *password;
+	char login[31];
+	char password[31];
 	uint32_t encryptionKey;
 
 	memset(obuf, 0, sizeof(obuf));
 
 	off = 0;
 	GetDWord(buf, &off, &encryptionKey);
-	GetString(buf, &off, &login, 30);
-	GetString(buf, &off, &password, 30);
+	GetAccountString(buf, &off, login);
+	GetAccountString(buf, &off, password);
 
 	USED(encryptionKey);
 
@@ -9587,6 +9580,49 @@ HandlePacket_POSTLOGIN(CUserSock *this, uint8_t *buf)
 
 	PacketManager_MakePacket_CITIES_AND_CHARS(obuf, &characterNames[0], &characterPasswords[0]);
 	Socket_Copy_To_CSocketBuffer(&this->socket, &obuf[0], -1);
+}
+
+/*
+ * Custom - GetAccountString
+ *
+ * Copies the next 30-byte field of a login packet, which carries no
+ * terminator when it is full, into str and terminates it.
+ */
+static void
+GetAccountString(uint8_t *buf, uint32_t *off, char str[31])
+{
+	char *field;
+
+	GetString(buf, off, &field, 30);
+	memcpy(str, field, 30);
+	str[30] = '\0';
+}
+
+/*
+ * Custom - loginAccount
+ *
+ * Returns the account that an ACCT_LOGIN_REQ names, a new one for a new
+ * name, or NULL when the login is refused. Behind the password the client
+ * sends back the flag byte of BRITANNIA_LIST. Older servers read a password
+ * that fills its field on to the next zero byte, so an account they made may
+ * have more in its hash: such a password is tried that way too.
+ */
+static CAccount *
+loginAccount(uint8_t *buf, char login[31])
+{
+	char *field, password[31];
+	CAccount *account;
+	uint32_t off;
+
+	off = 0;
+	GetAccountString(buf, &off, login);
+	GetString(buf, &off, &field, 30);
+	strncpy(password, field, 30);
+	password[30] = '\0';
+	account = Account_FindOrCreate(login, password);
+	if (account == NULL && strlen(field) > 30)
+		account = Account_FindOrCreate(login, field);
+	return account;
 }
 
 /*
