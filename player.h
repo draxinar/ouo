@@ -332,6 +332,7 @@ void SendPacketToPlayer(CPlayer *player, uint8_t *buf, int size);
 int CPlayer_IsTestCenter(CPlayer *this); // CUSTOM
 int CPlayer_GetSkillLock(CPlayer *this, int skillId); // CUSTOM
 int CPlayer_LimitSkillGain(CPlayer *this, int skillId, int gain); // CUSTOM
+int CPlayer_SkillRaisesStats(CPlayer *this, int skillId); // CUSTOM
 void CPlayer_AddTestCenterKit(CPlayer *this, CItem *backpack); // CUSTOM
 int CPlayerList_AccountCharCount(uint32_t accountId); // CUSTOM
 int CPlayerList_AccountUsedSlots(uint32_t accountId, CPlayer *exclude); // CUSTOM

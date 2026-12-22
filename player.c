@@ -6625,6 +6625,36 @@ CPlayer_LimitSkillGain(CPlayer *this, int skillId, int gain)
 }
 
 /*
+ * Custom - CPlayer_SkillRaisesStats (FEAT_SKILL_LOCK)
+ *
+ * Returns 1 when using skillId may raise a stat. Publish 1: "You can only
+ * gain stats from skills that are marked as 'up'", and at the skill cap
+ * only when another skill is marked Down and has points to give, or the
+ * skill used is at 100.0. The rule holds for clients that show the locks.
+ * The cap leaves staff alone.
+ */
+int
+CPlayer_SkillRaisesStats(CPlayer *this, int skillId)
+{
+	CMobile *mob = &this->mobile;
+	int i;
+
+	if (!feat(FEAT_SKILL_LOCK) || !this->lockButtons)
+		return 1;
+	if (this->skillLocks[skillId] != SkillLockUp)
+		return 0;
+	if (CPlayer_IsEditing(this) || CPlayer_IsCounselor(this) || CPlayer_IsGameMaster(this))
+		return 1;
+	if (CMobile_CalcTotalSkillWeight(mob) < SKILL_CAP || CMobile_GetBaseSkill(mob, (int8_t)skillId) >= 1000)
+		return 1;
+	for (i = 0; i < CSkillManager_GetMaxSkills(&g_SkillManager); i++) {
+		if (this->skillLocks[i] == SkillLockDown && CMobile_GetBaseSkill(mob, (int8_t)i) > 0)
+			return 1;
+	}
+	return 0;
+}
+
+/*
  * Custom - CPlayer_AddTestCenterKit
  *
  * Drops the Test Center starter kit on the new character: 10000 gold in

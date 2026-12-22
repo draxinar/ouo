@@ -1140,6 +1140,8 @@ CalcStatThreshold(CMobile *mob, int flag, int weight, int advRate, int skillValu
  *
  * MODIFIED: the gain threshold is scaled by the -fast progression switch,
  * which the binary has no equivalent for.
+ *
+ * CUSTOM (FEAT_SKILL_LOCK): the lock of the skill used may keep the stats.
  */
 static void
 CMobile_TryStatGain(CMobile *mob, int8_t skillId, int skillValue, int flag)
@@ -1153,6 +1155,8 @@ CMobile_TryStatGain(CMobile *mob, int8_t skillId, int skillValue, int flag)
 	int weight;
 
 	if (!CSkillManager_HasSkill(&g_SkillManager, skillId))
+		return;
+	if (VT_IsPlayer((CItem *)mob) && !CPlayer_SkillRaisesStats((CPlayer *)mob, skillId))
 		return;
 
 	def = CSkillManager_GetSkillEntry(&g_SkillManager, skillId);
