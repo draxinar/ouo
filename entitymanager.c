@@ -480,7 +480,7 @@ CEntityManager_Destructor(CEntityManager *this)
 /*
  * Custom - EntityManager_ShutdownArchive
  *
- * Server-shutdown cleanup walker for the dead-entity archive. A
+ * Shutdown cleanup for valgrind of the dead-entity archive. A
  * disconnected player (or any entity passed through
  * EntityManager_Remove) is taken out of the world hash and parked in
  * g_ArchiveHash with its scripts, tags, timers, and lazily-allocated
@@ -492,8 +492,7 @@ CEntityManager_Destructor(CEntityManager *this)
  * shutdown report focused on real leaks. No binary equivalent.
  *
  * Like World_ShutdownEntities, this does NOT call the entity
- * destructor: socket and ticker subsystems are still alive at this
- * point and a full destructor walk would broadcast packets and touch
+ * destructor: a full destructor walk would broadcast packets and touch
  * shutdown subsystems. Archived entities are disjoint from the world
  * hash, so there is no overlap with World_ShutdownEntities.
  */

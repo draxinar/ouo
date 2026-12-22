@@ -21820,7 +21820,7 @@ Script_strContains(CString *haystack, CString *needle)
 /*
  * Custom - Wombat_ShutdownArrays
  *
- * Server-shutdown cleanup walker. Drains g_WombatArrays by repeatedly
+ * Shutdown cleanup for valgrind. Drains g_WombatArrays by repeatedly
  * popping the leftmost entry and dispatching it through ArrayDelete,
  * which now releases both the data buffer (via CArray_Free) and the
  * WombatArray struct. No binary equivalent: the binary's process-exit

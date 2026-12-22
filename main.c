@@ -41,6 +41,7 @@
 #include "timer.h"
 #include "usersock.h"
 #include "version.h"
+#include "vg_pool.h"
 #include "vtable.h"
 #include "watchdog.h"
 #include "weapon.h"
@@ -53,6 +54,7 @@
 #endif
 
 static void StaticInit_WeaponManager(void); // 0x00467BC6
+static void freeWorld(void);
 static void shutdown_handler(int sig);
 
 static void parseargs(int argc, char **argv);
@@ -181,7 +183,8 @@ StaticInit_WeaponManager(void)
  *
  * MODIFIED: Linux select() replaces the binary's g_SocketManager vtable
  * dispatch and Sleep(0); listen socket uses CListenSocket (ORPHANED in
- * the binary); shutdown saves world state (no binary equivalent).
+ * the binary); shutdown saves world state (no binary equivalent) and
+ * closes the files, which the binary leaves to the destructor of g_Config.
  * FIXED: 10-second warning threshold (binary has > 0xA).
  *
  * CUSTOM skips (Win32-only, no Linux equivalent): dialog HWND spin-wait,
@@ -321,37 +324,16 @@ Server_Loop(void)
 	Account_SaveAll();
 	// CUSTOM (FEAT_CLOSED_ECONOMY): final bank snapshot on clean exit.
 	SaveAll_ResBank();
+
+	// The binary's ContainerHandle::ShutdownAll runs after the return, in
+	// the destructor of g_Config (0x004683CF). The logouts of the players
+	// still connected run scripts, which need the world and may load others.
+	Socket_Shutdown();
 	ContainerHandle_ShutdownAll();
 
-	// CUSTOM: shutdown-only cleanup walkers (no binary equivalent).
-	// Release per-entity timer chains, tag lists, and tracking pool
-	// nodes that the binary would leak at process exit - for both the
-	// live world hash (World_ShutdownEntities) and the dead-entity
-	// archive that logged-out players are parked in
-	// (EntityManager_ShutdownArchive) - free the WombatArray entries
-	// still held in g_WombatArrays, and release the CString / CUString
-	// allocations the parser left orphaned inside script ResultNodes,
-	// so the valgrind exit report stays focused on real leaks.
-	World_ShutdownEntities();
-	EntityManager_ShutdownArchive();
-	Wombat_ShutdownArrays();
-	Wombat_FreeParserStrings();
-
-	Socket_Shutdown();
-
-	// CUSTOM: end valgrind tracking of every custom pool allocator
-	// so chained freelist nodes become traversable by the leak
-	// detector. No-op when VALGRIND is not defined.
-	Multi_DestroyPools();
-	Socket_DestroyPools();
-	TagList_DestroyPools();
-	Timer_DestroyPools();
-	Item_DestroyPools();
-	NodePool_DestroyAllPools();
-	ResourceEntity_DestroyPools();
-	WombatCompile_DestroyPools();
-	Wombat_FreeNodePoolBlocks();
-	Wombat_FreeHandlerTriplets();
+	// CUSTOM: the exit frees the memory, as in the binary.
+	if (VG_LEAKCHECK)
+		freeWorld();
 
 	EventLogger_Log(&g_EventLogger, 0, 0, 0, "", "server", "misc", "shutdown complete");
 	return 0;
@@ -474,6 +456,41 @@ InitPoolSizes(void)
 	g_PoolBaseField_C4 = g_PoolBaseField_F8 + g_PoolSizeField_E0;
 	g_PoolBaseField_CC = g_PoolBaseField_C4 + g_PoolSizeField_10;
 	g_PoolBaseField_FC = g_PoolBaseField_CC + g_PoolBlockCount;
+}
+
+/*
+ * Custom - freeWorld
+ *
+ * Shutdown-only cleanup for valgrind, whose exit report then holds real
+ * leaks alone. Releases the per-entity timer chains, tag lists, and
+ * tracking pool nodes of the live world hash (World_ShutdownEntities)
+ * and of the dead-entity archive that logged-out players are parked in
+ * (EntityManager_ShutdownArchive), the WombatArray entries still held in
+ * g_WombatArrays, and the CString / CUString allocations the parser left
+ * orphaned inside script ResultNodes. Then ends valgrind's tracking of
+ * every custom pool allocator, so that chained freelist nodes become
+ * traversable by the leak detector.
+ *
+ * The walk takes over a minute in a world that ran for months.
+ */
+static void
+freeWorld(void)
+{
+	World_ShutdownEntities();
+	EntityManager_ShutdownArchive();
+	Wombat_ShutdownArrays();
+	Wombat_FreeParserStrings();
+
+	Multi_DestroyPools();
+	Socket_DestroyPools();
+	TagList_DestroyPools();
+	Timer_DestroyPools();
+	Item_DestroyPools();
+	NodePool_DestroyAllPools();
+	ResourceEntity_DestroyPools();
+	WombatCompile_DestroyPools();
+	Wombat_FreeNodePoolBlocks();
+	Wombat_FreeHandlerTriplets();
 }
 
 static void

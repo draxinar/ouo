@@ -35,7 +35,7 @@ static int g_ScriptParserState;
 // StoreMemberResult malloc a string into a ResultNode value field; the
 // binary never frees these (FIXED below) so the parse trees leak their
 // embedded strings. We collect every allocation so Wombat_FreeParserStrings
-// can release them at server shutdown.
+// can release them for valgrind.
 static CString **g_ParserCStrings;
 static int g_ParserCStringCount;
 static int g_ParserCStringCap;
@@ -79,7 +79,7 @@ Parser_TrackCUString(CUString *cus)
 // 0x1000-node batch into a single block and threads the entries onto
 // the freelist; the binary never retains the block's base pointer so
 // no shutdown path can release it. Wombat_FreeNodePoolBlocks walks
-// this list and frees every batch at exit.
+// this list and frees every batch for valgrind.
 static char **g_NodePoolBlocks;
 static int g_NodePoolBlockCount;
 static int g_NodePoolBlockCap;
@@ -104,7 +104,7 @@ NodePool_TrackBlock(char *block)
 // for case / if / while / endfor / break threads malloc 3*uintptr_t
 // "triplet" nodes onto ResultNode->extra chains; the binary never
 // walks the chains to free them. Wombat_FreeHandlerTriplets releases
-// every malloc at exit.
+// every malloc for valgrind.
 static uintptr_t **g_HandlerTriplets;
 static int g_HandlerTripletCount;
 static int g_HandlerTripletCap;
@@ -316,7 +316,7 @@ StoreIntLiteral(ResultNode **chain, uintptr_t value)
  * walking node->value, and neither ResultNode_FreeTree nor any
  * compilation epilogue releases it. We register each CString with
  * Parser_TrackCString so Wombat_FreeParserStrings can release them
- * at server shutdown.
+ * for valgrind.
  */
 void
 StoreIdResult(ResultNode **chain, const char *tokenBuf)
@@ -358,7 +358,7 @@ StoreIdResult(ResultNode **chain, const char *tokenBuf)
  * FIXED: same CUString-leak pattern as StoreIdResult - the parse
  * tree that owns this node is later discarded without releasing
  * node->value. We register each CUString with Parser_TrackCUString
- * so Wombat_FreeParserStrings can release them at server shutdown.
+ * so Wombat_FreeParserStrings can release them for valgrind.
  */
 void
 StoreMemberResult(ResultNode **chain, const char *tokenBuf)
@@ -409,7 +409,7 @@ StoreMemberResult(ResultNode **chain, const char *tokenBuf)
  * those allocations, so every conditional branch in every loaded
  * script leaks 24 bytes. We register each malloc with
  * Parser_TrackHandlerTriplet so Wombat_FreeHandlerTriplets can
- * release them at shutdown.
+ * release them for valgrind.
  */
 int
 StoreHandlerResult(ResultNode **chain, const BuiltinHandlerEntry *handler, ResultNode *argChain)
@@ -3394,7 +3394,7 @@ NodePool_Init(NodePool *pool, int batchSize)
  * FIXED: the binary loses every batch's base pointer after using it
  * to initialize the freelist, so the underlying malloc'd block can
  * never be released. We hand the block to NodePool_TrackBlock so
- * Wombat_FreeNodePoolBlocks can free each batch at shutdown.
+ * Wombat_FreeNodePoolBlocks can free each batch for valgrind.
  *
  * FIXED: on a failed allocation the binary carries on with a null
  * batch, leaving the pool flagged allocating and running the node
@@ -5259,7 +5259,7 @@ WombatCompile_DestroyPools(void)
 /*
  * Custom - Wombat_FreeParserStrings
  *
- * Server-shutdown cleanup. Destructs and frees every parser-
+ * Shutdown cleanup for valgrind. Destructs and frees every parser-
  * allocated CString / CUString that StoreIdResult and
  * StoreMemberResult registered via Parser_TrackC[U]String. Closes
  * the binary's CString-in-ResultNode leak without altering compile-
@@ -5294,7 +5294,7 @@ Wombat_FreeParserStrings(void)
 /*
  * Custom - Wombat_FreeNodePoolBlocks
  *
- * Server-shutdown cleanup. Frees every batch block that
+ * Shutdown cleanup for valgrind. Frees every batch block that
  * NodePool_Pop allocated and registered via NodePool_TrackBlock.
  * Must run after WombatCompile_DestroyPools so the pool's freelist
  * pointers are no longer being walked when the underlying memory
@@ -5316,7 +5316,7 @@ Wombat_FreeNodePoolBlocks(void)
 /*
  * Custom - Wombat_FreeHandlerTriplets
  *
- * Server-shutdown cleanup. Frees every 3*uintptr_t triplet that
+ * Shutdown cleanup for valgrind. Frees every 3*uintptr_t triplet that
  * StoreHandlerResult allocated and registered via
  * Parser_TrackHandlerTriplet. Run after Wombat_FreeNodePoolBlocks
  * so the ResultNodes that referenced the triplets are already

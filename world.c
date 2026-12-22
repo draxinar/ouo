@@ -2042,7 +2042,7 @@ CWorld_GetItemTileFlags(uint16_t bodyType)
 /*
  * Custom - World_ShutdownEntities
  *
- * Server-shutdown cleanup walker. Walks every entity still in the
+ * Shutdown cleanup for valgrind. Walks every entity still in the
  * world hash table and releases the resources that the binary's
  * exit path leaks: timer chains (via CEntity_RemoveAllTimers),
  * tag-list managers and attached scripts (via CItem_ClearScriptsAndTags),
@@ -2053,9 +2053,8 @@ CWorld_GetItemTileFlags(uint16_t bodyType)
  * leaks.
  *
  * Does NOT call the entity's destructor or otherwise alter world
- * state: socket and ticker subsystems are still alive at this point
- * and a full destructor walk would broadcast packets, touch shutdown
- * subsystems, and reorder the hash table mid-traversal.
+ * state: a full destructor walk would broadcast packets, touch
+ * shutdown subsystems, and reorder the hash table mid-traversal.
  */
 void
 World_ShutdownEntities(void)
