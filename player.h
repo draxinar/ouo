@@ -73,7 +73,19 @@ struct CPlayer {
 	uint8_t _pl_pad6a[0x03];      // 0x44D-0x44F
 	uint32_t effectTickCounter;   // 0x450 (0-120, poison/curse check at 120)
 	uint32_t combatTargetSerial;  // 0x454 (current fight target, pkt 0xAA on change)
-	uint8_t skillLocks[50];       // CUSTOM (past 0x458): 0=Up, 1=Down, 2=Locked
+	uint8_t skillLocks[50];       // CUSTOM (past 0x458): enum SkillLock
+	uint8_t lockButtons;          // CUSTOM (past 0x458): the client of the last login shows skill locks (not persisted)
+};
+
+/*
+ * What CPlayer_GetSkillLock returns. CPlayer.skillLocks and packet 0x3A
+ * hold the last three.
+ */
+enum SkillLock {
+	SkillLockNone = -1, // no locks: the binary's decay
+	SkillLockUp = 0,    // rises, never goes down
+	SkillLockDown = 1,  // pays when another skill rises
+	SkillLockStop = 2,  // stays
 };
 
 /*
@@ -318,6 +330,8 @@ void CItem_SetMurderCount(CItem *entity, int newCount); // 0x0048FF6F
 void SendPacketToPlayer(CPlayer *player, uint8_t *buf, int size);
 
 int CPlayer_IsTestCenter(CPlayer *this); // CUSTOM
+int CPlayer_GetSkillLock(CPlayer *this, int skillId); // CUSTOM
+int CPlayer_LimitSkillGain(CPlayer *this, int skillId, int gain); // CUSTOM
 void CPlayer_AddTestCenterKit(CPlayer *this, CItem *backpack); // CUSTOM
 int CPlayerList_AccountCharCount(uint32_t accountId); // CUSTOM
 int CPlayerList_AccountUsedSlots(uint32_t accountId, CPlayer *exclude); // CUSTOM

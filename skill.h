@@ -7,6 +7,7 @@ __extension__ typedef struct CEntityManager CEntityManager;
 __extension__ typedef struct CItem CItem;
 __extension__ typedef struct CMobile CMobile;
 #define MAX_SKILLS 50
+#define SKILL_CAP  7000 // 700.0 points over all skills
 
 __extension__ typedef struct CSkillDef CSkillDef;
 __extension__ typedef struct CSkillManager CSkillManager;

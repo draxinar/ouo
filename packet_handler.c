@@ -2173,8 +2173,9 @@ range_check:
  * Thin wrapper: calls Player_LoginSequence, then applies custom
  * account privilege logic (GM/Counselor flags) and debug GM mode.
  *
- * MODIFIED: the account privilege flags, the -gm switch and the -test
- * centre mode are custom; the binary has none of them.
+ * MODIFIED: the account privilege flags, the -gm switch, the -test
+ * centre mode and the record of the client's skill lock buttons are
+ * custom. The binary has none of them.
  */
 void
 Player_Login(CPlayer *this, uint32_t addr)
@@ -2204,6 +2205,9 @@ Player_Login(CPlayer *this, uint32_t addr)
 	// self-admin tier (set/where/help/resurrect), separate from GM.
 	if (g_DebugTest)
 		this->pflags |= PlayerIsTestCenter;
+
+	// CUSTOM (FEAT_SKILL_LOCK): the client's skill lock buttons, from 1.26.2 on.
+	this->lockButtons = Version_GetConnVer(this->usersock, CLIENT_12602) >= CLIENT_12602;
 }
 
 /*

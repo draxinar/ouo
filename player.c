@@ -41,6 +41,7 @@
 #include "trade.h"
 #include "usersock.h"
 #include "utils.h"
+#include "version.h"
 #include "vtable.h"
 #include "weapon.h"
 #include "wombat_compile.h"
@@ -1065,8 +1066,10 @@ CPlayer_Constructor(CPlayer *this)
 	CPlayerList_AddPlayer(this);
 
 	this->cooldownCounter = 0;
-	// CUSTOM (FEAT_SKILL_LOCK): the lock array has no binary field.
+	// CUSTOM (FEAT_SKILL_LOCK): the lock array and the record of the
+	// client's lock buttons have no binary field.
 	memset(this->skillLocks, 0, sizeof(this->skillLocks));
+	this->lockButtons = 0;
 	mob->combatByte3 = 50;
 	mob->maxHp = 50;
 	mob->hp = 50;
@@ -6562,6 +6565,63 @@ int
 CPlayer_IsTestCenter(CPlayer *this)
 {
 	return (this->pflags & PlayerIsTestCenter) != 0;
+}
+
+/*
+ * Custom - CPlayer_GetSkillLock (FEAT_SKILL_LOCK)
+ *
+ * Returns the lock that says whether skillId may go up or down. Clients
+ * have the lock buttons from 1.26.2 on (Publish 1, 1999-11-23), and the
+ * client of the player's last login decides, also while the character
+ * stays in the world after it. A player on an older client can set none,
+ * so the binary's decay applies, which takes each point from a skill
+ * picked at random, the longer unused the likelier. A Test Center
+ * character on such a client keeps the skills .set gave it, as if each
+ * were Up.
+ */
+int
+CPlayer_GetSkillLock(CPlayer *this, int skillId)
+{
+	if (!feat(FEAT_SKILL_LOCK))
+		return SkillLockNone;
+	if (this->lockButtons)
+		return this->skillLocks[skillId];
+	return CPlayer_IsTestCenter(this) ? SkillLockUp : SkillLockNone;
+}
+
+/*
+ * Custom - CPlayer_LimitSkillGain (FEAT_SKILL_LOCK)
+ *
+ * Returns how much of a gain skillId may take. With locks, a skill marked
+ * Down or Stop takes none, and one marked Up rises as far as the skill cap
+ * allows once the skills marked Down have given all they have: the gain
+ * and any excess already there are theirs to pay. Publish 1, for a player
+ * at the cap with every skill marked 'up': "None of your skills will
+ * change." The cap leaves staff alone: their skills marked Up take it all,
+ * as every skill does without locks.
+ */
+int
+CPlayer_LimitSkillGain(CPlayer *this, int skillId, int gain)
+{
+	CMobile *mob = &this->mobile;
+	int lock = CPlayer_GetSkillLock(this, skillId);
+	int weight = CSkillManager_GetSkillEntry(&g_SkillManager, skillId)->skillWeight;
+	int room;
+	int i;
+
+	if (lock == SkillLockDown || lock == SkillLockStop)
+		return 0;
+	if (lock == SkillLockNone || weight <= 0 || CPlayer_IsEditing(this) || CPlayer_IsCounselor(this) || CPlayer_IsGameMaster(this))
+		return gain;
+
+	room = SKILL_CAP - CMobile_CalcTotalSkillWeight(mob);
+	for (i = 0; i < CSkillManager_GetMaxSkills(&g_SkillManager); i++) {
+		if (CPlayer_GetSkillLock(this, i) == SkillLockDown)
+			room += CMobile_GetBaseSkill(mob, (int8_t)i) * CSkillManager_GetSkillEntry(&g_SkillManager, i)->skillWeight;
+	}
+	if (room <= 0)
+		return 0;
+	return gain * weight <= room ? gain : room / weight;
 }
 
 /*

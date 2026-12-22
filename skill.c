@@ -784,7 +784,10 @@ SkillCheck_ShouldLogDebug(CMobile *mob, int8_t skillId)
  * MODIFIED: the result is scaled by g_GainMultiplier, the -fast N
  * progression multiplier, which is 1 unless the flag is given.
  *
- * CUSTOM (FEAT_SKILL_LOCK): a locked or Down skill does not gain.
+ * CUSTOM (FEAT_SKILL_LOCK): with locks, only a skill marked Up gains, and
+ * CPlayer_LimitSkillGain holds the gain to what the skill cap allows. A
+ * skill marked Up keeps points above 100.0 that an item lent it, which the
+ * binary takes back as a gain of a negative amount.
  */
 static void
 CMobile_SkillGain(CMobile *mob, int8_t skillId, int chanceFactor, int gainPercent)
@@ -804,11 +807,8 @@ CMobile_SkillGain(CMobile *mob, int8_t skillId, int chanceFactor, int gainPercen
 	if (VT_IsPlayer((CItem *)mob)) {
 		if (CPlayer_HasDeadFlag((CPlayer *)mob))
 			return;
-		if (feat(FEAT_SKILL_LOCK)) {
-			// FEAT_SKILL_LOCK: locked or Down skills should not gain.
-			if (((CPlayer *)mob)->skillLocks[(int)(uint8_t)skillId] != 0)
-				return;
-		}
+		if (CPlayer_GetSkillLock((CPlayer *)mob, skillId) > SkillLockUp)
+			return;
 	}
 
 	baseSkill = CMobile_GetBaseSkill(mob, skillId);
@@ -849,6 +849,11 @@ CMobile_SkillGain(CMobile *mob, int8_t skillId, int chanceFactor, int gainPercen
 	if ((unsigned)(baseSkill + wholeGain) > 1000) {
 		baseSkill = CMobile_GetBaseSkill(mob, skillId);
 		wholeGain = 1000 - baseSkill;
+	}
+	if (VT_IsPlayer((CItem *)mob) && CPlayer_GetSkillLock((CPlayer *)mob, skillId) != SkillLockNone) {
+		wholeGain = CPlayer_LimitSkillGain((CPlayer *)mob, skillId, wholeGain);
+		if (wholeGain <= 0)
+			return;
 	}
 
 	actualGain = CMobile_AddToSkill(mob, skillId, wholeGain);
@@ -1438,7 +1443,7 @@ CMobile_GetBaseSkillValue(CMobile *mob, int8_t skillId)
  * Doubles gained for dead mobs. Returns 1 if any skill was decremented.
  * Called from the periodic maintenance loop, not from CMobile_SkillGain.
  *
- * CUSTOM (FEAT_SKILL_LOCK): an Up or Locked skill does not decay.
+ * CUSTOM (FEAT_SKILL_LOCK): a skill marked Up or Stop does not decay.
  */
 int
 CMobile_PostSkillGain(CMobile *mob, int gained)
@@ -1494,14 +1499,12 @@ CMobile_PostSkillGain(CMobile *mob, int gained)
 			continue;
 		}
 
-		if (feat(FEAT_SKILL_LOCK)) {
-			// FEAT_SKILL_LOCK: Up or Locked skills should not decay.
-			if (VT_IsPlayer((CItem *)mob)) {
-				uint8_t lock = ((CPlayer *)mob)->skillLocks[idx];
-				if (lock == 0 || lock == 2) {
-					g_SkillDecayIterator++;
-					continue;
-				}
+		// CUSTOM (FEAT_SKILL_LOCK): a skill marked Up or Stop does not decay.
+		if (VT_IsPlayer((CItem *)mob)) {
+			int lock = CPlayer_GetSkillLock((CPlayer *)mob, idx);
+			if (lock == SkillLockUp || lock == SkillLockStop) {
+				g_SkillDecayIterator++;
+				continue;
 			}
 		}
 
