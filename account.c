@@ -184,6 +184,19 @@ Account_Init(void)
 }
 
 /*
+ * Custom - Account_ReserveNum
+ *
+ * Keeps an account number, and the characters it holds, from the accounts
+ * made later.
+ */
+void
+Account_ReserveNum(uint32_t accountNum)
+{
+	if (accountNum >= nextAccountNum && accountNum != UINT32_MAX)
+		nextAccountNum = accountNum + 1;
+}
+
+/*
  * Custom - Account_LoadAll
  *
  * File format: login salt_hex:hash_hex accountNum flags plevel
@@ -236,9 +249,7 @@ Account_LoadAll(void)
 		copyChatName(acct->chatName, rest + consumed);
 		hexDecode(credential, acct->salt, 8);
 		hexDecode(colon + 1, acct->passHash, 32);
-
-		if (accountNum >= nextAccountNum)
-			nextAccountNum = accountNum + 1;
+		Account_ReserveNum(accountNum);
 	}
 
 	fclose(fp);
@@ -339,8 +350,7 @@ Account_ReloadAll(void)
 			acct->next = accountHash[bucket];
 			accountHash[bucket] = acct;
 
-			if (accountNum >= nextAccountNum)
-				nextAccountNum = accountNum + 1;
+			Account_ReserveNum(accountNum);
 			added++;
 		}
 	}

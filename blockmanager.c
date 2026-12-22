@@ -844,10 +844,9 @@ CBlockManager_LoadAll(CBlockManager *this)
 	LoadAll_Statics();
 
 	ProgressBar_Update(70);
-	LoadDynamicPhase();
-
-	// Custom: accounts load after dynamic so max accountNum is known.
+	// Custom: the world's characters reserve their account numbers.
 	Account_Init();
+	LoadDynamicPhase();
 	Account_LoadAll();
 
 	ProgressBar_Update(80);

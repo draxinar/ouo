@@ -15,6 +15,7 @@
 
 #include "dat.h"
 
+#include "account.h"
 #include "bboard.h"
 #include "combat.h"
 #include "container.h"
@@ -1691,6 +1692,9 @@ Dynamic_LoadQueuedWomScripts(CItem *obj, CVector *womScrLines)
  *
  * CUSTOM (FEAT_SKILL_LOCK): one more key, skilllock, for the skill locks.
  *
+ * CUSTOM: acct also reserves the account number, so that no account made
+ * later gets the character.
+ *
  * FIXED: the binary tests the return of 3 of its 45 sscanf calls and
  * writes the parsed locals regardless, so a short or malformed line
  * stores uninitialised stack into the object. Ours guards 30 of 32 and
@@ -2147,6 +2151,7 @@ LoadDynamic0_ParseBlock(int blockIdx, char *data, int dataLen, CItem *recursiveP
 					if (sscanf(val, "%d %d", &a, &b) == 2) {
 						player->accountNum = (uint32_t)a;
 						player->characterNum = (uint32_t)b;
+						Account_ReserveNum(player->accountNum);
 					}
 				}
 			} else if (strcmp(keybuf, "lastvalidloc") == 0) {
