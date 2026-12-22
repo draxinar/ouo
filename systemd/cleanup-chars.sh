@@ -90,8 +90,8 @@ mv "$TMPDIR/saved/access.list.dl" "$TMPDIR/saved/access.list"
 echo "Culling (keep limit $KEEP_LIMIT per account)..."
 "$DYNCONV" -d "$TMPDIR/saved/dynidx0.mul" "$TMPDIR/saved/dynamic0.mul" \
 	"$TMPDIR/decoded.txt"
-# dynstrip prints the per-category cull report to stderr.
-"$DYNSTRIP" -c "$TMPDIR/saved/access.list" -m "$KEEP_LIMIT" \
+# dynstrip -v prints the per-category cull report to stderr.
+"$DYNSTRIP" -v -c "$TMPDIR/saved/access.list" -m "$KEEP_LIMIT" \
 	"$TMPDIR/decoded.txt" > "$TMPDIR/culled.txt"
 "$DYNCONV" -e "$TMPDIR/culled.txt" "$TMPDIR/out/dynidx0.mul" \
 	"$TMPDIR/out/dynamic0.mul"
