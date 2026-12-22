@@ -1201,6 +1201,9 @@ CEgg_Save(CItem *item, CDataBuffer *b, int writeMarker)
  * 0x004C842C - CPlayer::Save (type @=P)
  *
  * Writes player-specific fields, then CMobile::Save.
+ *
+ * CUSTOM (FEAT_SKILL_LOCK): one more key, skilllock, for each skill that
+ * the player marked Down or Stop.
  */
 void
 CPlayer_Save(CPlayer *player, CDataBuffer *b, int writeMarker)
@@ -1288,6 +1291,13 @@ CPlayer_Save(CPlayer *player, CDataBuffer *b, int writeMarker)
 	for (i = 0; i < 50; i++) {
 		len = snprintf(buf, sizeof(buf), "tsk=%d %d", i, mob->skillTimers[i]);
 		CDataBuffer_Append(b, buf, len + 1);
+	}
+
+	for (i = 0; i < 50; i++) {
+		if (player->skillLocks[i] != SkillLockUp) {
+			len = snprintf(buf, sizeof(buf), "skilllock=%d %d", i, player->skillLocks[i]);
+			CDataBuffer_Append(b, buf, len + 1);
+		}
 	}
 
 	CMobile_Save(mob, b, 0);
@@ -1679,9 +1689,11 @@ Dynamic_LoadQueuedWomScripts(CItem *obj, CVector *womScrLines)
  * so a save round-trips them. The parser pushes 167 key strings and none
  * of these four is among them.
  *
+ * CUSTOM (FEAT_SKILL_LOCK): one more key, skilllock, for the skill locks.
+ *
  * FIXED: the binary tests the return of 3 of its 45 sscanf calls and
  * writes the parsed locals regardless, so a short or malformed line
- * stores uninitialised stack into the object. Ours guards 29 of 31 and
+ * stores uninitialised stack into the object. Ours guards 30 of 32 and
  * leaves the field untouched instead. The corpitem case bounds the equip
  * slot the binary indexes unchecked, and pswd copies into a bounded
  * buffer where the binary calls strcpy into a 32-byte field.
@@ -2156,6 +2168,15 @@ LoadDynamic0_ParseBlock(int blockIdx, char *data, int dataLen, CItem *recursiveP
 						if (timer == 0)
 							timer = 0x33FA0481;
 						mob->skillTimers[idx] = timer;
+					}
+				}
+			} else if (strcmp(keybuf, "skilllock") == 0) {
+				if (VT_IsPlayer(obj)) {
+					CPlayer *player = (CPlayer *)obj;
+					int idx, lock;
+					if (sscanf(val, "%d %d", &idx, &lock) == 2) {
+						if (idx >= 0 && idx < 50 && lock >= SkillLockUp && lock <= SkillLockStop)
+							player->skillLocks[idx] = (uint8_t)lock;
 					}
 				}
 			} else if (strcmp(keybuf, "skill") == 0) {
