@@ -72,6 +72,19 @@ CUserSock_CloseAndDetachPlayer(CUserSock *this, CPlayer *player)
 }
 
 /*
+ * Custom - isPostLogin
+ *
+ * Reports whether a game connection's buffer, the login seed and then the
+ * decrypted bytes, holds a POSTLOGIN (0x91). Clients 1.25.30 through 5.0.9
+ * repeat the seed in its key field.
+ */
+static int
+isPostLogin(const uint8_t *buf)
+{
+	return buf[4] == PacketType_POSTLOGIN && memcmp(&buf[5], buf, 4) == 0;
+}
+
+/*
  * 0x0047EB43 - UserSock_DoHandlePacket
  *
  * Packet dispatch loop: reads packet type, validates pre-login gate,
@@ -141,7 +154,7 @@ UserSock_DoHandlePacket(CUserSock *this)
 			PendingAuth *pa = PendingAuth_Find(seed);
 			if (pa) {
 				// Game connection: account and cipher config from login handoff.
-				if (pa->gameCipher == GAME_BF_TF && this->curr <= 4)
+				if (pa->gameCipher == GAME_BF_TF && this->curr < 9)
 					return 0;
 				this->packetTable = pa->packetTable;
 				if (pa->clientEnum >= 0)
@@ -149,7 +162,9 @@ UserSock_DoHandlePacket(CUserSock *this)
 				switch (pa->gameCipher) {
 				case GAME_BF_TF:
 					// 2.0.0c-2.0.3: BF with rotation + TF.
-					// Trial decrypt: try TF+BF, fall back to BF only.
+					// Trial decrypt: try TF+BF, fall back to BF only. The
+					// wrong cipher gives the packet type once in 256 keys,
+					// so the key field has to match as well.
 					this->gameCrypt = (CGameCrypt *)malloc(sizeof(CGameCrypt));
 					if (this->gameCrypt)
 						CGameCrypt_InitWithRotation(this->gameCrypt, pa->bfIndex);
@@ -163,14 +178,14 @@ UserSock_DoHandlePacket(CUserSock *this)
 						TwofishCipher_Decrypt(this->twofishCrypt, &this->buf[4], dataLen);
 						CGameCrypt_Decrypt(this->gameCrypt, &this->buf[4], dataLen);
 
-						if (this->buf[4] == 0x91) {
+						if (isPostLogin(this->buf)) {
 							free(saved);
 						} else {
 							memcpy(&this->buf[4], saved, dataLen);
 							free(saved);
 							CGameCrypt_Init(this->gameCrypt, this->gameCrypt->tableIndex);
 							CGameCrypt_Decrypt(this->gameCrypt, &this->buf[4], dataLen);
-							if (this->buf[4] == 0x91) {
+							if (isPostLogin(this->buf)) {
 								free(this->twofishCrypt);
 								this->twofishCrypt = NULL;
 							} else {
