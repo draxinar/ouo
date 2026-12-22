@@ -78,7 +78,7 @@ Some custom systems are gated by runtime feature flags. Use `-features none` for
 
 Contributions are very welcome.
 
-You can use any disassembler, like [radare2](https://rada.re/) or [Ghidra](https://ghidralite.com/) to disassemble a function and rewrite it in C, as closely as possible to the original.
+You can use any disassembler, like [radare2](https://rada.re/) or [Ghidra](https://web.archive.org/web/20261220081912/https://ghidralite.com/) to disassemble a function and rewrite it in C, as closely as possible to the original.
 
 Always note the address (from `UoDemo.exe`) in a comment preceding the function, so we always know where to look in the binary.
 
@@ -90,4 +90,4 @@ Ultima Online was created by Origin Systems, Inc. and none of this would have be
 
 This server has been inspired by the work done by Batlin and Derrick on the [UO:98](https://uo98.org/) project in 2011. This server pushes the UO:98 ideas forward by recreating the whole original server source tree through reverse engineering of UoDemo.exe.
 
-[Norman Lancaster](https://www.servuo.com/threads/client-1-25-35b-t2a-retail-release-detailed-information.4544/) documented [UO: T2A client](https://sites.google.com/site/ultimaonlineoldpackets), including [compression](https://sites.google.com/site/ultimaonlineoldpackets/client/compression) and [encryption](https://sites.google.com/site/ultimaonlineoldpackets/client/encryption).
+[Norman Lancaster](https://web.archive.org/web/20251213093730/https://www.servuo.com/threads/client-1-25-35b-t2a-retail-release-detailed-information.4544/) documented [UO: T2A client](https://web.archive.org/web/20160429110806/https://sites.google.com/site/ultimaonlineoldpackets/), including [compression](https://web.archive.org/web/20160429112315/https://sites.google.com/site/ultimaonlineoldpackets/client/compression) and [encryption](https://web.archive.org/web/20160429112347/https://sites.google.com/site/ultimaonlineoldpackets/client/encryption).
