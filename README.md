@@ -78,7 +78,7 @@ Some custom systems are gated by runtime feature flags. Use `-features none` for
 
 Contributions are very welcome.
 
-You can use any disassembler, like [radare2](https://rada.re/) or [Ghidra](https://web.archive.org/web/20261220081912/https://ghidralite.com/) to disassemble a function and rewrite it in C, as closely as possible to the original.
+You can use any disassembler, like [radare2](https://rada.re/) or [Ghidra](https://github.com/NationalSecurityAgency/ghidra) to disassemble a function and rewrite it in C, as closely as possible to the original.
 
 Always note the address (from `UoDemo.exe`) in a comment preceding the function, so we always know where to look in the binary.
 
