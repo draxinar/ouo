@@ -148,6 +148,7 @@ static int check_IsDead(CItem *ent);
 static int check_IsMap(CItem *ent);
 static int check_IsEquipped(CItem *ent);
 static int check_IsWeapon(CItem *ent);
+static int IsLessonWithLocks(CItem *ent, int skillId);
 
 // SCommandManager global at 0x00699910.
 SCommandManager g_SCommandManager; // 0x00699910
@@ -10831,6 +10832,11 @@ Script_setSkillLevel(uint32_t serial, int skillId, int value)
  * 0x00415932 - addSkillLevel
  *
  * Adds delta to the mobile's base value for skillId.
+ *
+ * CUSTOM (FEAT_SKILL_LOCK): an NPC's lesson is a gain, which obeys the
+ * locks and the skill cap, and is taught whole or not at all. Publish 1,
+ * for a player at the cap whose skills are all marked "stop" or "up": "You
+ * will not be able to train with the NPC".
  */
 void
 Script_addSkillLevel(uint32_t serial, int skillId, int delta)
@@ -10840,6 +10846,14 @@ Script_addSkillLevel(uint32_t serial, int skillId, int delta)
 	ent = FindMobileValidated(serial, "addSkillLevel");
 	if (ent == NULL)
 		return;
+	if (delta > 0 && IsLessonWithLocks(ent, skillId)) {
+		if (CPlayer_LimitSkillGain((CPlayer *)ent, skillId, delta) < delta)
+			return;
+		CMobile_AddToSkill((CMobile *)ent, (int8_t)skillId, delta);
+		if (CMobile_CalcTotalSkillWeight((CMobile *)ent) > SKILL_CAP)
+			((void (*)(void *, int, int))VT_FN(ent, VT_SKILL_GAIN_NOTIFY))(ent, skillId, delta);
+		return;
+	}
 	CMobile_AddToSkill((CMobile *)ent, (int8_t)skillId, delta);
 }
 
@@ -21863,4 +21877,22 @@ EventParamBlock_BuildFromEventParams(EventParamBlock *pb, EventParam *params, in
 		} else
 			EventParamBlock_AddParam(pb, typeId, params[i].ival);
 	}
+}
+
+/*
+ * Custom - IsLessonWithLocks
+ *
+ * Returns 1 when an NPC's script is running and ent is a player whose
+ * skills have locks. Items run scripts of their own, such as those that
+ * lend skill points while the item is worn.
+ */
+static int
+IsLessonWithLocks(CItem *ent, int skillId)
+{
+	CItem *teacher;
+
+	if (ThreadList_GetCurrent(&g_activeThreadList) == NULL || !VT_IsPlayer(ent) || !CSkillManager_HasSkill(&g_SkillManager, skillId))
+		return 0;
+	teacher = GetCurrentThreadEntity();
+	return teacher != NULL && VT_IsNPC(teacher) && CPlayer_GetSkillLock((CPlayer *)ent, skillId) != SkillLockNone;
 }
