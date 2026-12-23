@@ -1,9 +1,9 @@
 [Unit]
-Description=Extract stack trace after %i crash
+Description=Extract the stack trace of ouo process %i
 
 [Service]
 Type=oneshot
-ExecStart=/opt/ouo/ouo-coredump.sh
+ExecStart=/opt/ouo/ouo-coredump.sh %i
 StandardOutput=journal
 StandardError=journal
 SyslogIdentifier=ouo-coredump

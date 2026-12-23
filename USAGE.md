@@ -38,7 +38,7 @@ Connect with an Ultima Online client (versions 1.25.30 to 5.0.9.1) to port 2593.
 
 ## Server install
 
-Install `zstd` as well, with which the backups are compressed.
+Install `zstd` as well, with which the backups are compressed, and `gdb`, which writes the stack trace of a crash. Debian and Ubuntu need `systemd-coredump` for that, too.
 
 Install the server that you built above, which adds systemd units, helper scripts and a default environment file (`/etc/default/ouo`):
 
@@ -69,8 +69,10 @@ The server auto-restarts on crash and logs a stack trace via the coredump servic
 View logs:
 
 ```
-$ journalctl -u ouo -f
+$ sudo journalctl -u ouo -f
 ```
+
+`sudo journalctl -t ouo-coredump -e` shows the stack trace of a crash.
 
 To upgrade, pull and build the source, and install it:
 
@@ -82,6 +84,8 @@ $ sudo systemctl restart ouo
 ```
 
 An older version of this guide had the source in `/opt/ouo/src`, where it belongs to `ouo`. Clone it anew into a directory of your own, since root runs its Makefile. Also install the tools named above, which that version left out.
+
+Units in `/etc/systemd/system`, where a version from before 12 May 2026 put them, go before the new ones. Remove them before the `daemon-reload`: `sudo rm /etc/systemd/system/ouo*.service /etc/systemd/system/ouo*.timer`
 
 Before you go back to an older version of the server, stop this one and check that the log ends in `shutdown complete`. If it does not, start and stop the server once more: an older one cannot finish a save that was interrupted. Also mend the lines of `access.list` that the log reports with `skipping`, since an older one deletes them. Players who were trading at the stop miss what they had offered until this version runs again.
 

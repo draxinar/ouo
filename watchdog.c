@@ -7,9 +7,9 @@
  * watches a heartbeat written by the main thread at the end of each
  * tick. When the heartbeat goes stale beyond g_WatchdogTimeoutMs the
  * watchdog logs and calls abort(). The existing
- * systemd pipeline (LimitCORE=infinity, OnFailure=ouo-coredump@,
- * Restart=on-failure) then dumps the stack trace to journal and
- * restarts the unit.
+ * systemd pipeline (LimitCORE=infinity, ExecStopPost= with
+ * ouo-coredump@, Restart=on-failure) then dumps the stack trace to
+ * journal and restarts the unit.
  *
  * CUSTOM - no binary equivalent.
  */

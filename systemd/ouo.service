@@ -11,7 +11,7 @@ ExecStart=/bin/sh -c 'exec $OUO_WRAPPER /opt/ouo/run/ouo $OUO_OPTS'
 EnvironmentFile=-/etc/default/ouo
 LimitCORE=infinity
 ExecReload=/bin/kill -HUP $MAINPID
-OnFailure=ouo-coredump@%n.service
+ExecStopPost=-+/bin/sh -c 'if [ "$SERVICE_RESULT" = core-dump ]; then systemctl start --no-block "ouo-coredump@$(systemctl show -p ExecMainPID --value %n).service"; fi'
 Restart=on-failure
 RestartSec=5
 
