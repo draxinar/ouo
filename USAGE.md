@@ -106,7 +106,7 @@ Accounts auto-create on first login, so to promote a user:
 | 1     | Counselor   | Sets `PlayerIsCounselor`                        |
 | 2     | Game Master | Sets `PlayerIsCounselor` + `PlayerIsGameMaster` |
 
-3. Reload the server without dropping players:
+3. Reload the server, which drops no player but a banned one:
 
 ```
 $ sudo kill -HUP $(pgrep -o ouo)
@@ -118,7 +118,7 @@ It writes a new file and renames it over the old one, and the file belongs to th
 
 The server logs a line that it cannot use, such as one with a field missing, and leaves it in the file. It makes no new account by a name in it.
 
-`plevel` and `flags` are applied in `Player_Login` and cleared on logout, so they affect every character on the account on every login. Already-connected users must disconnect and reconnect for a change to take effect.
+`plevel` and `flags` are applied in `Player_Login` and cleared on logout, so they affect every character on the account on every login. Already-connected users must disconnect and reconnect for a change to take effect. Two things happen at once: a ban ends the account's connections, and the God Client can switch god mode on only with the new `plevel`.
 
 The `-gm` server flag auto-applies GameMaster + GodMode to every player at login, overriding access.list. Useful for local testing; do not use in production.
 

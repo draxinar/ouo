@@ -29,6 +29,7 @@ struct PendingAuth {
 uint32_t PendingAuth_Create(CAccount *account, int gameCipher, int bfIndex, uint16_t *packetTable, int xorVersion, int clientEnum);
 PendingAuth *PendingAuth_Find(uint32_t nonce);
 void PendingAuth_Remove(uint32_t nonce);
+void PendingAuth_RemoveAccount(const CAccount *account);
 void PendingAuth_ExpireStale(void);
 
 #endif /* PENDING_AUTH_H_ */

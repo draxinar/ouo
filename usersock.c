@@ -72,6 +72,25 @@ CUserSock_CloseAndDetachPlayer(CUserSock *this, CPlayer *player)
 }
 
 /*
+ * Custom - CUserSock_CloseAccount
+ *
+ * Closes the connections of an account, whether they are at the login or in
+ * the world, and drops the relay key of one that is between the two. The
+ * socket pump ends them, as after an error.
+ */
+void
+CUserSock_CloseAccount(CAccount *account)
+{
+	CSocket *i;
+
+	PendingAuth_RemoveAccount(account);
+	for (i = GLOBAL_CSocket_first; i != NULL; i = i->next) {
+		if (i->vtable == (CSocket_vtable *)&VTABLE_CUserSock && ((CUserSock *)i)->account == account)
+			i->status = SocketClosing;
+	}
+}
+
+/*
  * Custom - isPostLogin
  *
  * Reports whether a game connection's buffer, the login seed and then the

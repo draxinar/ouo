@@ -137,6 +137,22 @@ PendingAuth_Remove(uint32_t nonce)
 }
 
 /*
+ * Custom - PendingAuth_RemoveAccount
+ *
+ * Remove the pending auth entries of an account.
+ */
+void
+PendingAuth_RemoveAccount(const CAccount *account)
+{
+	int i;
+
+	for (i = 0; i < MAX_PENDING; i++) {
+		if (pending[i].account == account)
+			memset(&pending[i], 0, sizeof(pending[i]));
+	}
+}
+
+/*
  * Custom - PendingAuth_ExpireStale
  *
  * Remove entries older than EXPIRY_SECS seconds.

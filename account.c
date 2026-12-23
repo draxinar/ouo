@@ -29,6 +29,7 @@
 #include "io.h"
 #include "log.h"
 #include "sha256.h"
+#include "usersock.h"
 
 static uint32_t hashLogin(const char *login);
 static int Account_ValidateLogin(const char *login);
@@ -457,8 +458,8 @@ setAccount(CAccount *acct, const CAccount *fields)
  * Has each line of access.list update its account, or make one. The number is
  * what binds the characters, so an account keeps the one it has: a line that
  * gives its name another number stays unused in the file. Text that is too long
- * for a chat name gets a line of its own. Returns 0, or -1 when the file
- * cannot be read.
+ * for a chat name gets a line of its own. The connections of a banned account
+ * end. Returns 0, or -1 when the file cannot be read.
  */
 static int
 readAccounts(FILE *fp, int *updated, int *added)
@@ -497,6 +498,8 @@ readAccounts(FILE *fp, int *updated, int *added)
 		else
 			(*updated)++;
 		acct = setAccount(acct, &new);
+		if (acct->flags & ACCT_BANNED)
+			CUserSock_CloseAccount(acct);
 		for (other = acct->nextNum; other != NULL; other = other->nextNum) {
 			if (other->accountNum == acct->accountNum)
 				logAccount("'%s' has the number of '%s'", acct->login, other->login);

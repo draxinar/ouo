@@ -1840,6 +1840,11 @@ HandlePacket_ACCT_LOGIN_REQ(CUserSock *this, uint8_t *buf)
 {
 	uint8_t obuf[bufSize];
 
+	if (this->player != NULL) {
+		Log_Game(this->addr, "'%s' account login ignored (already in the world)", this->account->login);
+		return;
+	}
+
 	if (Version_GetConnVer(this, CLIENT_12600) == CLIENT_DEMO) {
 		HandlePacket_ACCT_LOGIN_REQ_original(this, buf);
 	} else {
