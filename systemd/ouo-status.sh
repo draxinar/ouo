@@ -11,6 +11,7 @@ else
 	STATUS=offline
 fi
 
+mkdir -p "$OUO_WEBDIR"
 printf '{"status":"%s","timestamp":%d}\n' "$STATUS" "$(date +%s)" \
 	> "$OUO_WEBDIR/status.json.tmp" \
 	&& mv "$OUO_WEBDIR/status.json.tmp" "$OUO_WEBDIR/status.json"
