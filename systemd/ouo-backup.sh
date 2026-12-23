@@ -1,16 +1,29 @@
 #!/bin/sh
-# ouo-backup.sh - backup dynamic savegame files
+# ouo-backup.sh: back up the world, the resource bank and the accounts
 #
-# The server saves to dynidx0.mul + dynamic0.mul every ~17 minutes.
-# Before each save, it copies the current .mul files to .bkp files,
-# then overwrites the .mul files. Neither operation is atomic and
-# there is no locking.
+# Writes YYYYMMDD-HHMMSS.tar.zst into the backup directory. It holds the
+# files that this server alone has, by their paths under .rundir/. To go
+# back to one:
 #
-# Strategy: copy the .bkp files (last known-good state before the
-# most recent save). These are only touched briefly at the start of
-# a save cycle and are stable the rest of the time. They are at most
-# one save cycle (~17 min) behind the .mul files but are always a
-# consistent pair, unlike the .mul files which may be mid-write.
+#   sudo systemctl stop ouo
+#   sudo -u ouo zstd -dc /opt/ouo/backups/STAMP.tar.zst |
+#       sudo -u ouo tar --overwrite -h -xf - -C /opt/ouo/.rundir
+#   sudo systemctl start ouo
+#
+# With --overwrite -h, a link such as that of access.list stays one.
+#
+# The server saves every ~17 minutes and at its stop. It renames each new
+# file over the old one, so a file is whole at any time, but a save may come
+# between two copies. The script copies again until all the files are from
+# one moment, and the world's index fits its data. When it cannot read the
+# accounts it fails, and has the world in no-accounts.tar.zst.
+#
+# The map is not among them: on another machine, unpack an archive over a copy
+# of .rundir/uogolddemo/ with the server's name.
+#
+# The archive holds the password hashes, so its owner alone may read it. An
+# older archive holds dynidx0.bkp and dynamic0.bkp alone: unpack it elsewhere
+# and copy them over dynidx0.mul and dynamic0.mul in the server's directory.
 #
 # Retention tiers (all configurable via /etc/default/ouo):
 #   - Hourly:  keep all backups for KEEP_HOURS hours (default 48)
@@ -18,51 +31,110 @@
 #   - Weekly:  thin to one/week for KEEP_WEEKS weeks (default 52)
 #   - Monthly: keep one/month forever
 #
-# Runs periodically via ouo-backup.timer.
+# Runs periodically via ouo-backup.timer. To back up by hand, start
+# ouo-backup.service, which knows the server's name from /etc/default/ouo.
 set -eu
 
-: "${SERVERNAME:=britannia}"
+: "${SERVERNAME:=UOGoldDemo}"
+: "${OUO_RUNDIR:=/opt/ouo/.rundir}"
 : "${OUO_BACKUP_DIR:=/opt/ouo/backups}"
 : "${OUO_BACKUP_KEEP_HOURS:=48}"
 : "${OUO_BACKUP_KEEP_DAYS:=30}"
 : "${OUO_BACKUP_KEEP_WEEKS:=52}"
 
-DATADIR="/opt/ouo/.rundir/$SERVERNAME"
+# The server lowercases the paths it opens.
+SERVER=$(echo "$SERVERNAME" | tr '[:upper:]' '[:lower:]')
 STAMP=$(date +%Y%m%d-%H%M%S)
+STATUS=0
 
-# Verify source files exist
-if [ ! -f "$DATADIR/dynamic0.bkp" ]; then
-	echo "backup: $DATADIR/dynamic0.bkp not found, skipping"
-	exit 0
-fi
-
+umask 077
 mkdir -p "$OUO_BACKUP_DIR"
+OUO_BACKUP_DIR=$(cd "$OUO_BACKUP_DIR" && pwd)
 
-# Skip if savegame hasn't changed since the last backup
-LATEST=$(ls -1t "$OUO_BACKUP_DIR"/[0-9]*.tar.zst 2>/dev/null | head -1)
-if [ -n "$LATEST" ] && [ ! "$DATADIR/dynamic0.bkp" -nt "$LATEST" ]; then
-	echo "backup: savegame unchanged, skipping"
+cd "$OUO_RUNDIR"
+if [ ! -f "$SERVER/dynidx0.mul" ] || [ ! -f "$SERVER/dynamic0.mul" ]; then
+	echo "backup: no world in $OUO_RUNDIR/$SERVER" >&2
+	exit 1
+fi
+if [ ! -e access.list ] && [ ! -L access.list ] &&
+	[ ! -f "$SERVER/dynidx0.bkp" ]; then
+	echo "backup: $SERVER has not been saved yet"
 	exit 0
 fi
+set --
+for f in "$SERVER/dynidx0.mul" "$SERVER/dynamic0.mul" \
+	"$SERVER/resbank.mul" "$SERVER/regions.txt" \
+	"$SERVER/resregions.txt" "$SERVER/server.txt"; do
+	[ ! -f "$f" ] || set -- "$@" "$f"
+done
+if [ -f access.list ] && [ -r access.list ]; then
+	set -- "$@" access.list
+else
+	echo "backup: cannot read the accounts in $OUO_RUNDIR/access.list" >&2
+	STATUS=1
+	STAMP=no-accounts
+fi
 
-# Create compressed backup
-# Copy files to a temp dir, then tar+zstd into the backup directory.
-# zstd at level 19 gives near-lzma compression at much higher speed.
-TMPDIR=$(mktemp -d)
-trap 'rm -rf "$TMPDIR"' EXIT
+STAGE=$(mktemp -d)
+NEW=
+trap 'rm -rf "$STAGE" ${NEW:+"$NEW"}' EXIT
+trap 'exit 1' HUP INT TERM
+mkdir -p "$STAGE/files/$SERVER"
 
-for f in dynidx0.bkp dynamic0.bkp; do
-	if [ -f "$DATADIR/$f" ]; then
-		cp -p "$DATADIR/$f" "$TMPDIR/$f"
+# state prints what changes when a file is replaced.
+state() {
+	stat -L -c '%n %i %s %y' "$@"
+}
+
+# fits tells whether the copied index is that of the copied data: the last
+# block it lists ends where the data ends, or up to 7 bytes before, as in an
+# old .rundir, whose index has a few bytes more, too. An entry is the block's
+# offset, its length and a third number. An empty block has the offset -1. A
+# world without any block is none.
+fits() {
+	size=$(stat -c %s "$STAGE/files/$SERVER/dynamic0.mul")
+	od -An -v -w12 -tu4 --endian=little \
+		"$STAGE/files/$SERVER/dynidx0.mul" |
+		awk -v size="$size" '
+			NF == 3 && $1 != 4294967295 && $1 + $2 > end {
+				end = $1 + $2
+			}
+			END { exit !(end > 0 && end <= size && size < end + 8) }'
+}
+
+tries=0
+while :; do
+	before=$(state "$@")
+	for f; do
+		cp -p "$f" "$STAGE/files/$f"
+	done
+	if [ "$(state "$@")" = "$before" ] && fits; then
+		break
 	fi
+	tries=$((tries + 1))
+	if [ $tries -eq 10 ]; then
+		echo "backup: the files in $OUO_RUNDIR/$SERVER are not of one save" >&2
+		exit 1
+	fi
+	sleep 1
 done
 
-if [ -f "$DATADIR/access.list" ]; then
-	cp -p "$DATADIR/access.list" "$TMPDIR/access.list"
+tar -cf "$STAGE/tar" -C "$STAGE/files" "$@"
+LATEST=$(ls -1t "$OUO_BACKUP_DIR"/*.tar.zst 2>/dev/null | head -1)
+# cmp ends at the first difference, which zstd calls an error.
+if [ -n "$LATEST" ] &&
+	zstd -q -dc "$LATEST" 2>/dev/null | cmp -s - "$STAGE/tar"; then
+	echo "backup: nothing new since $LATEST, skipping"
+	exit $STATUS
 fi
 
-tar cf - -C "$TMPDIR" . | zstd -19 -o "$OUO_BACKUP_DIR/$STAMP.tar.zst"
-echo "backup: saved $OUO_BACKUP_DIR/$STAMP.tar.zst"
+# zstd at level 19 gives near-lzma compression at much higher speed.
+NEW="$OUO_BACKUP_DIR/.new.tar.zst"
+zstd -q -f -19 "$STAGE/tar" -o "$NEW"
+zstd -q -dc "$NEW" | cmp - "$STAGE/tar"
+sync "$NEW"
+mv "$NEW" "$OUO_BACKUP_DIR/$STAMP.tar.zst"
+echo "backup: saved $SERVER to $OUO_BACKUP_DIR/$STAMP.tar.zst"
 
 # Retention: four-tier thinning
 #
@@ -94,6 +166,8 @@ PREV_MONTH_FILE=""
 for f in "$OUO_BACKUP_DIR"/[0-9]*.tar.zst; do
 	[ -f "$f" ] || continue
 	NAME=$(basename "$f" .tar.zst)
+	# Somebody has renamed a file with a longer name, to keep it.
+	[ ${#NAME} -eq 15 ] || continue
 	# YYYYMMDD from YYYYMMDD-HHMMSS
 	DAY=$(echo "$NAME" | cut -c1-8)
 	MONTH=$(echo "$NAME" | cut -c1-6)
@@ -142,3 +216,5 @@ for f in "$OUO_BACKUP_DIR"/[0-9]*.tar.zst; do
 	PREV_MONTH="$MONTH"
 	PREV_MONTH_FILE="$f"
 done
+
+exit $STATUS

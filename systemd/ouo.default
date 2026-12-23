@@ -1,7 +1,7 @@
 # /etc/default/ouo - ouo server configuration
 
 # Per-server directory under .rundir/ for world state
-#SERVERNAME=britannia
+#SERVERNAME=uogolddemo
 
 # Command-line options passed to ouo (see ./ouo -help)
 #OUO_OPTS=
