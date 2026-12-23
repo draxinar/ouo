@@ -3049,7 +3049,8 @@ finishSave(const SaveFile *files, int n)
  *
  * Finishes a save that the end of the server interrupted. Ends the server when
  * the world is damaged in another way: it would lose the blocks that it cannot
- * read, and save what is left of the world.
+ * read, and save what is left of the world. The next save would also put a full
+ * bank in the place of one that it may not read.
  */
 void
 CheckWorldFiles(void)
@@ -3062,6 +3063,8 @@ CheckWorldFiles(void)
 	finished = finishSave(files, n);
 	if (finished < 0) {
 		snprintf(buf, sizeof(buf), "the last save cannot be finished: %s", strerror(errno));
+	} else if (n == 3 && access(files[1].path, R_OK) != 0 && errno != ENOENT) {
+		snprintf(buf, sizeof(buf), "the world cannot be loaded: resbank.mul: %s", strerror(errno));
 	} else if (!checkSave(files[0].path, files[n - 1].path, why, sizeof(why))) {
 		snprintf(buf, sizeof(buf), "the world cannot be loaded: %s", why);
 	} else {

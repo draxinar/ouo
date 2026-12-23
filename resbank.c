@@ -1082,6 +1082,38 @@ read_regions:
 }
 
 /*
+ * Custom - isWholeBank
+ *
+ * Tells whether the regions that follow in a resource bank end as SaveResBank
+ * ends them, and stays where it is in the file.
+ */
+static int
+isWholeBank(FILE *f)
+{
+	uint8_t head[1 + 6 * 4 + 1 + 4];
+	int32_t numTemplates;
+	long start;
+	int whole = 0;
+
+	start = ftell_ServerSide(f);
+	while (fread_ServerSide(head, 1, 1, f) == 1) {
+		if (head[0] != 0x7F) {
+			whole = head[0] == 0;
+			break;
+		}
+		if (fread_ServerSide(head + 1, sizeof(head) - 1, 1, f) != 1)
+			break;
+		memcpy(&numTemplates, head + sizeof(head) - 4, 4);
+		SwapEndian(&numTemplates);
+		if (numTemplates < 0 || numTemplates > RESBANK_MAX_TEMPLATES)
+			break;
+		fseek_ServerSide(f, numTemplates * 8, SEEK_CUR);
+	}
+	fseek_ServerSide(f, start, SEEK_SET);
+	return whole;
+}
+
+/*
  * 0x004AD8EC - CResBankManager::LoadResBank
  *
  * Loads ../.rundir/<server>/resbank.mul. Verifies the RESBANK_MAGIC
@@ -1089,6 +1121,9 @@ read_regions:
  * template quantities). Falls back to LoadFallback on open failure
  * or bad magic. Regions not matching an existing entry are read
  * into a scratch buffer and discarded.
+ *
+ * FIXED: at the end of a file that was cut short, the binary's loop reads
+ * the last region again and again. Such a file counts as none.
  */
 void
 CResBankManager_LoadResBank(void)
@@ -1135,6 +1170,14 @@ CResBankManager_LoadResBank(void)
 	SwapEndian(&flags);
 	g_SpawnEnabled = (int)flags;
 	g_SpawnEnabled = 1;
+
+	if (!isWholeBank(f)) {
+		EventLogger_Log(&g_EventLogger, 0, 0, 0, "", "load", "error", "resbank.mul is damaged, so the resource bank is full again");
+		fclose_ServerSide(f);
+		CResBankManager_LoadFallback();
+		CString_Destructor(&pathStr);
+		return;
+	}
 
 	remaining = g_ResBankManager.regionCount;
 
