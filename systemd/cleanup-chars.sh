@@ -73,19 +73,18 @@ if [ "$APPLY" -eq 1 ]; then
 	run "$S systemctl stop ouo"
 fi
 
-# britannia/ is mode 700 owned by ouo. Stage the files via sudo cp into
-# /tmp/ (world-readable) so we can scp them down as the SSH user.
+# Only ouo may read some of these files, so they come through the connection.
+# The server of a dry run may save between two of them. They come again then.
+FILES="$BD/dynidx0.mul $BD/dynamic0.mul $AL"
 echo "Downloading save + access.list from $TARGET..."
-run "$S cp -p $BD/dynamic0.mul /tmp/dynamic0.mul.dl && \
-	$S cp -p $BD/dynidx0.mul /tmp/dynidx0.mul.dl && \
-	$S cp -p $AL /tmp/access.list.dl && \
-	$S chmod 644 /tmp/dynamic0.mul.dl /tmp/dynidx0.mul.dl /tmp/access.list.dl"
-scp -q "$TARGET:/tmp/dynamic0.mul.dl" "$TARGET:/tmp/dynidx0.mul.dl" \
-	"$TARGET:/tmp/access.list.dl" "$TMPDIR/saved/"
-run "$S rm /tmp/dynamic0.mul.dl /tmp/dynidx0.mul.dl /tmp/access.list.dl"
-mv "$TMPDIR/saved/dynamic0.mul.dl" "$TMPDIR/saved/dynamic0.mul"
-mv "$TMPDIR/saved/dynidx0.mul.dl" "$TMPDIR/saved/dynidx0.mul"
-mv "$TMPDIR/saved/access.list.dl" "$TMPDIR/saved/access.list"
+while :; do
+	BEFORE=$(run "$S stat -L -c '%i %y' $FILES")
+	for f in $FILES; do
+		run "$S cat $f" > "$TMPDIR/saved/${f##*/}"
+	done
+	[ "$(run "$S stat -L -c '%i %y' $FILES")" != "$BEFORE" ] || break
+	echo "The server has saved. Downloading again..."
+done
 
 echo "Culling (keep limit $KEEP_LIMIT per account)..."
 "$DYNCONV" -d "$TMPDIR/saved/dynidx0.mul" "$TMPDIR/saved/dynamic0.mul" \
