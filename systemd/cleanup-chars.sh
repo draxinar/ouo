@@ -21,16 +21,19 @@
 #                *.bkp.<stamp>), and restart.
 #   -m N         Per-account keep limit (default 5).
 #
+# A step that fails before the installation leaves the world as it was, and
+# the service starts again. An error in the installation leaves it stopped,
+# for the rollback below.
+#
 # Default target: djc@serpent-isle.com
 # Requires sudo on the remote (no password).
 #
-# Rollback (if --apply produced a bad save):
-#   ssh <target> "sudo systemctl stop ouo && \
-#       sudo mv /opt/ouo/.rundir/britannia/dynamic0.mul.bkp.<stamp> \
-#               /opt/ouo/.rundir/britannia/dynamic0.mul && \
-#       sudo mv /opt/ouo/.rundir/britannia/dynidx0.mul.bkp.<stamp> \
-#               /opt/ouo/.rundir/britannia/dynidx0.mul && \
-#       sudo systemctl start ouo"
+# Rollback (if --apply produced a bad save, or failed in the installation):
+#   ssh <target> "sudo systemctl stop ouo && sudo sh -ec '
+#       cd /opt/ouo/.rundir/britannia
+#       for f in dynamic0.mul dynidx0.mul; do
+#           if [ -e \$f.bkp.<stamp> ]; then mv -v \$f.bkp.<stamp> \$f; fi
+#       done' && sudo systemctl start ouo"
 set -euo pipefail
 
 APPLY=0
@@ -65,11 +68,26 @@ make -C "$TOOLSDIR/dynconv" >/dev/null
 make -C "$TOOLSDIR/dynutil" >/dev/null
 
 TMPDIR=$(mktemp -d)
-trap 'rm -rf "$TMPDIR"' EXIT
+STOPPED=0
+INSTALLING=0
+
+finish() {
+	rm -rf "$TMPDIR"
+	if [ "$STOPPED" -eq 1 ]; then
+		echo "Nothing installed. Starting ouo on $TARGET..." >&2
+		run "$S systemctl start ouo"
+	fi
+	if [ "$INSTALLING" -eq 1 ]; then
+		echo "The installation failed, and ouo on $TARGET is stopped." >&2
+		echo "For the rollback at the top of $0, <stamp> is $STAMP" >&2
+	fi
+}
+trap finish EXIT
 mkdir -p "$TMPDIR/saved" "$TMPDIR/out"
 
 if [ "$APPLY" -eq 1 ]; then
 	echo "Stopping ouo on $TARGET (apply mode)..."
+	STOPPED=1
 	run "$S systemctl stop ouo"
 fi
 
@@ -105,11 +123,14 @@ echo "Uploading culled save to $TARGET:/tmp/..."
 scp -q "$TMPDIR/out/dynamic0.mul" "$TMPDIR/out/dynidx0.mul" "$TARGET:/tmp/"
 
 echo "Backing up live files and installing culled ones..."
+STOPPED=0
+INSTALLING=1
 run "$S mv $BD/dynamic0.mul $BD/dynamic0.mul.bkp.$STAMP && \
 	$S mv $BD/dynidx0.mul $BD/dynidx0.mul.bkp.$STAMP && \
 	$S install -m 644 -o ouo -g ouo /tmp/dynamic0.mul $BD/dynamic0.mul && \
 	$S install -m 644 -o ouo -g ouo /tmp/dynidx0.mul $BD/dynidx0.mul && \
 	rm /tmp/dynamic0.mul /tmp/dynidx0.mul"
+INSTALLING=0
 echo "$BD/dynamic0.mul"
 echo "$BD/dynidx0.mul"
 echo "$BD/dynamic0.mul.bkp.$STAMP"
