@@ -2245,6 +2245,9 @@ PostLogin(CPlayer *player, uint32_t addr)
  * NULL check (0x0049278E). Our login flow can reach the sequence for a
  * player whose socket has already gone, so the store is guarded. The
  * bail-out itself is the binary's (0x00492789 JNZ).
+ *
+ * The items of a trade that was open when the world was saved come back to
+ * their owner. The binary saves no world.
  */
 void
 Player_LoginSequence(CPlayer *this, uint32_t addr)
@@ -2297,6 +2300,7 @@ Player_LoginSequence(CPlayer *this, uint32_t addr)
 			((void (*)(void *, CLocation *))VT_FN(cursor, VT_DROP_AT_FEET))(cursor, &savedLoc);
 		}
 	}
+	Trade_ReturnLeftovers(this);
 
 	// Phase 5: Send COMBAT (0x72) with 4 combat bytes
 	PacketManager_MakePacket_COMBAT(&obuf[0], this->mobile.combatByte1, this->mobile.combatByte2, this->mobile.combatByte3, this->mobile.combatByte4);

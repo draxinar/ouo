@@ -336,3 +336,31 @@ CTradeSession_MoveItems(CTradeSession *session)
 	if (sess3 != NULL)
 		CloseTrade(sess3, 1);
 }
+
+/*
+ * Custom - Trade_ReturnLeftovers
+ *
+ * Gives a player back what a trade window held when the world was saved. A
+ * save has the window's container but not the session, so nothing else would
+ * ever empty it. The items go where CTradeSession_ReturnItems puts them.
+ */
+void
+Trade_ReturnLeftovers(CPlayer *player)
+{
+	CItem *self = &player->mobile.container.item;
+	CItem *cont, *next, *item;
+
+	for (cont = player->mobile.container.contents; cont != NULL; cont = next) {
+		next = cont->spatialNext;
+		if ((CEntity_GetBodyType(cont) & 0xFFFF) != 0x1E5E || ((CContainer *)cont)->lockOwner != NULL)
+			continue;
+		while ((item = ((CContainer *)cont)->contents) != NULL) {
+			((void (*)(CItem *))VT_FN(item, VT_HIDE))(item);
+			if (((int (*)(CItem *, CItem *, int))VT_FN(self, VT_EQUIP_ITERATE))(self, item, 0) != 0 || (CEntity_GetBodyType(item) & 0xFFFF) == 0xEED)
+				((void (*)(CItem *, CMobile *))VT_FN(item, VT_ADD_TO_EQUIP))(item, &player->mobile);
+			else
+				((void (*)(CItem *, CLocation *))VT_FN(item, VT_DROP_AT_FEET))(item, CEntity_GetLocation(&self->resourceEntity.entity));
+		}
+		((void (*)(CItem *))VT_FN(cont, VT_DELETE))(cont);
+	}
+}

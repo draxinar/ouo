@@ -29,5 +29,6 @@ void CTradeSession_FindOrCreateSession(CTradeSession **listHead, CPlayer *player
 CTradeSession *CTradeSession_CreateSession(CTradeSession *this, CPlayer *player1, CPlayer *player2, CItem *item); // 0x004D997A
 void CTradeSession_ReturnItems(CTradeSession *session); // 0x004D9BFE
 void SetTradeAcceptState(CTradeSession *session, uint32_t accept1, uint32_t accept2); // 0x004D9E57
+void Trade_ReturnLeftovers(CPlayer *player);
 
 #endif /* TRADE_H_ */
