@@ -12,7 +12,8 @@
 # time) - along with their owned items, pets, houses, and corpses - and
 # leaves all other entities untouched.
 #
-# It uses ../uotools: dynconv (binary<->text) and dynstrip -c (the cull).
+# It uses ../uotools (github.com/draxinar/uotools): dynconv (binary<->text)
+# and dynstrip -c (the cull).
 #
 # Usage: ./systemd/cleanup-chars.sh [--apply] [-m N] [user@host]
 #
@@ -30,7 +31,7 @@
 #
 # Rollback (if --apply produced a bad save, or failed in the installation):
 #   ssh <target> "sudo systemctl stop ouo && sudo sh -ec '
-#       cd /opt/ouo/.rundir/britannia
+#       cd /opt/ouo/.rundir/<server>
 #       for f in dynamic0.mul dynidx0.mul; do
 #           if [ -e \$f.bkp.<stamp> ]; then mv -v \$f.bkp.<stamp> \$f; fi
 #       done' && sudo systemctl start ouo"
@@ -51,7 +52,6 @@ SRCDIR="$(cd "$(dirname "$0")/.." && pwd)"
 TOOLSDIR="$(cd "$SRCDIR/../uotools" && pwd)"
 TARGET="${1:-djc@serpent-isle.com}"
 DESTDIR=/opt/ouo
-BD="$DESTDIR/.rundir/britannia"
 AL="$DESTDIR/.rundir/access.list"
 S="sudo -n"
 STAMP=$(date +%Y%m%d-%H%M%S)
@@ -62,6 +62,13 @@ DYNSTRIP="$TOOLSDIR/dynutil/dynstrip"
 run() {
 	ssh -T "$TARGET" "$@"
 }
+
+# The target's settings name the directory of its world. systemd reads them here
+# as it does for the server's unit.
+SERVER=$(run "$S systemd-run -q --pipe --wait \
+	-p EnvironmentFile=-/etc/default/ouo env" |
+	sed -n 's/^SERVERNAME=//p' | tr '[:upper:]' '[:lower:]')
+BD="$DESTDIR/.rundir/${SERVER:-uogolddemo}"
 
 echo "Building cull tooling..."
 make -C "$TOOLSDIR/dynconv" >/dev/null
@@ -79,7 +86,8 @@ finish() {
 	fi
 	if [ "$INSTALLING" -eq 1 ]; then
 		echo "The installation failed, and ouo on $TARGET is stopped." >&2
-		echo "For the rollback at the top of $0, <stamp> is $STAMP" >&2
+		echo "For the rollback at the top of $0:" >&2
+		echo "<server> is ${BD##*/}, <stamp> is $STAMP" >&2
 	fi
 }
 trap finish EXIT
