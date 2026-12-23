@@ -71,6 +71,7 @@ static void CollectMovementVisibilityExclude(
         CVector *removeList, CVector *insertList, CVector *overlapList, int newX, int newY, int oldX, int oldY, int range, CItem *exclude); // 0x00455A65
 static void StaticInit_LoginScriptList(void); // 0x0045A733
 static int CItem_GetMurderCount(CItem *entity); // 0x0048FFAA
+static void startInTown(CPlayer *this, CLocation *loc);
 
 // 0x00647CD8
 CPlayerList g_PlayerList;
@@ -2063,6 +2064,12 @@ CPlayer_SendDeathIfGhost(CPlayer *this)
  * state, startup scripts, editing state, and help-queue notification.
  * During world load, skips the terrain check and just broadcasts to
  * nearby players.
+ *
+ * MODIFIED: a player without a last valid location takes the login's. The
+ * demo starts everyone on bare land, which gives them one. A newcomer to one
+ * of our towns may start on a dock, and CPlayer_ReturnToHome would send them
+ * to the corner of the map when the tile is taken. Those whom an older server
+ * left in that corner start again in their town.
  */
 void
 CPlayer_SendAppearance(CPlayer *this)
@@ -2085,6 +2092,11 @@ CPlayer_SendAppearance(CPlayer *this)
 		loc.y = (uint16_t)g_mapStartY;
 		loc.z = 0;
 		CLocation_SetLoc(&ent->location, &loc);
+	}
+	if (CLocation_IsInvalid(&this->lastValidLocation)) {
+		if (loc.x == g_mapStartX && loc.y == g_mapStartY)
+			startInTown(this, &loc);
+		CLocation_SetLoc(&this->lastValidLocation, &loc);
 	}
 
 	if (!ent->removedFromWorld) {
@@ -6777,4 +6789,23 @@ CPlayerList_CollectByAccountIDSorted(CVector *results, uint32_t accountId)
 		}
 		base[j] = key;
 	}
+}
+
+/*
+ * Custom - startInTown
+ *
+ * Sets loc to the start of the town that a character was created in, or of
+ * the first town when its creation location is none of them.
+ */
+static void
+startInTown(CPlayer *this, CLocation *loc)
+{
+	CLocation *created = (CLocation *)&((CItem *)this)->resourceEntity.nextInContainer;
+	PlaceName *town;
+
+	for (town = &g_PlaceNameList[g_PlaceNameCount - 1]; town > g_PlaceNameList; town--) {
+		if (town->x == created->x && town->y == created->y)
+			break;
+	}
+	CLocation_Set(loc, town->x, town->y, town->z);
 }

@@ -864,18 +864,19 @@ static const uint16_t g_CheckerGraphics[32] = {
  * Not present on UoDemo, but required on clients from 1.25.30 that show
  * a starting-city list. The order should match the client's own map
  * labels in 1.26.0 and later. Ocllo's coordinates are the demo's own
- * configured start (server.txt: startx 3669, starty 2620).
+ * configured start (server.txt: startx 3669, starty 2620). Each height is
+ * that at which a character stands there.
  */
 PlaceName g_PlaceNameList[] = {
 	{ "Ocllo", "Bountiful Harvest", 3669, 2620, 0 },
 	{ "Minoc", "Tavern", 2477, 411, 15 },
 	{ "Britain", "Sweet Dreams Inn", 1495, 1629, 10 },
-	{ "Moonglow", "Docks", 4406, 1045, 0 },
+	{ "Moonglow", "Docks", 4406, 1045, -2 },
 	{ "Trinsic", "West Gate", 1832, 2779, 0 },
 	{ "Yew", "Center", 545, 982, 0 },
-	{ "Magincia", "Docks", 3675, 2259, 26 },
-	{ "Jhelom", "Docks", 1492, 3696, 0 },
-	{ "Skara Brae", "Docks", 639, 2236, 0 },
+	{ "Magincia", "Docks", 3675, 2259, 20 },
+	{ "Jhelom", "Docks", 1492, 3696, -3 },
+	{ "Skara Brae", "Docks", 639, 2236, -3 },
 	{ "Vesper", "Ironwood Inn", 2771, 977, 0 },
 };
 
