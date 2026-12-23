@@ -22,8 +22,8 @@
 #   -m N         Per-account keep limit (default 5).
 #
 # A step that fails before the installation leaves the world as it was, and
-# the service starts again. An error in the installation leaves it stopped,
-# for the rollback below.
+# the service starts again. So does a stop that could not save. An error in
+# the installation leaves the service stopped, for the rollback below.
 #
 # Default target: djc@serpent-isle.com
 # Requires sudo on the remote (no password).
@@ -89,6 +89,11 @@ if [ "$APPLY" -eq 1 ]; then
 	echo "Stopping ouo on $TARGET (apply mode)..."
 	STOPPED=1
 	run "$S systemctl stop ouo"
+	RESULT=$(run "systemctl show -p Result --value ouo")
+	if [ "$RESULT" != success ]; then
+		echo "The server did not end well ($RESULT): see journalctl -u ouo" >&2
+		exit 1
+	fi
 fi
 
 # Only ouo may read some of these files, so they come through the connection.
