@@ -1386,6 +1386,7 @@ HandlePacket_CHAT_TEXT(CPlayer *player, uint8_t *buf)
  * Handles the inbound CHAT_OPEN (0xB5) packet: a pad byte and a UTF-16BE
  * nickname. The chat nickname is account-scoped, set once, immutable; an
  * empty or unknown nickname triggers the client's nickname dialog. The
+ * spaces around it are dropped, as access.list cannot hold them. The
  * 0xB5 layout is decompiled from the client builder MakePacket
  * (PDSTRUCT_CHAT_OPEN) at 0x08081d9c.
  */
@@ -1394,7 +1395,9 @@ HandlePacket_CHAT_OPEN(CPlayer *player, uint8_t *buf)
 {
 	uint32_t off;
 	uint8_t pad;
-	char name[CHAT_NAME_MAX];
+	char field[CHAT_NAME_MAX];
+	char *name;
+	size_t len;
 	CAccount *acct;
 	const char *nickname;
 
@@ -1403,8 +1406,12 @@ HandlePacket_CHAT_OPEN(CPlayer *player, uint8_t *buf)
 
 	off = 0;
 	GetByte(buf, &off, &pad);
-	GetUnicodeBE(buf, &off, name, sizeof(name));
+	GetUnicodeBE(buf, &off, field, sizeof(field));
 	(void)pad;
+	name = field + strspn(field, " ");
+	for (len = strlen(name); len > 0 && name[len - 1] == ' '; len--)
+		;
+	name[len] = '\0';
 
 	acct = Account_FindByNum(player->accountNum);
 
