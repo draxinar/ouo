@@ -52,7 +52,7 @@ enum AccountFlag {
 void Account_Init(void);
 void Account_ReserveNum(uint32_t accountNum);
 int Account_LoadAll(void);
-void Account_ReloadAll(void);
+int Account_ReloadAll(void);
 int Account_SaveAll(void);
 CAccount *Account_FindByLogin(const char *login);
 CAccount *Account_FindByNum(uint32_t accountNum);

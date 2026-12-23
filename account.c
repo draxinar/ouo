@@ -11,6 +11,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <poll.h>
 #include <stdarg.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -57,6 +58,8 @@ static uint32_t nextAccountNum = 1;
 
 // Custom - path to the account database file
 static const char *accessListPath = "../.rundir/access.list";
+// Custom - that file when the server last read or wrote it
+static struct stat accessListStat;
 
 // Custom - the lines of access.list that the server does not use, or NULL
 static char *keptLines;
@@ -457,14 +460,17 @@ setAccount(CAccount *acct, const CAccount *fields)
  *
  * Has each line of access.list update its account, or make one. The number is
  * what binds the characters, so an account keeps the one it has: a line that
- * gives its name another number stays unused in the file. Text that is too long
- * for a chat name gets a line of its own. The connections of a banned account
- * end. Returns 0, or -1 when the file cannot be read.
+ * gives its name another number stays unused in the file. It keeps its chat name
+ * when the line has none, since an edit may be of a copy from before the player
+ * picked it. Text that is too long for a chat name gets a line of its own. The
+ * connections of a banned account end. Returns 0, or -1 when the file cannot be
+ * read.
  */
 static int
 readAccounts(FILE *fp, int *updated, int *added)
 {
 	CAccount new, *acct, *other;
+	struct stat st;
 	char *line = NULL;
 	size_t size = 0;
 	const char *text, *extra, *why;
@@ -472,6 +478,8 @@ readAccounts(FILE *fp, int *updated, int *added)
 	int got;
 
 	*updated = *added = 0;
+	if (fstat(fileno(fp), &st) != 0)
+		return -1;
 	while ((got = readLine(fp, &line, &size, &text)) == 1) {
 		why = parseLine(text, &new, &extra);
 		acct = Account_FindByLogin(new.login);
@@ -490,9 +498,9 @@ readAccounts(FILE *fp, int *updated, int *added)
 		if (extra != NULL) {
 			snprintf(behind, sizeof(behind), "behind the privilege level of '%s'", new.login);
 			keepLine(extra, behind);
-			if (acct != NULL)
-				memcpy(new.chatName, acct->chatName, sizeof(new.chatName));
 		}
+		if (acct != NULL && new.chatName[0] == '\0')
+			memcpy(new.chatName, acct->chatName, sizeof(new.chatName));
 		if (acct == NULL)
 			(*added)++;
 		else
@@ -506,7 +514,10 @@ readAccounts(FILE *fp, int *updated, int *added)
 		}
 	}
 	free(line);
-	return got;
+	if (got != 0)
+		return -1;
+	accessListStat = st;
+	return 0;
 }
 
 /*
@@ -582,6 +593,55 @@ writeAccounts(FILE *fp)
 }
 
 /*
+ * Custom - changeTime
+ *
+ * Returns the time of the last change to a file, in nanoseconds.
+ */
+static int64_t
+changeTime(const struct stat *st)
+{
+#ifdef __APPLE__
+	return (int64_t)st->st_mtime * 1000000000 + st->st_mtimensec;
+#else
+	return (int64_t)st->st_mtim.tv_sec * 1000000000 + st->st_mtim.tv_nsec;
+#endif
+}
+
+/*
+ * Custom - isEdited
+ *
+ * Tells whether access.list is another file than the server last read or
+ * wrote.
+ */
+static int
+isEdited(void)
+{
+	struct stat st;
+
+	if (stat(accessListPath, &st) != 0)
+		return errno != ENOENT;
+	return st.st_size != accessListStat.st_size || changeTime(&st) != changeTime(&accessListStat);
+}
+
+/*
+ * Custom - readEdits
+ *
+ * Reads access.list again when it was edited. An editor may empty the file
+ * first, and gets a second to write its text. Returns 0, or -1 when the file was
+ * edited, and cannot be read.
+ */
+static int
+readEdits(void)
+{
+	struct stat st;
+	int i;
+
+	for (i = 0; i < 10 && isEdited() && stat(accessListPath, &st) == 0 && st.st_size == 0; i++)
+		poll(NULL, 0, 100);
+	return isEdited() ? Account_ReloadAll() : 0;
+}
+
+/*
  * Custom - findAccessList
  *
  * Finds the file itself, which may lie behind links, and makes an empty one
@@ -602,6 +662,7 @@ findAccessList(char path[PATH_MAX])
 		fd = open(accessListPath, O_WRONLY | O_CREAT, 0600);
 		if (fd < 0)
 			return errno;
+		fstat(fd, &accessListStat);
 		close(fd);
 	}
 	snprintf(path, PATH_MAX, "%s", accessListPath);
@@ -726,7 +787,8 @@ overwriteFile(const char *path)
  *
  * Writes a new access.list and renames it over the old one when it is whole.
  * Without the right to do so, or when the file is a mount or has an access
- * control list, it writes over the old one. The file holds password hashes: the
+ * control list, it writes over the old one. An edit of the old one is read
+ * first, and stays there when that fails. The file holds password hashes: the
  * first one is for its owner alone. Returns 0, or -1 after reporting the error,
  * which leaves the file as it was.
  */
@@ -734,7 +796,8 @@ int
 Account_SaveAll(void)
 {
 	char path[PATH_MAX], tmp[PATH_MAX + 4];
-	int err;
+	struct stat st;
+	int err, i;
 
 	err = findAccessList(path);
 	if (err != 0) {
@@ -742,17 +805,31 @@ Account_SaveAll(void)
 		return -1;
 	}
 	snprintf(tmp, sizeof(tmp), "%s.tmp", path);
-	err = hasAcl(path) ? EPERM : writeNewFile(tmp, path);
-	if (err == 0 && rename(tmp, path) != 0)
+	for (i = 0; i < 10; i++) {
+		// It may be edited while the new one is written.
+		if (readEdits() != 0) {
+			unlink(tmp);
+			ReportSaveError("Account", "access.list was edited and cannot be read");
+			return -1;
+		}
+		err = hasAcl(path) ? EPERM : writeNewFile(tmp, path);
+		if (err != 0 || !isEdited())
+			break;
+	}
+	if (err == 0 && (stat(tmp, &st) != 0 || rename(tmp, path) != 0))
 		err = errno;
 	if (err != 0)
 		unlink(tmp);
-	if (err == EACCES || err == EPERM || err == EROFS || err == EBUSY)
+	if (err == EACCES || err == EPERM || err == EROFS || err == EBUSY) {
 		err = overwriteFile(path);
+		if (err == 0 && stat(path, &st) != 0)
+			err = errno;
+	}
 	if (err != 0) {
 		ReportSaveError("Account", strerror(err));
 		return -1;
 	}
+	accessListStat = st;
 	return 0;
 }
 
@@ -760,10 +837,11 @@ Account_SaveAll(void)
  * Custom - Account_ReloadAll
  *
  * Reads access.list again. An account that is gone from the file stays, since
- * its player may be in the world. The main loop calls this in response to
- * SIGHUP.
+ * its player may be in the world, and so do the lines that the server does not
+ * use when the file is empty: it lost its text. The main loop calls this in
+ * response to SIGHUP. Returns 0, or -1 after logging why the file cannot be read.
  */
-void
+int
 Account_ReloadAll(void)
 {
 	FILE *fp;
@@ -780,10 +858,14 @@ Account_ReloadAll(void)
 		free(keptLines);
 		keptLines = lastLines;
 		logAccount("reload failed - access.list: %s", strerror(err));
+	} else if (updated + added == 0 && keptLines == NULL) {
+		keptLines = lastLines;
+		logAccount("access.list is empty: the next save writes its lines again");
 	} else {
 		free(lastLines);
 		logAccount("reloaded access.list (%d updated, %d added)", updated, added);
 	}
+	return err == 0 ? 0 : -1;
 }
 
 /*
@@ -854,6 +936,7 @@ Account_FindByChatName(const char *chatName)
 void
 Account_SetChatName(CAccount *acct, const char *chatName)
 {
+	readEdits();
 	strncpy(acct->chatName, chatName, 31);
 	acct->chatName[31] = '\0';
 	Account_SaveAll();
@@ -989,6 +1072,8 @@ Account_FindOrCreate(const char *login, const char *password)
 	if (!Account_ValidateLogin(login) || !Account_ValidatePassword(password))
 		return NULL;
 
+	if (Account_FindByLogin(login) == NULL && readEdits() != 0)
+		return NULL;
 	if (Account_FindByLogin(login) != NULL)
 		return Account_Authenticate(login, password);
 	if (isKept(login)) {
