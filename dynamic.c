@@ -2909,34 +2909,168 @@ SetSaveFile(SaveFile *file, const char *path, const char *bkp)
 }
 
 /*
+ * Custom - listSaveFiles
+ *
+ * Names the files of a save in the order in which they take their place, and
+ * returns how many they are: the index of the world, under
+ * FEAT_CLOSED_ECONOMY the resource bank that it was drained from, and its
+ * data.
+ */
+static int
+listSaveFiles(SaveFile files[3])
+{
+	char bank[256];
+	char bankBkp[256];
+	int n = 0;
+
+	SetSaveFile(&files[n++], GLOBAL_file_dynidx0_mul, GLOBAL_file_dynidx0_bkp);
+	if (feat(FEAT_CLOSED_ECONOMY)) {
+		snprintf(bank, sizeof(bank), "../.rundir/%s/resbank.mul", g_Config.serverName);
+		snprintf(bankBkp, sizeof(bankBkp), "../.rundir/%s/resbank.bkp", g_Config.serverName);
+		SetSaveFile(&files[n++], bank, bankBkp);
+	}
+	SetSaveFile(&files[n++], GLOBAL_file_dynamic0_mul, GLOBAL_file_dynamic0_bkp);
+	return n;
+}
+
+/*
  * Custom - CommitSaveFiles
  *
  * Renames the new files of a save over those of the last one, which stay as
  * .bkp hard links. Replaces the demo build's byte-copy .mul-to-.bkp backup
  * step. A file system or a file of root's that takes no hard link has no
  * backup. All the backups are there before the first rename, and a rename that
- * fails puts them back, so that the files stay those of one save. Returns 0,
- * or the errno of that rename.
+ * fails puts them back, so that the files stay those of one save. Where that
+ * fails too, the other new files stay for finishSave. Returns 0, or the errno
+ * of the first rename that failed.
  */
 static int
 CommitSaveFiles(SaveFile *files, int n)
 {
-	int i;
+	int i, done;
 	int err;
 
 	for (i = 0; i < n; i++) {
 		unlink(files[i].bkp);
 		link(files[i].path, files[i].bkp);
 	}
-	for (i = 0; i < n; i++) {
-		if (rename(files[i].tmp, files[i].path) != 0) {
-			err = errno;
-			while (--i >= 0)
-				rename(files[i].bkp, files[i].path);
-			return err;
+	for (done = 0; done < n; done++) {
+		if (rename(files[done].tmp, files[done].path) == 0)
+			continue;
+		err = errno;
+		for (i = done - 1; i >= 0; i--) {
+			if (rename(files[i].bkp, files[i].path) != 0)
+				return err;
 		}
+		for (i = n - 1; i >= done; i--)
+			unlink(files[i].tmp);
+		return err;
 	}
 	return 0;
+}
+
+/*
+ * Custom - checkSave
+ *
+ * Tells whether an index and a data file are of one save: each block that the
+ * index lists ends in the data as a block does, and the last one at the end
+ * of the data. Up to 7 bytes may follow, since the data in .rundir ended in
+ * their own length until 2026. Otherwise why gets what is wrong, up to size
+ * bytes.
+ */
+static int
+checkSave(const char *indexPath, const char *dataPath, char *why, size_t size)
+{
+	FILE *index, *data;
+	int32_t entry[3];
+	char end[4];
+	long blockEnd, dataEnd = 0;
+	int entries = 0;
+	int ok = 1;
+
+	index = fopen(indexPath, "rb");
+	if (index == NULL) {
+		snprintf(why, size, "%s: %s", indexPath, strerror(errno));
+		return 0;
+	}
+	data = fopen(dataPath, "rb");
+	if (data == NULL) {
+		snprintf(why, size, "%s: %s", dataPath, strerror(errno));
+		fclose(index);
+		return 0;
+	}
+	while (ok && fread(entry, sizeof(entry), 1, index) == 1) {
+		entries++;
+		if (entry[0] == -1 || entry[1] < 1)
+			continue;
+		blockEnd = (long)entry[0] + entry[1];
+		if (blockEnd > dataEnd)
+			dataEnd = blockEnd;
+		ok = fseek(data, blockEnd - 4, SEEK_SET) == 0 && fread(end, sizeof(end), 1, data) == 1 && memcmp(end, "end", sizeof(end)) == 0;
+	}
+	ok = ok && entries > 0 && fseek(data, 0, SEEK_END) == 0 && ftell(data) - dataEnd < 8;
+	fclose(data);
+	fclose(index);
+	if (entries == 0)
+		snprintf(why, size, "%s is empty", indexPath);
+	else if (!ok)
+		snprintf(why, size, "%s and %s are not of one save", indexPath, dataPath);
+	return ok;
+}
+
+/*
+ * Custom - finishSave
+ *
+ * Puts the last files of a save into their place, when the process that wrote
+ * them ended between two renames of CommitSaveFiles. New data without a new
+ * index beside them tell so: the index takes its place first, and a save that
+ * fails removes it last. Returns 1 when it did, 0 when there is no such save,
+ * or -1 with errno set.
+ */
+static int
+finishSave(const SaveFile *files, int n)
+{
+	int i;
+
+	if (access(files[n - 1].tmp, F_OK) != 0 || access(files[0].tmp, F_OK) == 0)
+		return 0;
+	if (!checkSave(files[0].path, files[n - 1].tmp, NULL, 0))
+		return 0;
+	for (i = 1; i < n; i++) {
+		// The bank may have its place already.
+		if (rename(files[i].tmp, files[i].path) != 0 && errno != ENOENT)
+			return -1;
+	}
+	return 1;
+}
+
+/*
+ * Custom - CheckWorldFiles
+ *
+ * Finishes a save that the end of the server interrupted. Ends the server when
+ * the world is damaged in another way: it would lose the blocks that it cannot
+ * read, and save what is left of the world.
+ */
+void
+CheckWorldFiles(void)
+{
+	SaveFile files[3];
+	char why[256], buf[320];
+	int n, finished;
+
+	n = listSaveFiles(files);
+	finished = finishSave(files, n);
+	if (finished < 0) {
+		snprintf(buf, sizeof(buf), "the last save cannot be finished: %s", strerror(errno));
+	} else if (!checkSave(files[0].path, files[n - 1].path, why, sizeof(why))) {
+		snprintf(buf, sizeof(buf), "the world cannot be loaded: %s", why);
+	} else {
+		if (finished)
+			EventLogger_Log(&g_EventLogger, 0, 0, 0, "", "load", "misc", "finished the last save");
+		return;
+	}
+	EventLogger_Log(&g_EventLogger, 0, 0, 0, "", "load", "error", buf);
+	exit(1);
 }
 
 /*
@@ -3005,8 +3139,8 @@ WriteWorld(char *indexPath, char *dataPath)
 /*
  * Custom - SaveDynamic0_WriteCommit
  *
- * Writes the world, and under FEAT_CLOSED_ECONOMY the resource bank that it
- * was drained from, to temporary files, and renames them into place when all
+ * Writes the files of a save, the resource bank under FEAT_CLOSED_ECONOMY
+ * among them, under temporary names, and renames them into place when all
  * of them are on the disk. Assumes the world is already populated
  * (EntityManager_AddAllToWorld done by the caller). Returns 0, or the errno
  * of the first error, after which the files are those of the last save.
@@ -3015,27 +3149,20 @@ int
 SaveDynamic0_WriteCommit(void)
 {
 	SaveFile files[3];
-	char bank[256];
-	char bankBkp[256];
 	int n, i;
 	int err;
 
-	snprintf(bank, sizeof(bank), "../.rundir/%s/resbank.mul", g_Config.serverName);
-	snprintf(bankBkp, sizeof(bankBkp), "../.rundir/%s/resbank.bkp", g_Config.serverName);
-	SetSaveFile(&files[0], GLOBAL_file_dynidx0_mul, GLOBAL_file_dynidx0_bkp);
-	SetSaveFile(&files[1], GLOBAL_file_dynamic0_mul, GLOBAL_file_dynamic0_bkp);
-	SetSaveFile(&files[2], bank, bankBkp);
-	n = feat(FEAT_CLOSED_ECONOMY) ? 3 : 2;
-
-	err = WriteWorld(files[0].tmp, files[1].tmp);
+	n = listSaveFiles(files);
+	// An interrupted save needs its new data, which this one writes over.
+	if (finishSave(files, n) < 0)
+		return errno;
+	err = WriteWorld(files[0].tmp, files[n - 1].tmp);
 	if (err == 0 && feat(FEAT_CLOSED_ECONOMY))
-		err = ResBank_SaveToFile(files[2].tmp);
+		err = ResBank_SaveToFile(files[1].tmp);
 	if (err == 0)
-		err = CommitSaveFiles(files, n);
-	if (err != 0) {
-		for (i = 0; i < n; i++)
-			unlink(files[i].tmp);
-	}
+		return CommitSaveFiles(files, n);
+	for (i = n - 1; i >= 0; i--)
+		unlink(files[i].tmp);
 	return err;
 }
 

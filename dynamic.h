@@ -93,6 +93,7 @@ void LoadDynamic0(void); // 0x004C8DD7
 void Dynamic_FireObjectLoadedEvents(void); // 0x004C90CC
 void Dynamic_SetPendingLoad(void); // 0x004C9161
 void Dynamic_ClearPendingAndFireEvents(void); // 0x004C9170
+void CheckWorldFiles(void);
 int SaveDynamic0_WriteCommit(void);
 void ReportSaveError(const char *what, const char *why);
 void CDataBuffer_WriteField(CDataBuffer *b, const char *key, const char *value);

@@ -19,6 +19,7 @@
 #include "container.h"
 #include "convo.h"
 #include "defcon.h"
+#include "dynamic.h"
 #include "egg.h"
 #include "entitymanager.h"
 #include "gamecentmon.h"
@@ -840,6 +841,8 @@ CBlockManager_LoadAll(CBlockManager *this)
 	CWeaponManager_LoadAll(&g_WeaponManager);
 
 	ProgressBar_Update(60);
+	// Custom: the bank and the world have to be those of one save.
+	CheckWorldFiles();
 	LoadResRegions();
 	InitResourceTypeIds();
 	LoadAll_Statics();
