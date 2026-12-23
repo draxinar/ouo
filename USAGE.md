@@ -132,7 +132,7 @@ Accounts auto-create on first login, so to promote a user:
 3. Reload the server, which drops no player but a banned one:
 
 ```
-$ sudo kill -HUP $(pgrep -o ouo)
+$ sudo kill -HUP $(pgrep -ox ouo)
 ```
 
 The server also reads an edited file before it writes it, which it does at every new account or chat nickname, every 17 minutes and when it stops. It may read half of a text that comes in pieces: have a script edit a copy beside it, made with `cp -p`, and rename that over the file. Stop the server first to rename an account, to change its number, to take its nickname away or to delete it.
