@@ -519,12 +519,8 @@ CTimeManager_Update(void)
 	// ships SaveDynamic0 unwired; this restores a save cadence using
 	// the same bitmask pattern as the other periodic subsystems.
 	if ((tickCount & 0xFFF) == 0 && tickCount != 0) {
-		SaveDynamic0();
 		Account_SaveAll();
-		// CUSTOM (FEAT_CLOSED_ECONOMY): persist the live resource bank alongside
-		// the periodic world save so drained quantities[] survive a restart.
-		// No-op in the default build (SaveAll_ResBank forwards to NoOp).
-		SaveAll_ResBank();
+		SaveDynamic0();
 	}
 
 	// Custom: gamewide resource-regrowth tick every 16384 ticks

@@ -10,7 +10,7 @@ LDFLAGS+=-pthread
 LDLIBS+=-lm
 
 ifdef M32
-CFLAGS+=-m32
+CFLAGS+=-m32 -D_FILE_OFFSET_BITS=64
 LDFLAGS+=-m32
 endif
 

@@ -112,6 +112,8 @@ $ sudo kill -HUP $(pgrep -o ouo)
 
 Do so at once: the server writes the file at every new account or chat nickname, every 17 minutes and when it stops, and an edit that it has not read is lost. To edit the file at leisure, stop the server first.
 
+It writes a new file and renames it over the old one, and the file belongs to the server's user from then on. When it may not write the directory, or the file is mounted by itself or has an access control list, it writes over the old text, which a kill of the server in the middle can damage. The path may be a link to a file in another directory.
+
 `plevel` and `flags` are applied in `Player_Login` and cleared on logout, so they affect every character on the account on every login. Already-connected users must disconnect and reconnect for a change to take effect.
 
 The `-gm` server flag auto-applies GameMaster + GodMode to every player at login, overriding access.list. Useful for local testing; do not use in production.

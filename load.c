@@ -21,7 +21,6 @@
 #include "io.h"
 #include "load.h"
 #include "magicfactory.h"
-#include "feature.h"
 #include "main.h"
 #include "multi.h"
 #include "region.h"
@@ -758,17 +757,9 @@ SaveAll_ResTypes(void)
  *
  * Thin wrapper that calls CResBankManager::NoOp on g_ResBankManager.
  * Zero callers in the binary; the resbank save path was stubbed out.
- *
- * MODIFIED (FEAT_CLOSED_ECONOMY): forward to ResBank_SaveToFile so
- * the live bank (drained quantities[]) persists across restarts. The default
- * build keeps the NoOp, preserving binary behavior.
  */
 void
 SaveAll_ResBank(void)
 {
-	if (feat(FEAT_CLOSED_ECONOMY)) {
-		ResBank_SaveToFile();
-		return;
-	}
 	CResBankManager_NoOp(&g_ResBankManager);
 }

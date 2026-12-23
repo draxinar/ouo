@@ -196,9 +196,11 @@ int
 Server_Loop(void)
 {
 	CListenSocket *listenSocket;
+	CSocket *s;
 	uint32_t lastPeriodicTime, lastTickTime, now;
 	uint32_t beforeTick, afterTick;
 	int i, loaded;
+	int failed = 0;
 
 	g_GameTick = GetTickCount_UO();
 
@@ -325,10 +327,16 @@ Server_Loop(void)
 	// CUSTOM: world-state persistence (binary has no disk-save path).
 	Watchdog_Shutdown();
 	if (loaded) {
-		SaveDynamic0();
-		Account_SaveAll();
-		// CUSTOM (FEAT_CLOSED_ECONOMY): final bank snapshot on clean exit.
-		SaveAll_ResBank();
+		if (SaveDynamic0() != 0)
+			failed = 1;
+		if (Account_SaveAll() != 0)
+			failed = 1;
+	}
+	// CUSTOM: ReportSaveError has written to the game masters. A client that
+	// reads no more does not hold up the stop.
+	for (s = GLOBAL_CSocket_first; s != NULL; s = s->next) {
+		if (s->s != -1 && s->firstSocketBuffer != NULL)
+			s->vtable->Send(s);
 	}
 
 	// The binary's ContainerHandle::ShutdownAll runs after the return, in
@@ -341,6 +349,10 @@ Server_Loop(void)
 	if (VG_LEAKCHECK)
 		freeWorld();
 
+	if (failed) {
+		EventLogger_Log(&g_EventLogger, 0, 0, 0, "", "server", "error", "shutdown after a failed save");
+		return -1;
+	}
 	EventLogger_Log(&g_EventLogger, 0, 0, 0, "", "server", "misc", "shutdown complete");
 	return 0;
 }

@@ -8,16 +8,24 @@
  * CUSTOM - no binary equivalent.
  */
 #include <ctype.h>
+#include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/stat.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <sys/xattr.h>
+#endif
 
 #include "account.h"
+#include "dynamic.h"
+#include "io.h"
 #include "log.h"
 #include "sha256.h"
 
@@ -257,34 +265,200 @@ Account_LoadAll(void)
 }
 
 /*
- * Custom - Account_SaveAll
+ * Custom - writeAccounts
+ *
+ * Writes the lines of access.list.
  */
-void
-Account_SaveAll(void)
+static void
+writeAccounts(FILE *fp)
 {
-	FILE *fp;
-	int i;
+	CAccount *acct;
 	char saltHex[17], hashHex[65];
-
-	fp = fopen(accessListPath, "w");
-	if (fp == NULL) {
-		EventLogger_Log(&g_EventLogger, 0, 0, 0, "", "account", "misc", "failed to save access.list");
-		return;
-	}
+	int i;
 
 	for (i = 0; i < ACCOUNT_HASH_SIZE; i++) {
-		CAccount *acct;
 		for (acct = accountHash[i]; acct != NULL; acct = acct->next) {
 			hexEncode(acct->salt, 8, saltHex);
 			hexEncode(acct->passHash, 32, hashHex);
+			fprintf(fp, "%s %s:%s %u %u %u", acct->login, saltHex, hashHex, acct->accountNum, acct->flags, (unsigned)acct->plevel);
 			if (acct->chatName[0] != '\0')
-				fprintf(fp, "%s %s:%s %u %u %u %s\n", acct->login, saltHex, hashHex, acct->accountNum, acct->flags, (unsigned)acct->plevel, acct->chatName);
-			else
-				fprintf(fp, "%s %s:%s %u %u %u\n", acct->login, saltHex, hashHex, acct->accountNum, acct->flags, (unsigned)acct->plevel);
+				fprintf(fp, " %s", acct->chatName);
+			fputc('\n', fp);
 		}
 	}
+}
 
-	fclose(fp);
+/*
+ * Custom - findAccessList
+ *
+ * Finds the file itself, which may lie behind links, and makes an empty one
+ * where there is none. It takes no path from the root, unlike realpath: the
+ * server's user may lack the right to enter a directory above. Returns 0, or
+ * the errno.
+ */
+static int
+findAccessList(char path[PATH_MAX])
+{
+	char to[PATH_MAX];
+	struct stat st;
+	size_t dir;
+	ssize_t n;
+	int fd, i;
+
+	if (stat(accessListPath, &st) != 0) {
+		fd = open(accessListPath, O_WRONLY | O_CREAT, 0600);
+		if (fd < 0)
+			return errno;
+		close(fd);
+	}
+	snprintf(path, PATH_MAX, "%s", accessListPath);
+	for (i = 0; i < 40; i++) {
+		n = readlink(path, to, sizeof(to));
+		if (n < 0)
+			return errno == EINVAL ? 0 : errno; // EINVAL: it is no link
+		dir = to[0] == '/' ? 0 : (size_t)(strrchr(path, '/') + 1 - path);
+		if (dir + (size_t)n >= PATH_MAX)
+			return ENAMETOOLONG;
+		memcpy(path + dir, to, (size_t)n);
+		path[dir + (size_t)n] = '\0';
+	}
+	return ELOOP;
+}
+
+/*
+ * Custom - hasAcl
+ *
+ * Tells whether a file has an access control list, which a new one would lack.
+ */
+static int
+hasAcl(const char *path)
+{
+#ifdef __linux__
+	return getxattr(path, "system.posix_acl_access", NULL, 0) > 0;
+#else
+	(void)path;
+	return 0;
+#endif
+}
+
+/*
+ * Custom - writeNewFile
+ *
+ * Writes the accounts to tmp, which has the mode and the group of the file
+ * that it is to replace. Returns 0, or the errno of the first error.
+ */
+static int
+writeNewFile(const char *tmp, const char *path)
+{
+	FILE *fp = NULL;
+	struct stat st;
+	int fd;
+
+	if (stat(path, &st) != 0)
+		return errno;
+	fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+	if (fd >= 0 && (fp = fdopen(fd, "w")) == NULL)
+		close(fd);
+	if (fp != NULL) {
+		// Another group must not get the rights of the file's.
+		if (fchown(fd, -1, st.st_gid) != 0)
+			st.st_mode &= ~070;
+		fchmod(fd, st.st_mode & 0777);
+		writeAccounts(fp);
+	}
+	return CloseSaveFile(fp);
+}
+
+/*
+ * Custom - writeAt
+ *
+ * Writes text at an offset of a file. Returns 0, or the errno.
+ */
+static int
+writeAt(int fd, const char *text, size_t size, off_t offset)
+{
+	ssize_t n;
+
+	for (; size > 0; text += n, size -= n, offset += n) {
+		n = pwrite(fd, text, size, offset);
+		if (n < 0)
+			return errno;
+	}
+	return 0;
+}
+
+/*
+ * Custom - overwriteFile
+ *
+ * Writes the accounts over the old text of a file. What it grows by comes
+ * first, so that a full disk leaves the old text. Returns 0, or the errno of
+ * the first error.
+ */
+static int
+overwriteFile(const char *path)
+{
+	FILE *fp;
+	char *text = NULL;
+	size_t size = 0, old;
+	struct stat st;
+	int fd, err;
+
+	fp = open_memstream(&text, &size);
+	if (fp == NULL)
+		return errno;
+	writeAccounts(fp);
+	fd = fclose(fp) == 0 ? open(path, O_WRONLY) : -1;
+	if (fd < 0 || fstat(fd, &st) != 0) {
+		err = errno;
+	} else {
+		old = (size_t)st.st_size < size ? (size_t)st.st_size : size;
+		err = writeAt(fd, text + old, size - old, old);
+		if (err != 0)
+			ftruncate(fd, old);
+		else
+			err = writeAt(fd, text, old, 0);
+		if (err == 0 && (ftruncate(fd, size) != 0 || fsync(fd) != 0))
+			err = errno;
+	}
+	if (fd >= 0)
+		close(fd);
+	free(text);
+	return err;
+}
+
+/*
+ * Custom - Account_SaveAll
+ *
+ * Writes a new access.list and renames it over the old one when it is whole.
+ * Without the right to do so, or when the file is a mount or has an access
+ * control list, it writes over the old one. The file holds password hashes: the
+ * first one is for its owner alone. Returns 0, or -1 after reporting the error,
+ * which leaves the file as it was.
+ */
+int
+Account_SaveAll(void)
+{
+	char path[PATH_MAX], tmp[PATH_MAX + 4];
+	int err;
+
+	err = findAccessList(path);
+	if (err != 0) {
+		ReportSaveError("Account", strerror(err));
+		return -1;
+	}
+	snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+	err = hasAcl(path) ? EPERM : writeNewFile(tmp, path);
+	if (err == 0 && rename(tmp, path) != 0)
+		err = errno;
+	if (err != 0)
+		unlink(tmp);
+	if (err == EACCES || err == EPERM || err == EROFS || err == EBUSY)
+		err = overwriteFile(path);
+	if (err != 0) {
+		ReportSaveError("Account", strerror(err));
+		return -1;
+	}
+	return 0;
 }
 
 /*

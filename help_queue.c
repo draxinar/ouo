@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "account.h"
 #include "container.h"
 #include "dynamic.h"
 #include "egg.h"
@@ -2599,12 +2600,12 @@ GmCommandDispatch(CHelpQueue *q, CPlayer *player, const char *text)
 		return;
 	}
 
-	// Custom: .save - force immediate world save
+	// Custom: .save - force an immediate save of the accounts and the
+	// world
 	if (strcmp(cmd, "save") == 0 && CPlayer_IsEditing(player)) {
-		SaveDynamic0();
-		// CUSTOM (FEAT_CLOSED_ECONOMY): a manual save persists the live bank too.
-		SaveAll_ResBank();
-		CPlayer_SystemMessage(player, "World saved");
+		Account_SaveAll();
+		if (SaveDynamic0() == 0)
+			CPlayer_SystemMessage(player, "World saved");
 		return;
 	}
 

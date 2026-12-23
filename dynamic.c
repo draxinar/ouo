@@ -7,6 +7,7 @@
  * once all blocks are loaded.
  */
 
+#include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,14 +24,17 @@
 #include "dynamic.h"
 #include "egg.h"
 #include "entitymanager.h"
+#include "feature.h"
 #include "fns.h"
 #include "io.h"
+#include "log.h"
 #include "multi.h"
 #include "npc.h"
 #include "objvar.h"
 #include "packet_handler.h"
 #include "player.h"
 #include "region.h"
+#include "resbank.h"
 #include "shopkeeper.h"
 #include "signpost.h"
 #include "taglist.h"
@@ -40,6 +44,15 @@
 #include "weapon.h"
 #include "wombat_compile.h"
 #include "world.h"
+
+/*
+ * Custom - the names of a file that a save replaces.
+ */
+typedef struct SaveFile {
+	char path[1024];
+	char bkp[1024];         // the file of the last save
+	char tmp[1024];         // the new file, until it is whole
+} SaveFile;
 
 static char *ReadToken(char *src, char *dst); // 0x004C8BB7
 static CItem *FindContainerBySerial(CItem *container, uint32_t serial); // 0x004C8C1F
@@ -1316,13 +1329,21 @@ CPlayer_Save(CPlayer *player, CDataBuffer *b, int writeMarker)
  * called"); our periodic cadence and the shutdown save call it.
  *
  * MODIFIED: atomic temp+rename commit replaces the binary's in-place write.
+ * Returns 0, or -1 after reporting the error that kept the last save.
  */
-void
+int
 SaveDynamic0(void)
 {
+	int err;
+
 	EntityManager_AddAllToWorld();
-	SaveDynamic0_WriteCommit();
+	err = SaveDynamic0_WriteCommit();
 	EntityManager_RemoveAllFromWorld();
+	if (err != 0) {
+		ReportSaveError("World", strerror(err));
+		return -1;
+	}
+	return 0;
 }
 
 /*
@@ -2871,77 +2892,87 @@ done_with_object:
 }
 
 /*
- * Custom - CommitSaveFile
+ * Custom - SetSaveFile
  *
- * Atomically swaps tmpPath in as finalPath, first preserving the
- * current finalPath as bkpPath via a hard link. finalPath is only ever
- * replaced by rename(2) - atomic within a directory - so it is never
- * absent or half-written, and bkpPath keeps the previous save. Replaces
- * the demo build's byte-copy .mul-to-.bkp backup step.
- *
- * fopen_ServerSide lowercases every path it opens, so the on-disk files
- * sit at the lowercased path; rename/link/unlink bypass that layer, so
- * we lowercase here to match. tmpPath is already lowercased by the caller.
+ * Names the files that a save of path works with. fopen_ServerSide lowercases
+ * every path it opens, and link, rename and unlink take a path as it is.
  */
 static void
-CommitSaveFile(const char *finalPath, const char *bkpPath, const char *tmpPath)
+SetSaveFile(SaveFile *file, const char *path, const char *bkp)
 {
-	char finalL[1024];
-	char bkpL[1024];
-
-	snprintf(finalL, sizeof(finalL), "%s", finalPath);
-	strlwr(finalL);
-	snprintf(bkpL, sizeof(bkpL), "%s", bkpPath);
-	strlwr(bkpL);
-
-	unlink(bkpL);
-	link(finalL, bkpL);
-	rename(tmpPath, finalL);
+	snprintf(file->path, sizeof(file->path), "%s", path);
+	snprintf(file->bkp, sizeof(file->bkp), "%s", bkp);
+	snprintf(file->tmp, sizeof(file->tmp), "%s.tmp", path);
+	strlwr(file->path);
+	strlwr(file->bkp);
+	strlwr(file->tmp);
 }
 
 /*
- * Custom - SaveDynamic0_WriteCommit
+ * Custom - CommitSaveFiles
  *
- * Serializes every spatial-grid block to temporary index/data files,
- * fsyncs them, and atomically renames them into place (keeping the
- * previous save as .bkp via CommitSaveFile). Used by SaveDynamic0.
- * Assumes the world is already populated (EntityManager_AddAllToWorld
- * done by the caller). The new files are promoted only if every write
- * and fsync
- * succeeded; on any I/O error the previous .mul is left untouched.
+ * Renames the new files of a save over those of the last one, which stay as
+ * .bkp hard links. Replaces the demo build's byte-copy .mul-to-.bkp backup
+ * step. A file system or a file of root's that takes no hard link has no
+ * backup. All the backups are there before the first rename, and a rename that
+ * fails puts them back, so that the files stay those of one save. Returns 0,
+ * or the errno of that rename.
  */
-void
-SaveDynamic0_WriteCommit(void)
+static int
+CommitSaveFiles(SaveFile *files, int n)
+{
+	int i;
+	int err;
+
+	for (i = 0; i < n; i++) {
+		unlink(files[i].bkp);
+		link(files[i].path, files[i].bkp);
+	}
+	for (i = 0; i < n; i++) {
+		if (rename(files[i].tmp, files[i].path) != 0) {
+			err = errno;
+			while (--i >= 0)
+				rename(files[i].bkp, files[i].path);
+			return err;
+		}
+	}
+	return 0;
+}
+
+/*
+ * Custom - isWritten
+ *
+ * Tells whether f is open and has taken all that was written to it.
+ */
+static int
+isWritten(FILE *f)
+{
+	return f != NULL && !ferror(f);
+}
+
+/*
+ * Custom - WriteWorld
+ *
+ * Serializes every spatial-grid block to an index and a data file. Returns 0,
+ * or the errno of the first error.
+ */
+static int
+WriteWorld(char *indexPath, char *dataPath)
 {
 	CIndexedFileManager indexedFile;
-	char idxTmp[1024];
-	char dataTmp[1024];
 	int blockIdx;
-	int ok;
-
-	snprintf(idxTmp, sizeof(idxTmp), "%s.tmp", GLOBAL_file_dynidx0_mul);
-	snprintf(dataTmp, sizeof(dataTmp), "%s.tmp", GLOBAL_file_dynamic0_mul);
-	// fopen_ServerSide lowercases the path it opens, so the temp files
-	// land at the lowercased path. Match that here so the unlink() below
-	// and the rename() in CommitSaveFile hit the real files.
-	strlwr(idxTmp);
-	strlwr(dataTmp);
+	int indexErr, dataErr;
 
 	CIndexedFileManager_Constructor(&indexedFile);
-	CIndexedFileManager_Open(&indexedFile, idxTmp, dataTmp, "wb");
-
-	if (indexedFile.indexFile == NULL || indexedFile.dataFile == NULL) {
-		CIndexedFileManager_Close(&indexedFile);
-		CIndexedFileManager_Destructor(&indexedFile);
-		unlink(idxTmp);
-		unlink(dataTmp);
-		return;
-	}
+	CIndexedFileManager_Open(&indexedFile, indexPath, dataPath, "wb");
 
 	for (blockIdx = 0; blockIdx < g_SpatialGrid.totalBlocks; blockIdx++) {
 		CItem *itemHead;
 		CItem *item;
 		CDataBuffer buf;
+
+		if (!isWritten(indexedFile.indexFile) || !isWritten(indexedFile.dataFile))
+			break;
 
 		CDataBuffer_Constructor(&buf);
 		itemHead = g_MapBlocks[blockIdx].itemHead;
@@ -2966,25 +2997,66 @@ SaveDynamic0_WriteCommit(void)
 		CDataBuffer_Destructor(&buf);
 	}
 
-	// Promote the temp files only if every write and fsync succeeded so
-	// a disk error cannot corrupt the live save.
-	ok = (ferror(indexedFile.indexFile) == 0 && ferror(indexedFile.dataFile) == 0);
-	if (ok && (fflush(indexedFile.indexFile) != 0 || fsync(fileno(indexedFile.indexFile)) != 0))
-		ok = 0;
-	if (ok && (fflush(indexedFile.dataFile) != 0 || fsync(fileno(indexedFile.dataFile)) != 0))
-		ok = 0;
+	indexErr = CloseSaveFile(indexedFile.indexFile);
+	dataErr = CloseSaveFile(indexedFile.dataFile);
+	return indexErr != 0 ? indexErr : dataErr;
+}
 
-	CIndexedFileManager_Close(&indexedFile);
+/*
+ * Custom - SaveDynamic0_WriteCommit
+ *
+ * Writes the world, and under FEAT_CLOSED_ECONOMY the resource bank that it
+ * was drained from, to temporary files, and renames them into place when all
+ * of them are on the disk. Assumes the world is already populated
+ * (EntityManager_AddAllToWorld done by the caller). Returns 0, or the errno
+ * of the first error, after which the files are those of the last save.
+ */
+int
+SaveDynamic0_WriteCommit(void)
+{
+	SaveFile files[3];
+	char bank[256];
+	char bankBkp[256];
+	int n, i;
+	int err;
 
-	if (ok) {
-		CommitSaveFile(GLOBAL_file_dynidx0_mul, GLOBAL_file_dynidx0_bkp, idxTmp);
-		CommitSaveFile(GLOBAL_file_dynamic0_mul, GLOBAL_file_dynamic0_bkp, dataTmp);
-	} else {
-		unlink(idxTmp);
-		unlink(dataTmp);
+	snprintf(bank, sizeof(bank), "../.rundir/%s/resbank.mul", g_Config.serverName);
+	snprintf(bankBkp, sizeof(bankBkp), "../.rundir/%s/resbank.bkp", g_Config.serverName);
+	SetSaveFile(&files[0], GLOBAL_file_dynidx0_mul, GLOBAL_file_dynidx0_bkp);
+	SetSaveFile(&files[1], GLOBAL_file_dynamic0_mul, GLOBAL_file_dynamic0_bkp);
+	SetSaveFile(&files[2], bank, bankBkp);
+	n = feat(FEAT_CLOSED_ECONOMY) ? 3 : 2;
+
+	err = WriteWorld(files[0].tmp, files[1].tmp);
+	if (err == 0 && feat(FEAT_CLOSED_ECONOMY))
+		err = ResBank_SaveToFile(files[2].tmp);
+	if (err == 0)
+		err = CommitSaveFiles(files, n);
+	if (err != 0) {
+		for (i = 0; i < n; i++)
+			unlink(files[i].tmp);
 	}
+	return err;
+}
 
-	CIndexedFileManager_Destructor(&indexedFile);
+/*
+ * Custom - ReportSaveError
+ *
+ * Logs why the world or the accounts are not saved, and tells the game
+ * masters in the world.
+ */
+void
+ReportSaveError(const char *what, const char *why)
+{
+	CPlayer *p;
+	char buf[128];
+
+	snprintf(buf, sizeof(buf), "%s save failed: %s", what, why);
+	EventLogger_Log(&g_EventLogger, 0, 0, 0, "", "save", "error", buf);
+	for (p = g_PlayerList.head; p != NULL; p = p->next) {
+		if (p->pflags & (PlayerIsEditing | PlayerIsGameMaster))
+			CPlayer_SystemMessage(p, buf);
+	}
 }
 
 /*

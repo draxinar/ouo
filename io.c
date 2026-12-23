@@ -6,9 +6,11 @@
  * CRT functions otherwise.
  */
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "fns.h"
 
@@ -322,4 +324,23 @@ fgetc_ServerSide(FILE *f)
 	byte = ((unsigned char *)ch->pageBuffer)[ch->pageCurOff];
 	ch->pageCurOff++;
 	return (int)byte;
+}
+
+/*
+ * Custom - CloseSaveFile
+ *
+ * Brings a written file to the disk and closes it. Returns 0 when all of it
+ * is there, or the errno of the first error, that of the fopen when f is
+ * NULL.
+ */
+int
+CloseSaveFile(FILE *f)
+{
+	int err = 0;
+
+	if (f == NULL || ferror(f) || fflush(f) != 0 || fsync(fileno(f)) != 0)
+		err = errno != 0 ? errno : EIO;
+	if (f != NULL && fclose_ServerSide(f) != 0 && err == 0)
+		err = errno;
+	return err;
 }

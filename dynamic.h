@@ -88,12 +88,13 @@ void CGuard_Save(CNPC *npc, CDataBuffer *b, int writeMarker); // 0x004C832B
 void CShopkeeper_Save(CNPC *npc, CDataBuffer *b, int writeMarker); // 0x004C835B
 void CEgg_Save(CItem *item, CDataBuffer *b, int writeMarker); // 0x004C83D0
 void CPlayer_Save(CPlayer *player, CDataBuffer *b, int writeMarker); // 0x004C842C
-void SaveDynamic0(void); // 0x004C8A5C
+int SaveDynamic0(void); // 0x004C8A5C
 void LoadDynamic0(void); // 0x004C8DD7
 void Dynamic_FireObjectLoadedEvents(void); // 0x004C90CC
 void Dynamic_SetPendingLoad(void); // 0x004C9161
 void Dynamic_ClearPendingAndFireEvents(void); // 0x004C9170
-void SaveDynamic0_WriteCommit(void);
+int SaveDynamic0_WriteCommit(void);
+void ReportSaveError(const char *what, const char *why);
 void CDataBuffer_WriteField(CDataBuffer *b, const char *key, const char *value);
 void CDataBuffer_WriteInt(CDataBuffer *b, const char *key, int value);
 void Dynamic_LoadEntity(CItem *entity, const char *name, int type, uintptr_t value); // 0x004C8EEB

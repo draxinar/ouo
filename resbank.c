@@ -6,6 +6,7 @@
  * the helpers that mix in stat, skill, and equipment defaults.
  */
 
+#include <errno.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -1338,29 +1339,20 @@ CResBankManager_SaveResBank(CResBankManager *this, char **destPtr)
 /*
  * Custom - ResBank_SaveToFile
  *
- * Writes the serialized resbank to ../.rundir/<server>/resbank.mul. The
- * binary's SaveResBank fills a caller-supplied buffer and has no caller of
- * its own, so the buffer and the file IO live here.
+ * Writes the serialized resbank to path. Returns 0, or the errno of the first
+ * error. The binary's SaveResBank fills a caller-supplied buffer and has no
+ * caller of its own, so the buffer and the file IO live here.
  */
-void
-ResBank_SaveToFile(void)
+int
+ResBank_SaveToFile(const char *path)
 {
 	FILE *f;
-	char path[256];
-	char lowerName[128];
 	char *buf;
 	char *cur;
 	size_t cap;
 	int regions;
 	CResBankRegion *region;
-
-	{
-		int j;
-		for (j = 0; j < (int)sizeof(lowerName) - 1 && g_Config.serverName[j]; j++)
-			lowerName[j] = (g_Config.serverName[j] >= 'A' && g_Config.serverName[j] <= 'Z') ? g_Config.serverName[j] + 32 : g_Config.serverName[j];
-		lowerName[j] = '\0';
-	}
-	snprintf(path, sizeof(path), "../.rundir/%s/resbank.mul", lowerName);
+	int err;
 
 	regions = 0;
 	for (region = g_ResBankManager.first; region != NULL; region = region->next)
@@ -1371,18 +1363,18 @@ ResBank_SaveToFile(void)
 	cap = 8 + (size_t)regions * (1 + 6 * 4 + 1 + 4 + RESBANK_MAX_TEMPLATES * 8) + 1;
 	buf = (char *)OperatorNew(cap);
 	if (buf == NULL)
-		return;
+		return ENOMEM;
 
 	cur = buf;
 	CResBankManager_SaveResBank(&g_ResBankManager, &cur);
 
 	f = fopen_ServerSide(path, "wb");
-	if (f != NULL) {
+	if (f != NULL)
 		fwrite_ServerSide(buf, 1, (size_t)(cur - buf), f);
-		fclose_ServerSide(f);
-	}
+	err = CloseSaveFile(f);
 
 	OperatorDelete(buf);
+	return err;
 }
 
 /*
