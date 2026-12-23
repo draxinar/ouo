@@ -234,6 +234,12 @@ clean:
 
 install: $(TARG)
 	install -d $(DESTDIR)/opt/ouo/run
+# Root runs scripts from there, which ouo must not replace. So ouo cannot make
+# the directory for its backups.
+	[ "$$(id -u)" -ne 0 ] || chown root:root $(DESTDIR)/opt/ouo
+	[ "$$(id -u)" -ne 0 ] || [ -e $(DESTDIR)/opt/ouo/backups ] || \
+		[ -L $(DESTDIR)/opt/ouo/backups ] || ! id ouo > /dev/null 2>&1 || \
+		install -d -o ouo -g ouo -m 700 $(DESTDIR)/opt/ouo/backups
 	install -m 755 $(TARG) $(DESTDIR)/opt/ouo/run/$(TARG)
 	install -m 755 systemd/ouo-status.sh $(DESTDIR)/opt/ouo/ouo-status.sh
 	install -m 755 systemd/ouo-coredump.sh $(DESTDIR)/opt/ouo/ouo-coredump.sh

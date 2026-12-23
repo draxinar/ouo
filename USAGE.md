@@ -40,25 +40,22 @@ Connect with an Ultima Online client (versions 1.25.30 to 5.0.9.1) to port 2593.
 
 Install `zstd` as well, with which the backups are compressed.
 
-Create a dedicated system user and directory tree:
+Install the server that you built above, which adds systemd units, helper scripts and a default environment file (`/etc/default/ouo`):
+
+```
+$ sudo make install
+```
+
+Create a system user for it, with the game data and a directory for the backups:
 
 ```
 $ sudo useradd -r -s /usr/sbin/nologin -d /opt/ouo ouo
-$ sudo mkdir -p /opt/ouo/run
-$ sudo chown ouo:ouo /opt/ouo /opt/ouo/run
+$ sudo git clone https://github.com/draxinar/rundir.git /opt/ouo/.rundir
+$ sudo chown -R ouo:ouo /opt/ouo/.rundir
+$ sudo install -d -o ouo -g ouo -m 700 /opt/ouo/backups
 ```
 
-Clone, build, and install:
-
-```
-$ sudo -u ouo git clone https://github.com/draxinar/ouo.git /opt/ouo/src
-$ sudo -u ouo git clone https://github.com/draxinar/rundir.git /opt/ouo/.rundir
-$ cd /opt/ouo/src && sudo -u ouo make
-$ sudo make install
-$ sudo chown -R ouo:ouo /opt/ouo
-```
-
-This installs the binary to `/opt/ouo/run/`, systemd units, helper scripts, and a default environment file (`/etc/default/ouo`).
+The rest of `/opt/ouo` belongs to root, who runs some of the scripts in it.
 
 Enable and start the server:
 
@@ -74,6 +71,17 @@ View logs:
 ```
 $ journalctl -u ouo -f
 ```
+
+To upgrade, pull and build the source, and install it:
+
+```
+$ git pull && make
+$ sudo make install
+$ sudo systemctl daemon-reload
+$ sudo systemctl restart ouo
+```
+
+An older version of this guide had the source in `/opt/ouo/src`, where it belongs to `ouo`. Clone it anew into a directory of your own, since root runs its Makefile. Also install the tools named above, which that version left out.
 
 Before you go back to an older version of the server, stop this one and check that the log ends in `shutdown complete`. If it does not, start and stop the server once more: an older one cannot finish a save that was interrupted. Also mend the lines of `access.list` that the log reports with `skipping`, since an older one deletes them. Players who were trading at the stop miss what they had offered until this version runs again.
 
