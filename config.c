@@ -16,6 +16,7 @@
 #include "dat.h"
 
 #include "containerhandle.h"
+#include "fns.h"
 #include "io.h"
 #include "main.h"
 #include "region.h"
@@ -213,6 +214,9 @@ strdup_ServerSide(const char *src)
  * Loads server-side config (server.cfg) into the CConfig singleton,
  * seeding data-file paths and world dimensions from defaults when the
  * config file or individual keys are missing.
+ *
+ * MODIFIED: names the server.txt that it cannot open on stderr. The binary
+ * ends without a word.
  */
 int
 CConfig_Init(CConfig *this)
@@ -256,8 +260,10 @@ CConfig_Init(CConfig *this)
 	conf->isMultisW = 0;
 	sprintf(key, "../.rundir/%s/server.txt", conf->serverName);
 	f = fopen_ServerSide(key, "r");
-	if (!f)
+	if (!f) {
+		perror(strlwr(key));
 		exit(1);
+	}
 	do {
 		line = GetLine(f);
 		if (line) {
