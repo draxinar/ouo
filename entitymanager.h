@@ -33,5 +33,6 @@ CEntityManager *CEntityManager_Constructor(CEntityManager *this); // 0x00492C6B
 void CEntityManager_Destructor(CEntityManager *this); // 0x00492C87
 
 void EntityManager_ShutdownArchive(void); // Custom
+void EntityManager_LogOrphans(void); // Custom
 
 #endif /* ENTITYMANAGER_H_ */

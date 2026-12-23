@@ -83,7 +83,7 @@ Accounts are stored in `../.rundir/access.list`, one line per account:
 login salt_hex:hash_hex accountNum flags plevel
 ```
 
-The login may hold spaces: it ends before the first field with a colon. A chat nickname may follow the `plevel`.
+The login may hold spaces: it ends before the first field with a colon. A chat nickname of up to 31 characters may follow the `plevel`. The server moves longer text to a line of its own.
 
 Accounts auto-create on first login, so to promote a user:
 
@@ -112,9 +112,11 @@ Accounts auto-create on first login, so to promote a user:
 $ sudo kill -HUP $(pgrep -o ouo)
 ```
 
-Do so at once: the server writes the file at every new account or chat nickname, every 17 minutes and when it stops, and an edit that it has not read is lost. To edit the file at leisure, stop the server first.
+Do so at once: the server writes the file at every new account or chat nickname, every 17 minutes and when it stops, and an edit that it has not read is lost. Stop it first to edit the file at leisure, to rename an account, to change its number or to delete it.
 
-It writes a new file and renames it over the old one, and the file belongs to the server's user from then on. When it may not write the directory, or the file is mounted by itself or has an access control list, it writes over the old text, which a kill of the server in the middle can damage. The path may be a link to a file in another directory.
+It writes a new file and renames it over the old one, and the file belongs to the server's user from then on. When it may not write the directory, or the file is mounted by itself or has an access control list, it writes over the old text, which a kill of the server in the middle can damage. The path may be a link to a file in another directory, which has to be there when the server starts.
+
+The server logs a line that it cannot use, such as one with a field missing, and leaves it in the file. It makes no new account by a name in it.
 
 `plevel` and `flags` are applied in `Player_Login` and cleared on logout, so they affect every character on the account on every login. Already-connected users must disconnect and reconnect for a change to take effect.
 

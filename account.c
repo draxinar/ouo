@@ -12,6 +12,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <stdarg.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -35,21 +36,31 @@ static int Account_ValidatePassword(const char *password);
 static void generateSalt(uint8_t *salt);
 static void computePassHash(const uint8_t *salt, const char *password, uint8_t *out);
 static void hexEncode(const uint8_t *data, int len, char *out);
-static int hexDecode(const char *hex, uint8_t *out, int len);
-static char *splitLogin(char *line, char login[31]);
-static void skipLine(const char *login, const char *why);
-static void copyChatName(char *dst, const char *src);
+static void hexDecode(const char *hex, uint8_t *out, int len);
+static int parseCredential(const char *text, uint8_t salt[8], uint8_t passHash[32]);
+static const char *splitLogin(const char *line, char login[31]);
+static void logAccount(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+static void keepLine(const char *line, const char *why);
+static int copyChatName(char *dst, const char *src);
 static void appendLogAddress(char *buf, size_t bufSize, int formattedLen, uint32_t addr);
 
 #define ACCOUNT_HASH_SIZE 64
+#define CREDENTIAL_LEN    (16 + 1 + 64) // salt_hex:hash_hex
 
 // Custom - login-to-account hash table
 static CAccount *accountHash[ACCOUNT_HASH_SIZE];
+// Custom - number-to-account hash table
+static CAccount *accountNumHash[ACCOUNT_HASH_SIZE];
 // Custom - next sequential account number to assign
 static uint32_t nextAccountNum = 1;
 
 // Custom - path to the account database file
 static const char *accessListPath = "../.rundir/access.list";
+
+// Custom - the lines of access.list that the server does not use, or NULL
+static char *keptLines;
+// Custom - what parseLine finds in a line with no other fault
+static const char badCredential[] = "bad credential format";
 
 static uint32_t
 hashLogin(const char *login)
@@ -96,64 +107,206 @@ hexEncode(const uint8_t *data, int len, char *out)
 		sprintf(out + i * 2, "%02x", data[i]);
 }
 
-static int
+static void
 hexDecode(const char *hex, uint8_t *out, int len)
 {
 	int i;
 	for (i = 0; i < len; i++) {
-		unsigned int val;
-		if (sscanf(hex + i * 2, "%2x", &val) != 1)
-			return 0;
+		unsigned int val = 0;
+		sscanf(hex + i * 2, "%2x", &val);
 		out[i] = (uint8_t)val;
 	}
+}
+
+/*
+ * Custom - findCredential
+ *
+ * Returns the first credential in a line, salt_hex:hash_hex, which is
+ * CREDENTIAL_LEN long, or NULL.
+ */
+static const char *
+findCredential(const char *line)
+{
+	static const char hex[] = "0123456789abcdefABCDEF";
+
+	for (; *line != '\0' && *line != '\n'; line++) {
+		if (strspn(line, hex) == 16 && line[16] == ':' && strspn(line + 17, hex) >= 64)
+			return line;
+	}
+	return NULL;
+}
+
+/*
+ * Custom - parseCredential
+ *
+ * Decodes the credential field at the start of text. Returns 0 when the
+ * field is none.
+ */
+static int
+parseCredential(const char *text, uint8_t salt[8], uint8_t passHash[32])
+{
+	if (strcspn(text, " \t\r\n") != CREDENTIAL_LEN || findCredential(text) != text)
+		return 0;
+	hexDecode(text, salt, 8);
+	hexDecode(text + 17, passHash, 32);
 	return 1;
+}
+
+/*
+ * Custom - parseNumber
+ *
+ * Reads the decimal field at the start of text, at most max, into value.
+ * Returns the text behind it, or NULL when there is no such field.
+ */
+static const char *
+parseNumber(const char *text, uint32_t max, uint32_t *value)
+{
+	char *end;
+	unsigned long long n;
+
+	text += strspn(text, " \t");
+	n = strtoull(text, &end, 10);
+	if (!isdigit((unsigned char)*text) || n > max || strchr(" \t\r\n", *end) == NULL)
+		return NULL;
+	*value = (uint32_t)n;
+	return end;
 }
 
 /*
  * Custom - splitLogin
  *
- * Copies the login name that starts an access.list line into login, and
- * returns the rest of the line, from the credential on, or NULL when no
- * name fits. A name may contain spaces but no colon, so the credential is
+ * Copies the login name that starts an access.list line into login, which
+ * stays empty when no name fits, and returns the rest of the line, from the
+ * credential on. A name may contain spaces but no colon, so the credential is
  * the field with the line's first colon. A line without a colon has a bad
  * credential, and its name is the first field.
  */
-static char *
-splitLogin(char *line, char login[31])
+static const char *
+splitLogin(const char *line, char login[31])
 {
-	char *credential, *end;
+	const char *credential, *end;
 
-	while (*line == ' ' || *line == '\t')
-		line++;
-	credential = strchr(line, ':');
-	if (credential != NULL) {
+	line += strspn(line, " \t");
+	credential = line + strcspn(line, ":\r\n");
+	if (*credential == ':') {
 		while (credential > line && credential[-1] != ' ' && credential[-1] != '\t')
 			credential--;
 	} else {
-		credential = line + strcspn(line, " \t");
+		credential = line + strcspn(line, " \t\r\n");
+		credential += strspn(credential, " \t");
 	}
 	end = credential;
 	while (end > line && (end[-1] == ' ' || end[-1] == '\t'))
 		end--;
-	if (end == line || end - line > 30)
-		return NULL;
+	if (end - line > 30)
+		end = line;
 	memcpy(login, line, end - line);
 	login[end - line] = '\0';
 	return credential;
 }
 
 /*
- * Custom - skipLine
+ * Custom - logAccount
  *
- * Logs an access.list line that the loaders drop.
+ * Logs an event with category "account".
  */
 static void
-skipLine(const char *login, const char *why)
+logAccount(const char *fmt, ...)
 {
-	char buf[128];
+	char buf[160];
+	va_list ap;
 
-	snprintf(buf, sizeof(buf), "skipping '%s' (%s)", login, why);
+	va_start(ap, fmt);
+	vsnprintf(buf, sizeof(buf), fmt, ap);
+	va_end(ap);
 	EventLogger_Log(&g_EventLogger, 0, 0, 0, "", "account", "misc", buf);
+}
+
+/*
+ * Custom - reserveNumbers
+ *
+ * Reserves each number that stands by itself in a line, or right behind a
+ * password hash: a slip can hide which one is the account's.
+ */
+static void
+reserveNumbers(const char *line)
+{
+	const char *word;
+	size_t len;
+	unsigned long long n;
+
+	for (word = line; *word != '\0'; word += len > 0 ? len : 1) {
+		for (len = 0; isalnum((unsigned char)word[len]); len++)
+			;
+		if (len > 64 && word > line && word[-1] == ':')
+			len = 64;
+		n = strtoull(word, NULL, 10);
+		if (len > 0 && strspn(word, "0123456789") >= len && n < UINT32_MAX)
+			Account_ReserveNum((uint32_t)n);
+	}
+}
+
+/*
+ * Custom - keepLine
+ *
+ * Logs an access.list line that the server does not use, and has
+ * Account_SaveAll write it back, so that an administrator can put it right.
+ * The numbers in it are taken.
+ */
+static void
+keepLine(const char *line, const char *why)
+{
+	char login[31];
+	char *lines;
+	size_t len, n;
+
+	line += strspn(line, " \t\r\n");
+	n = strlen(line);
+	while (n > 0 && (line[n - 1] == '\r' || line[n - 1] == '\n'))
+		n--;
+	if (n == 0)
+		return;
+	splitLogin(line, login);
+	if (login[0] == '\0')
+		snprintf(login, sizeof(login), "%.*s", (int)strcspn(line, " \t\r\n:"), line);
+	logAccount("skipping '%s' (%s)", login, why);
+	reserveNumbers(line);
+
+	len = keptLines != NULL ? strlen(keptLines) : 0;
+	lines = realloc(keptLines, len + n + 2);
+	if (lines == NULL)
+		return;
+	memcpy(lines + len, line, n);
+	strcpy(lines + len + n, "\n");
+	keptLines = lines;
+}
+
+/*
+ * Custom - isKept
+ *
+ * Reports whether a line that the server does not use may be the one of a
+ * login name: the name starts it, or stands before a credential in it, as
+ * where an editor joined two lines. splitLogin may find another name in it,
+ * when the field behind the name is damaged.
+ */
+static int
+isKept(const char *login)
+{
+	size_t len = strlen(login);
+	const char *line, *credential, *end;
+
+	for (line = keptLines; line != NULL && *line != '\0'; line += strcspn(line, "\n") + 1) {
+		if (strncasecmp(line, login, len) == 0 && !isalnum((unsigned char)line[len]))
+			return 1;
+		for (credential = line; (credential = findCredential(credential)) != NULL; credential += CREDENTIAL_LEN) {
+			end = credential;
+			while (end > line && (end[-1] == ' ' || end[-1] == '\t'))
+				end--;
+			if ((size_t)(end - line) >= len && strncasecmp(end - len, login, len) == 0)
+				return 1;
+		}
+	}
+	return 0;
 }
 
 /*
@@ -162,23 +315,24 @@ skipLine(const char *login, const char *why)
  * Copies the optional trailing chat-name field of an access.list line into
  * a 32-byte account field. The chat name is the last field and may contain
  * spaces, so it is taken as the rest of the line: leading whitespace is
- * skipped, the line terminator and trailing spaces are stripped.
+ * skipped, the line terminator and trailing spaces are stripped. Returns 0
+ * for a rest that is no chat name: it is longer, or has a carriage return in
+ * it.
  */
-static void
+static int
 copyChatName(char *dst, const char *src)
 {
-	int i;
+	size_t len;
 
-	while (*src == ' ' || *src == '\t')
-		src++;
-	i = 0;
-	while (src[i] != '\0' && src[i] != '\n' && src[i] != '\r' && i < 31) {
-		dst[i] = src[i];
-		i++;
-	}
-	while (i > 0 && dst[i - 1] == ' ')
-		i--;
-	dst[i] = '\0';
+	src += strspn(src, " \t");
+	len = strlen(src);
+	while (len > 0 && (src[len - 1] == ' ' || src[len - 1] == '\r' || src[len - 1] == '\n'))
+		len--;
+	if (len > 31 || memchr(src, '\r', len) != NULL)
+		return 0;
+	memcpy(dst, src, len);
+	dst[len] = '\0';
+	return 1;
 }
 
 /*
@@ -188,6 +342,7 @@ void
 Account_Init(void)
 {
 	memset(accountHash, 0, sizeof(accountHash));
+	memset(accountNumHash, 0, sizeof(accountNumHash));
 	nextAccountNum = 1;
 }
 
@@ -205,69 +360,202 @@ Account_ReserveNum(uint32_t accountNum)
 }
 
 /*
+ * Custom - readLine
+ *
+ * Has *line hold the next line of access.list, and *text point to it, behind
+ * the byte order mark that some editors write. Returns 1, 0 at the end of the
+ * file, or -1 with errno set, which it also does for a file in UTF-16.
+ */
+static int
+readLine(FILE *fp, char **line, size_t *size, const char **text)
+{
+	ssize_t len;
+
+	len = getline(line, size, fp);
+	if (len == -1)
+		return ferror(fp) ? -1 : 0;
+	if (memchr(*line, '\0', len) != NULL) {
+		logAccount("access.list has a zero byte in it");
+		errno = EILSEQ;
+		return -1;
+	}
+	*text = strncmp(*line, "\xEF\xBB\xBF", 3) == 0 ? *line + 3 : *line;
+	return 1;
+}
+
+/*
+ * Custom - parseLine
+ *
+ * Reads a line of access.list, "login salt_hex:hash_hex accountNum flags
+ * plevel [chatName]", into acct. Returns NULL, or what is wrong with the line.
+ * With badCredential the other fields are set. extra gets text behind the
+ * privilege level that is no chat name, or NULL.
+ */
+static const char *
+parseLine(const char *line, CAccount *acct, const char **extra)
+{
+	const char *rest;
+	uint32_t plevel;
+	int valid;
+
+	*extra = NULL;
+	memset(acct, 0, sizeof(*acct));
+	rest = splitLogin(line, acct->login);
+	valid = parseCredential(rest, acct->salt, acct->passHash);
+	rest = parseNumber(rest + strcspn(rest, " \t\r\n"), UINT32_MAX, &acct->accountNum);
+	if (acct->login[0] == '\0')
+		return "no account name of 1 to 30 characters";
+	if (rest == NULL)
+		return "no account number";
+	rest = parseNumber(rest, UINT32_MAX, &acct->flags);
+	if (rest == NULL)
+		return "no flags";
+	rest = parseNumber(rest, UINT8_MAX, &plevel);
+	if (rest == NULL)
+		return "no privilege level";
+	if (findCredential(rest) != NULL)
+		return "two accounts in one line";
+	acct->plevel = (uint8_t)plevel;
+	if (!copyChatName(acct->chatName, rest))
+		*extra = rest;
+	return valid ? NULL : badCredential;
+}
+
+/*
+ * Custom - setAccount
+ *
+ * Gives an account the fields of another, or makes a new one when acct is
+ * NULL, and reserves its number. Returns the account.
+ */
+static CAccount *
+setAccount(CAccount *acct, const CAccount *fields)
+{
+	CAccount **link;
+
+	if (acct == NULL) {
+		acct = malloc(sizeof(CAccount));
+		link = &accountHash[hashLogin(fields->login)];
+		acct->next = *link;
+		*link = acct;
+	} else {
+		link = &accountNumHash[acct->accountNum % ACCOUNT_HASH_SIZE];
+		while (*link != acct)
+			link = &(*link)->nextNum;
+		*link = acct->nextNum;
+	}
+	memcpy(acct, fields, offsetof(CAccount, next));
+	link = &accountNumHash[acct->accountNum % ACCOUNT_HASH_SIZE];
+	acct->nextNum = *link;
+	*link = acct;
+	Account_ReserveNum(acct->accountNum);
+	return acct;
+}
+
+/*
+ * Custom - readAccounts
+ *
+ * Has each line of access.list update its account, or make one. The number is
+ * what binds the characters, so an account keeps the one it has: a line that
+ * gives its name another number stays unused in the file. Text that is too long
+ * for a chat name gets a line of its own. Returns 0, or -1 when the file
+ * cannot be read.
+ */
+static int
+readAccounts(FILE *fp, int *updated, int *added)
+{
+	CAccount new, *acct, *other;
+	char *line = NULL;
+	size_t size = 0;
+	const char *text, *extra, *why;
+	char behind[80];
+	int got;
+
+	*updated = *added = 0;
+	while ((got = readLine(fp, &line, &size, &text)) == 1) {
+		why = parseLine(text, &new, &extra);
+		acct = Account_FindByLogin(new.login);
+		if (why == badCredential && acct != NULL && acct->accountNum == new.accountNum) {
+			logAccount("'%s' keeps its password (%s)", acct->login, why);
+			memcpy(new.salt, acct->salt, sizeof(new.salt));
+			memcpy(new.passHash, acct->passHash, sizeof(new.passHash));
+			why = NULL;
+		}
+		if (why == NULL && acct != NULL && acct->accountNum != new.accountNum)
+			why = "the account of that name has another number";
+		if (why != NULL) {
+			keepLine(text, why);
+			continue;
+		}
+		if (extra != NULL) {
+			snprintf(behind, sizeof(behind), "behind the privilege level of '%s'", new.login);
+			keepLine(extra, behind);
+			if (acct != NULL)
+				memcpy(new.chatName, acct->chatName, sizeof(new.chatName));
+		}
+		if (acct == NULL)
+			(*added)++;
+		else
+			(*updated)++;
+		acct = setAccount(acct, &new);
+		for (other = acct->nextNum; other != NULL; other = other->nextNum) {
+			if (other->accountNum == acct->accountNum)
+				logAccount("'%s' has the number of '%s'", acct->login, other->login);
+		}
+	}
+	free(line);
+	return got;
+}
+
+/*
  * Custom - Account_LoadAll
  *
- * File format: login salt_hex:hash_hex accountNum flags plevel
+ * Reads access.list at the start and returns the number of accounts. Ends the
+ * server when it cannot read the file, or when a link leads to no file, which
+ * may be on a disk that is not mounted: without its accounts it would make new
+ * ones, and save them over the file.
  */
 int
 Account_LoadAll(void)
 {
 	FILE *fp;
-	char line[256];
-	char login[31], credential[128];
-	uint32_t accountNum, flags;
-	unsigned int plevel;
-	int count = 0;
+	CAccount new, *acct;
+	char *line = NULL;
+	size_t size = 0;
+	const char *text, *extra;
+	struct stat st;
+	int updated, added, got;
 
-	fp = fopen(accessListPath, "r");
-	if (fp == NULL)
+	if (lstat(accessListPath, &st) != 0 && errno == ENOENT)
 		return 0;
-
-	while (fgets(line, sizeof(line), fp) != NULL) {
-		int consumed = 0;
-		char *rest = splitLogin(line, login);
-		if (rest == NULL || sscanf(rest, "%127s %u %u %u%n", credential, &accountNum, &flags, &plevel, &consumed) != 4)
-			continue;
-
-		char *colon = strchr(credential, ':');
-		if (colon == NULL || colon - credential != 16 || strlen(colon + 1) != 64) {
-			skipLine(login, "bad credential format");
-			continue;
-		}
-
-		// An older server made another account, with a higher number,
-		// at every login of a 30-character name: keep the lowest.
-		CAccount *acct = Account_FindByLogin(login);
-		if (acct != NULL) {
-			skipLine(login, "second account of that name");
-			if (accountNum > acct->accountNum)
-				continue;
-		} else {
-			acct = malloc(sizeof(CAccount));
-			strncpy(acct->login, login, 30);
-			acct->login[30] = '\0';
-			uint32_t bucket = hashLogin(acct->login);
-			acct->next = accountHash[bucket];
-			accountHash[bucket] = acct;
-			count++;
-		}
-		acct->accountNum = accountNum;
-		acct->flags = flags;
-		acct->plevel = (uint8_t)plevel;
-		copyChatName(acct->chatName, rest + consumed);
-		hexDecode(credential, acct->salt, 8);
-		hexDecode(colon + 1, acct->passHash, 32);
-		Account_ReserveNum(accountNum);
+	fp = fopen(accessListPath, "r");
+	if (fp == NULL) {
+		fprintf(stderr, "%s: %s\n", accessListPath, strerror(errno));
+		exit(1);
 	}
 
+	// An older server made another account, with a higher number, at every
+	// login of a 30-character name: the lowest counts.
+	while ((got = readLine(fp, &line, &size, &text)) == 1) {
+		if (parseLine(text, &new, &extra) != NULL)
+			continue;
+		acct = Account_FindByLogin(new.login);
+		if (acct == NULL || new.accountNum < acct->accountNum)
+			setAccount(acct, &new);
+	}
+	free(line);
+	if (got != 0 || fseek(fp, 0, SEEK_SET) != 0 || readAccounts(fp, &updated, &added) != 0) {
+		fprintf(stderr, "%s: %s\n", accessListPath, strerror(errno));
+		exit(1);
+	}
 	fclose(fp);
-	return count;
+	return updated + added;
 }
 
 /*
  * Custom - writeAccounts
  *
- * Writes the lines of access.list.
+ * Writes the lines of access.list: the accounts, and then the lines that the
+ * server does not use.
  */
 static void
 writeAccounts(FILE *fp)
@@ -286,6 +574,8 @@ writeAccounts(FILE *fp)
 			fputc('\n', fp);
 		}
 	}
+	if (keptLines != NULL)
+		fputs(keptLines, fp);
 }
 
 /*
@@ -361,8 +651,10 @@ writeNewFile(const char *tmp, const char *path)
 		close(fd);
 	if (fp != NULL) {
 		// Another group must not get the rights of the file's.
-		if (fchown(fd, -1, st.st_gid) != 0)
+		if (fchown(fd, -1, st.st_gid) != 0) {
+			logAccount("access.list loses its group (%s)", strerror(errno));
 			st.st_mode &= ~070;
+		}
 		fchmod(fd, st.st_mode & 0777);
 		writeAccounts(fp);
 	}
@@ -464,76 +756,30 @@ Account_SaveAll(void)
 /*
  * Custom - Account_ReloadAll
  *
- * Re-reads access.list and updates flags/plevel on existing accounts.
- * New accounts found in the file are added. Existing accounts not in the
- * file are left in memory (they may have active sessions).
- * Called from the main loop in response to SIGHUP.
+ * Reads access.list again. An account that is gone from the file stays, since
+ * its player may be in the world. The main loop calls this in response to
+ * SIGHUP.
  */
 void
 Account_ReloadAll(void)
 {
 	FILE *fp;
-	char line[256];
-	char login[31], credential[128];
-	uint32_t accountNum, flags;
-	unsigned int plevel;
-	int updated = 0, added = 0;
+	char *lastLines = keptLines;
+	int updated, added, err = 0;
 
+	keptLines = NULL;
 	fp = fopen(accessListPath, "r");
-	if (fp == NULL) {
-		EventLogger_Log(&g_EventLogger, 0, 0, 0, "", "account", "misc", "reload failed - cannot open access.list");
-		return;
-	}
-
-	while (fgets(line, sizeof(line), fp) != NULL) {
-		int consumed = 0;
-		char *rest = splitLogin(line, login);
-		if (rest == NULL || sscanf(rest, "%127s %u %u %u%n", credential, &accountNum, &flags, &plevel, &consumed) != 4)
-			continue;
-
-		CAccount *acct = Account_FindByLogin(login);
-		if (acct != NULL && acct->accountNum != accountNum) {
-			skipLine(login, "another account number");
-			continue;
-		}
-		if (acct != NULL) {
-			acct->flags = flags;
-			acct->plevel = (uint8_t)plevel;
-			copyChatName(acct->chatName, rest + consumed);
-			char *colon = strchr(credential, ':');
-			if (colon != NULL && colon - credential == 16 && strlen(colon + 1) == 64) {
-				hexDecode(credential, acct->salt, 8);
-				hexDecode(colon + 1, acct->passHash, 32);
-			}
-			updated++;
-		} else {
-			char *colon = strchr(credential, ':');
-			if (colon == NULL || colon - credential != 16 || strlen(colon + 1) != 64)
-				continue;
-			acct = malloc(sizeof(CAccount));
-			strncpy(acct->login, login, 30);
-			acct->login[30] = '\0';
-			acct->accountNum = accountNum;
-			acct->flags = flags;
-			acct->plevel = (uint8_t)plevel;
-			copyChatName(acct->chatName, rest + consumed);
-			hexDecode(credential, acct->salt, 8);
-			hexDecode(colon + 1, acct->passHash, 32);
-
-			uint32_t bucket = hashLogin(acct->login);
-			acct->next = accountHash[bucket];
-			accountHash[bucket] = acct;
-
-			Account_ReserveNum(accountNum);
-			added++;
-		}
-	}
-
-	fclose(fp);
-	{
-		char buf[128];
-		snprintf(buf, sizeof(buf), "reloaded access.list (%d updated, %d added)", updated, added);
-		EventLogger_Log(&g_EventLogger, 0, 0, 0, "", "account", "misc", buf);
+	if (fp == NULL || readAccounts(fp, &updated, &added) != 0)
+		err = errno;
+	if (fp != NULL)
+		fclose(fp);
+	if (err != 0) {
+		free(keptLines);
+		keptLines = lastLines;
+		logAccount("reload failed - access.list: %s", strerror(err));
+	} else {
+		free(lastLines);
+		logAccount("reloaded access.list (%d updated, %d added)", updated, added);
 	}
 }
 
@@ -556,25 +802,17 @@ Account_FindByLogin(const char *login)
 /*
  * Custom - Account_FindByNum
  *
- * Resolve an accountNum back to its CAccount record by scanning all hash
- * buckets. Accounts are keyed by login name in the hash; this scan is used
- * by paths that only have the numeric accountNum (e.g. archived players
- * without a live usersock).
+ * Returns the account that has a number, or NULL. A character knows its
+ * account by the number alone when no connection plays it.
  */
 CAccount *
 Account_FindByNum(uint32_t accountNum)
 {
-	int i;
+	CAccount *acct;
 
-	if (accountNum == 0)
-		return NULL;
-
-	for (i = 0; i < ACCOUNT_HASH_SIZE; i++) {
-		CAccount *acct;
-		for (acct = accountHash[i]; acct != NULL; acct = acct->next) {
-			if (acct->accountNum == accountNum)
-				return acct;
-		}
+	for (acct = accountNumHash[accountNum % ACCOUNT_HASH_SIZE]; acct != NULL; acct = acct->nextNum) {
+		if (acct->accountNum == accountNum)
+			return acct;
 	}
 	return NULL;
 }
@@ -649,34 +887,27 @@ Account_Authenticate(const char *login, const char *password)
 
 /*
  * Custom - Account_Create
+ *
+ * Makes an account and saves it. Returns NULL when there is no number left.
  */
 CAccount *
 Account_Create(const char *login, const char *password)
 {
+	CAccount new = { 0 };
 	CAccount *acct;
-	uint32_t bucket;
 
-	acct = malloc(sizeof(CAccount));
-	strncpy(acct->login, login, 30);
-	acct->login[30] = '\0';
-	generateSalt(acct->salt);
-	computePassHash(acct->salt, password, acct->passHash);
-	acct->accountNum = nextAccountNum++;
-	acct->flags = 0;
-	acct->plevel = 0;
-	acct->chatName[0] = '\0';
-
-	bucket = hashLogin(acct->login);
-	acct->next = accountHash[bucket];
-	accountHash[bucket] = acct;
-
+	if (nextAccountNum == UINT32_MAX) {
+		logAccount("no new account for '%s' (no number is left)", login);
+		return NULL;
+	}
+	strncpy(new.login, login, sizeof(new.login) - 1);
+	generateSalt(new.salt);
+	computePassHash(new.salt, password, new.passHash);
+	new.accountNum = nextAccountNum;
+	acct = setAccount(NULL, &new);
 	Account_SaveAll();
 
-	{
-		char buf[128];
-		snprintf(buf, sizeof(buf), "created '%s' accountNum=%u", acct->login, acct->accountNum);
-		EventLogger_Log(&g_EventLogger, 0, 0, 0, "", "account", "misc", buf);
-	}
+	logAccount("created '%s' accountNum=%u", acct->login, acct->accountNum);
 	return acct;
 }
 
@@ -744,6 +975,10 @@ Account_ValidatePassword(const char *password)
 
 /*
  * Custom - Account_FindOrCreate
+ *
+ * Returns the account of a login, a new one for a new name, or NULL when the
+ * login is refused. A name in a line that the server does not use is an
+ * account whose line an administrator has to put right.
  */
 CAccount *
 Account_FindOrCreate(const char *login, const char *password)
@@ -751,9 +986,13 @@ Account_FindOrCreate(const char *login, const char *password)
 	if (!Account_ValidateLogin(login) || !Account_ValidatePassword(password))
 		return NULL;
 
-	if (Account_FindByLogin(login) == NULL)
-		return Account_Create(login, password);
-	return Account_Authenticate(login, password);
+	if (Account_FindByLogin(login) != NULL)
+		return Account_Authenticate(login, password);
+	if (isKept(login)) {
+		logAccount("no new account for '%s' (a skipped line has that name)", login);
+		return NULL;
+	}
+	return Account_Create(login, password);
 }
 
 /*

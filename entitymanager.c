@@ -8,12 +8,15 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <strings.h>
 
 #include "dat.h"
+#include "account.h"
 #include "egg.h"
 #include "entitymanager.h"
 #include "item.h"
+#include "log.h"
 #include "npc.h"
 #include "packet_manager.h"
 #include "player.h"
@@ -508,6 +511,33 @@ EntityManager_ShutdownArchive(void)
 			CEntity_RemoveAllTimers(entity);
 			CItem_ClearScriptsAndTags(entity);
 			CItem_ReleaseTracking(entity);
+		}
+	}
+}
+
+/*
+ * Custom - EntityManager_LogOrphans
+ *
+ * Logs each archived character whose account access.list does not have. Its
+ * player cannot reach it until an administrator sees to that.
+ */
+void
+EntityManager_LogOrphans(void)
+{
+	int i;
+	CItem *entity;
+	CPlayer *player;
+	char buf[128];
+
+	for (i = 0; i < 0x4000; i++) {
+		for (entity = g_ArchiveHash[i]; entity != NULL; entity = entity->hashNext) {
+			if (!VT_IsPlayer(entity))
+				continue;
+			player = (CPlayer *)entity;
+			if (Account_FindByNum(player->accountNum) != NULL)
+				continue;
+			snprintf(buf, sizeof(buf), "no account has number %u, that of the character '%s'", player->accountNum, CMobile_GetName_VT(entity));
+			EventLogger_Log(&g_EventLogger, 0, 0, 0, "", "account", "misc", buf);
 		}
 	}
 }

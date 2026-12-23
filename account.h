@@ -23,7 +23,7 @@
 __extension__ typedef struct CAccount CAccount;
 
 /*
- * Account record keyed by login, chained in a hash bucket.
+ * Account record, chained in the hash buckets of its login name and its number.
  */
 struct CAccount {
 	char login[31];         // max length per login packet field
@@ -38,6 +38,7 @@ struct CAccount {
 	uint32_t _pad64;        // 64-bit alignment pad
 #endif
 	CAccount *next;
+	CAccount *nextNum;
 };
 
 /*

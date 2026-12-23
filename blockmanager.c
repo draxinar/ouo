@@ -20,6 +20,7 @@
 #include "convo.h"
 #include "defcon.h"
 #include "egg.h"
+#include "entitymanager.h"
 #include "gamecentmon.h"
 #include "load.h"
 #include "main.h"
@@ -848,6 +849,7 @@ CBlockManager_LoadAll(CBlockManager *this)
 	Account_Init();
 	LoadDynamicPhase();
 	Account_LoadAll();
+	EntityManager_LogOrphans();
 
 	ProgressBar_Update(80);
 	LoadAll_LoginScriptEntries();
