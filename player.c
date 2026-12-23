@@ -3552,9 +3552,9 @@ CPlayer_HasGMBody(CPlayer *this)
 /*
  * 0x00454E46 - CPlayer::CancelTrade
  *
- * Closes any trade session involving this player.
+ * Closes any trade session involving this player. Returns 0.
  */
-void
+int
 CPlayer_CancelTrade(CPlayer *player)
 {
 	CTradeSession *session;
@@ -3578,6 +3578,7 @@ CPlayer_CancelTrade(CPlayer *player)
 		session = nextSession;
 	}
 	USED(result);
+	return 0;
 }
 
 /*
