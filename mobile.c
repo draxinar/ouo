@@ -5647,7 +5647,7 @@ CMobile_NotifyDamage(CMobile *target, CMobile *attacker, int flag)
 
 	USED(flag);
 
-	if (atk == NULL)
+	if (attacker == NULL)
 		return;
 
 	AggroInfo_Constructor(&info);

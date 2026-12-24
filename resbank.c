@@ -640,7 +640,7 @@ CResBankDistrib_LoadBankDefs(CResBankDistrib *this)
 				val += targetRegion->maxSpawns[j];
 				switch (opChar) {
 				case '*':
-					val *= operand;
+					val = (int)((uint32_t)val * (uint32_t)operand);
 					break;
 				case '+':
 					val += operand;
@@ -675,7 +675,7 @@ CResBankDistrib_LoadBankDefs(CResBankDistrib *this)
 			val += targetRegion->maxSpawns[bucket];
 			switch (opChar) {
 			case '*':
-				val *= operand;
+				val = (int)((uint32_t)val * (uint32_t)operand);
 				break;
 			case '+':
 				val += operand;

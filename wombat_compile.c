@@ -1094,7 +1094,7 @@ ValidateInWorld(CItem *item)
 	artID = item->resourceEntity.entity.bodyType;
 
 	// Check bitmap: if bit not set, item is valid
-	if ((g_ValidateInWorldBitmap[artID >> 5] & (1 << (artID & 0x1F))) == 0)
+	if ((g_ValidateInWorldBitmap[artID >> 5] & (1U << (artID & 0x1F))) == 0)
 		return 1;
 
 	// Bit is set: look up script by artID string
@@ -2989,6 +2989,10 @@ ClassifyStatement(const char *tokenBuf, CFuncScope *scope)
  * declared type and the resolved RHS type. List-typed LHS values
  * fall through to a clearlist/append sequence when the RHS is not
  * itself a list.
+ *
+ * FIXED: in the step of a for loop the binary takes any name for a
+ * variable, and reads the type of an uninitialized pointer when nobody
+ * declared it. Ours skips such an assignment.
  */
 const char *
 ProcessAssignment(CFuncScope *scope, const char *stream, char *varTokenBuf)
@@ -3002,6 +3006,7 @@ ProcessAssignment(CFuncScope *scope, const char *stream, char *varTokenBuf)
 	int outFlag;
 	ResultNode *lhsCopy;
 
+	varPtr = NULL;
 	stream = ScriptTokenizer_ReadToken(stream, tokenBuf);
 
 	if (!CompareTokenType(tokenBuf, SM_SEMI) && !CompareTokenType(tokenBuf, SM_RPAREN))
@@ -3045,7 +3050,7 @@ do_assign:
 	if (stream == NULL)
 		return NULL;
 
-	if (stream == NULL)
+	if (stream == NULL || varPtr == NULL)
 		goto done;
 	rhsType = ((CNamedScopeEntry *)varPtr)->typeId;
 	if ((unsigned int)rhsType > 5)

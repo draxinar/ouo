@@ -292,7 +292,7 @@ HuffmanCompress(uint8_t *dst, uint8_t *src, int len)
 {
 	int i, entry;
 	int bitCount = 0;
-	int bitValue = 0;
+	uint32_t bitValue = 0;
 	int outLen = 0;
 
 	for (i = 0; i < len; i++) {

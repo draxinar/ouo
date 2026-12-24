@@ -1290,7 +1290,7 @@ FindLocation(const char *name, CLocation *out)
 
 CTradeSession *g_TradeSessionList; // 0x006933D4
 
-#define U32GET(p) ((uint32_t)(((p)[0] << 24) | ((p)[1] << 16) | ((p)[2] << 8) | (p)[3]))
+#define U32GET(p) (((uint32_t)(p)[0] << 24) | ((uint32_t)(p)[1] << 16) | ((uint32_t)(p)[2] << 8) | (uint32_t)(p)[3])
 
 /*
  * GetStat clamp: base + bonus, clamped to [0, 0xFDE8].
@@ -9783,7 +9783,7 @@ HandlePacket_SKILLOCK(CPlayer *this, uint8_t *buf)
 	uint8_t lockState;
 
 	// buf[0] = packet type (0x3A), buf[1..2] = size
-	skillId = ntohs(*(uint16_t *)(buf + 3));
+	skillId = (uint16_t)(buf[3] << 8 | buf[4]);
 	lockState = buf[5];
 
 	if (skillId >= (uint16_t)CSkillManager_GetMaxSkills(&g_SkillManager))

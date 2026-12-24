@@ -638,7 +638,7 @@ LoadAll_ObjScrBitmap(void)
 			value = value * 10 + ((signed char)ch - 0x30);
 		} else {
 			if (value > 0) {
-				g_ValidateInWorldBitmap[value >> 5] |= (1 << (value & 0x1F));
+				g_ValidateInWorldBitmap[value >> 5] |= 1U << (value & 0x1F);
 				value = 0;
 			}
 		}

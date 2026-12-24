@@ -363,7 +363,7 @@ OStream_Put(CBasicFstream *this, char ch)
 {
 	uintptr_t *p = (uintptr_t *)this;
 	uint32_t state = 0;
-	char sentry[8];
+	char sentry[16];
 
 	Iterator_Constructor(sentry, this);
 

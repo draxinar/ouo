@@ -209,7 +209,8 @@ PutString(uint8_t *buf, char *str, int len)
 	int off;
 
 	off = GetPacketOffset(buf);
-	memcpy(&buf[off], str, len);
+	if (len != 0) // an empty string may come as NULL
+		memcpy(&buf[off], str, len);
 	return SetPacketOffset(buf, len + off);
 }
 

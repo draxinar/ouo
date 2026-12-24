@@ -1281,15 +1281,15 @@ CTerrainManager_LOSRaycast(CLocation src, CLocation dst, int flags)
 	}
 
 	// Long-distance path: fixed-point ray stepping.
-	dx_fp = (dx << 16) / steps;
-	dy_fp = (dy << 16) / steps;
-	dz_fp = (dz << 16) / (steps - 1);
+	dx_fp = dx * 0x10000 / steps;
+	dy_fp = dy * 0x10000 / steps;
+	dz_fp = dz * 0x10000 / (steps - 1);
 
-	z_fp = ((int)(int16_t)src.z << 16) + 0x8000;
+	z_fp = (int16_t)src.z * 0x10000 + 0x8000;
 
 	// Ray 1 offset +perpendicular from center line.
-	x1_fp = ((int)(int16_t)src.x << 16) + (dy_fp >> 2) + 0x8000;
-	y1_fp = ((int)(int16_t)src.y << 16) + 0x8000 - (dx_fp >> 2);
+	x1_fp = (int16_t)src.x * 0x10000 + (dy_fp >> 2) + 0x8000;
+	y1_fp = (int16_t)src.y * 0x10000 + 0x8000 - (dx_fp >> 2);
 
 	// Ray 2 offset -perpendicular.
 	x2_fp = x1_fp - (dy_fp >> 1);
@@ -1703,7 +1703,9 @@ SurfaceInfo_GetTopZ(SurfaceInfo *s)
 static __attribute__((unused)) void *
 LOSContext_Constructor(LOSContext *this, int zValue, int flags)
 {
-	CIterCtx_Set((void *)this, (void *)(uintptr_t)zValue);
+	// The binary stores zValue with CIterCtx::Set (0x00423250), whose field
+	// is a pointer.
+	this->zValue = zValue;
 	this->flags = flags;
 	return this;
 }

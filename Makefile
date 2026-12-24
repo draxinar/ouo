@@ -5,6 +5,9 @@ GIT_VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || echo 
 
 CFLAGS+=-Wall -Wextra -Wpedantic -O0 -g -std=c99 -pthread -D_POSIX_C_SOURCE=200809L
 CFLAGS+=-DOUO_VERSION='"$(GIT_VERSION)"'
+# The code comes from a compiler that knew none of these optimizations: it
+# reads memory by other types and counts on integers that wrap around.
+CFLAGS+=-fno-strict-aliasing -fwrapv -fno-delete-null-pointer-checks
 CFLAGS+=$(EXTRA_CFLAGS)
 LDFLAGS+=-pthread
 LDLIBS+=-lm
@@ -17,6 +20,11 @@ endif
 ifdef ASAN
 CFLAGS+=-fsanitize=address
 LDFLAGS+=-fsanitize=address
+endif
+
+ifdef UBSAN
+CFLAGS+=-fsanitize=undefined -fno-wrapv
+LDFLAGS+=-fsanitize=undefined
 endif
 
 ifdef VALGRIND
