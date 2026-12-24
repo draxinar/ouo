@@ -404,7 +404,7 @@ Append_To_CSocketBuffer(CSocket *socket, uint8_t *buf, size_t size)
  * socket on fatal errors. Returns 1 on progress, 0 otherwise.
  *
  * MODIFIED: sends through POSIX send with MSG_NOSIGNAL rather than
- * Winsock.
+ * Winsock, and puts queued packets into shared segments.
  */
 signed int
 CSocketBuffer_Send(CSocketBuffer *this)
@@ -416,7 +416,8 @@ CSocketBuffer_Send(CSocketBuffer *this)
 	// [0x00701660], the binary hands the buffer to the client thread's
 	// queue under a critical section instead of sending. CUSTOM: skipped -
 	// main.c never constructs those objects, so the slot stays null.
-	n = send(this->socket->s, &this->buf[this->socket->totalSent], this->size - this->socket->totalSent, MSG_NOSIGNAL);
+	// MSG_MORE has the kernel wait for the packets behind this one.
+	n = send(this->socket->s, &this->buf[this->socket->totalSent], this->size - this->socket->totalSent, MSG_NOSIGNAL | (this->next != NULL ? MSG_MORE : 0));
 	if (n <= 0) {
 		if (n == -1 && errno != EWOULDBLOCK)
 			this->socket->vtable->Close(this->socket);

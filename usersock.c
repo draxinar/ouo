@@ -8,6 +8,7 @@
 
 #include <errno.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -489,13 +490,14 @@ CUserSock_Accept(CListenSocket *this)
  * version, which the demo binary - serving one client build - has no need
  * for.
  *
- * MODIFIED: the CUserSock_GetServerIP call between SetBlock and the
- * global store is ours; the binary's tail is three stores and the two
- * CSocket calls.
+ * MODIFIED: the socket options and the CUserSock_GetServerIP call are ours.
+ * The binary's tail is three stores and the two CSocket calls.
  */
 CUserSock *
 CUserSock_Constructor(CUserSock *this, int s, int addr)
 {
+	int optval;
+
 	CSocket_Constructor(&this->socket);
 	this->socket.vtable = (CSocket_vtable *)&VTABLE_CUserSock;
 	this->socket.name = "CUserSock";
@@ -545,6 +547,12 @@ CUserSock_Constructor(CUserSock *this, int s, int addr)
 		this->packetTable = Version_GetPacketTable(info ? info->protocol : PROTO_126);
 	}
 
+	// The options that CSocket_Connect gives its connections: what a tick sends
+	// goes out while the client has yet to acknowledge the tick before, and
+	// the system tells when an idle client is gone.
+	optval = 1;
+	setsockopt(s, IPPROTO_TCP, TCP_NODELAY, &optval, sizeof(optval));
+	setsockopt(s, SOL_SOCKET, SO_KEEPALIVE, &optval, sizeof(optval));
 	CSocket_SetSocket(&this->socket, s);
 	CSocket_SetBlock(&this->socket, 0);
 	CUserSock_GetServerIP(this);
