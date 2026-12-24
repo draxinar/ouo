@@ -54,6 +54,7 @@ TARGET="${1:-djc@serpent-isle.com}"
 DESTDIR=/opt/ouo
 AL="$DESTDIR/.rundir/access.list"
 S="sudo -n"
+O="$S runuser -u ouo --"
 STAMP=$(date +%Y%m%d-%H%M%S)
 
 DYNCONV="$TOOLSDIR/dynconv/dynconv"
@@ -88,6 +89,9 @@ finish() {
 		echo "The installation failed, and ouo on $TARGET is stopped." >&2
 		echo "For the rollback at the top of $0:" >&2
 		echo "<server> is ${BD##*/}, <stamp> is $STAMP" >&2
+	fi
+	if [ $((STOPPED + INSTALLING)) -gt 0 ]; then
+		run "$O rm -f $BD/dynamic0.mul.new $BD/dynidx0.mul.new" || true
 	fi
 }
 trap finish EXIT
@@ -132,17 +136,18 @@ if [ "$APPLY" -eq 0 ]; then
 	exit 0
 fi
 
-echo "Uploading culled save to $TARGET:/tmp/..."
-scp -q "$TMPDIR/out/dynamic0.mul" "$TMPDIR/out/dynidx0.mul" "$TARGET:/tmp/"
+echo "Uploading culled save to $TARGET..."
+for f in dynamic0.mul dynidx0.mul; do
+	run "$O sh -c 'cat > $BD/$f.new'" < "$TMPDIR/out/$f"
+done
 
 echo "Backing up live files and installing culled ones..."
 STOPPED=0
 INSTALLING=1
 run "$S mv $BD/dynamic0.mul $BD/dynamic0.mul.bkp.$STAMP && \
 	$S mv $BD/dynidx0.mul $BD/dynidx0.mul.bkp.$STAMP && \
-	$S install -m 644 -o ouo -g ouo /tmp/dynamic0.mul $BD/dynamic0.mul && \
-	$S install -m 644 -o ouo -g ouo /tmp/dynidx0.mul $BD/dynidx0.mul && \
-	rm /tmp/dynamic0.mul /tmp/dynidx0.mul"
+	$S mv $BD/dynamic0.mul.new $BD/dynamic0.mul && \
+	$S mv $BD/dynidx0.mul.new $BD/dynidx0.mul"
 INSTALLING=0
 echo "$BD/dynamic0.mul"
 echo "$BD/dynidx0.mul"
