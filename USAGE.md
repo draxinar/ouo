@@ -98,12 +98,12 @@ $ cd /opt/ouo/.rundir/uogolddemo
 $ sudo -u ouo git checkout -- dynidx0.mul dynamic0.mul
 ```
 
-## Privilegied access
+## Privileged access
 
 Accounts are stored in `../.rundir/access.list`, one line per account:
 
 ```
-login salt_hex:hash_hex accountNum flags plevel
+login salt_hex:hash_hex accountNum flags plevel [chatName]
 ```
 
 The login may hold spaces: it ends before the first field with a colon. A chat nickname of up to 31 characters may follow the `plevel`. The server moves longer text to a line of its own, behind a colon when that would read like the line of an account.
