@@ -305,6 +305,23 @@ EventLogger_Constructor(EventLogger *this)
 }
 
 /*
+ * Custom - printText
+ *
+ * Prints text for the log, with \xNN for each byte that is no printable ASCII
+ * character: a player can send any in a name or a speech, a line end too.
+ */
+static void
+printText(const char *text)
+{
+	for (; *text != '\0'; text++) {
+		if (*text >= ' ' && *text <= '~')
+			putchar(*text);
+		else
+			printf("\\x%02X", (unsigned char)*text);
+	}
+}
+
+/*
  * 0x0046CD9C - EventLogger::Log
  *
  * Stub in the demo binary - always returns 0 regardless of field0 state.
@@ -314,6 +331,7 @@ EventLogger_Constructor(EventLogger *this)
  * events (name non-empty), the name is included in the output. Format:
  *   2026-04-07 14:30:22 category: message
  *   2026-04-07 14:30:22 category: 'name' message
+ * printText keeps each to one line.
  */
 int
 EventLogger_Log(EventLogger *logger, uint32_t accountNum, uint32_t charNum, uint32_t serial, const char *name, const char *category, const char *subcategory, const char *message)
@@ -332,10 +350,16 @@ EventLogger_Log(EventLogger *logger, uint32_t accountNum, uint32_t charNum, uint
 	tm = localtime(&t);
 	strftime(ts, sizeof(ts), "%Y-%m-%d %H:%M:%S", tm);
 
-	if (accountNum != 0 && name[0] != '\0')
-		printf("%s %s: '%s' %s\n", ts, category, name, message);
-	else
-		printf("%s %s: %s\n", ts, category, message);
+	flockfile(stdout); // the watchdog's thread logs too
+	printf("%s %s: ", ts, category);
+	if (accountNum != 0 && name[0] != '\0') {
+		putchar('\'');
+		printText(name);
+		printf("' ");
+	}
+	printText(message);
+	putchar('\n');
+	funlockfile(stdout);
 
 	return 0;
 }
