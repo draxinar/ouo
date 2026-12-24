@@ -1599,10 +1599,17 @@ PacketManager_MakePacket_LOGIN_COMPLETE(uint8_t *buf)
  * 0x0049B40A - PacketManager::MakePacket_ACCT_LOGIN_OK
  *
  * Unused in client >= 1.25.35.
+ *
+ * FIXED: fills the fields of the shard and the starting place with zeros.
+ * The binary copies 16 and 31 bytes from shorter strings, and sends what lies
+ * behind them.
  */
 uint16_t
 PacketManager_MakePacket_ACCT_LOGIN_OK(uint8_t *buf, uint8_t numCharacters, uint8_t v, char *characterNames, char *characterPasswords)
 {
+	char shard[16] = "Britannia";
+	char city[31] = "Ocllo";
+	char place[31] = "Bountiful Harvest";
 	uint16_t result;
 	int i;
 
@@ -1617,11 +1624,11 @@ PacketManager_MakePacket_ACCT_LOGIN_OK(uint8_t *buf, uint8_t numCharacters, uint
 	if (v == 0xCD) {
 		PutByte(buf, 1);
 		PutByte(buf, 0);
-		PutString(buf, "Britannia", 16);
+		PutString(buf, shard, sizeof(shard));
 		PutByte(buf, 1);
 		PutByte(buf, 0);
-		PutString(buf, "Ocllo", 31);
-		result = PutString(buf, "Bountiful Harvest", 31);
+		PutString(buf, city, sizeof(city));
+		result = PutString(buf, place, sizeof(place));
 	}
 	return result;
 }
