@@ -1910,9 +1910,11 @@ GmCommandDispatch(CHelpQueue *q, CPlayer *player, const char *text)
 		npc->resourceAITarget = VT_IsMobile(targItem) ? NPC_RESTGT_MOBILE : NPC_RESTGT_ITEM;
 		CLocation_SetLoc(&npc->patrolTarget, &targItem->resourceEntity.entity.location);
 		npc->isWalking = 1;
+		npc->ltype = NPC_STATE_PURSE_DESIRES;
+		npc->stateInfo2 = VT_IsMobile(targItem) ? NPC_STATE_PURSE_DESIRES : NPC_STATE_IDLE;
 		char msg[160];
-		snprintf(msg, sizeof(msg), "hoardprime: 0x%08X -> %s 0x%08X (rtype=%s/%d) at (%d,%d)", npcSerial, npc->resourceAITarget == 1 ? "mobile" : "item", targSerial,
-		        restypeName, rt->typeId, (int)(int16_t)targItem->resourceEntity.entity.location.x, (int)(int16_t)targItem->resourceEntity.entity.location.y);
+		snprintf(msg, sizeof(msg), "hoardprime: 0x%08X -> %s 0x%08X (rtype=%s/%d) at (%d,%d)", npcSerial, npc->resourceAITarget == NPC_RESTGT_MOBILE ? "mobile" : "item",
+		        targSerial, restypeName, rt->typeId, (int)(int16_t)targItem->resourceEntity.entity.location.x, (int)(int16_t)targItem->resourceEntity.entity.location.y);
 		CPlayer_SystemMessage(player, msg);
 		return;
 	}
