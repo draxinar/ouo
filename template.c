@@ -1416,10 +1416,6 @@ CTemplateManager_SetTypeOnEntity(CItem *entity, const char *subtypeBuf, uint16_t
  * shopkeeper/item/none), writing it to *out. Returns 1 for recognized
  * subtypes, 0 otherwise.
  *
- * MODIFIED: the ITEM branch sets itemFlags |= 0x08 to mark spawner items
- * as transient (not saved to dynamic0.mul), preventing ITEM group NPC
- * accumulation across server restarts.
- *
  * MODIFIED: the "normal" branch allocates a whole CNPC where 0x004BD1A8
  * asks for 0x474 - the CResourceMobile subobject, without the CNPC
  * fields our struct places above it. Our C models the whole hierarchy
@@ -1452,13 +1448,8 @@ CTemplateManager_CreateMobOrItem(CItem **out, const char *subtypeBuf, uint16_t b
 	} else if (strcasecmp(subtypeBuf, "item") == 0) {
 		CItem *item = CWorld_CreateItem(g_World, bodyType);
 		*out = item;
-		if (item != NULL) {
-			// MODIFIED: mark ITEM spawner as transient so it is
-			// not saved to dynamic0.mul (prevents accumulation
-			// of companion NPCs across server restarts)
-			item->itemFlags |= 0x08;
+		if (item != NULL)
 			((void (*)(void *, CLocation *))VT_FN(item, VT_DROP_AT_FEET))(item, loc);
-		}
 	} else if (strcasecmp(subtypeBuf, "none") == 0) {
 		*out = NULL;
 	} else {

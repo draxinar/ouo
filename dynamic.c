@@ -1943,7 +1943,9 @@ LoadDynamic0_ParseBlock(int blockIdx, char *data, int dataLen, CItem *recursiveP
 			} else if (strcmp(keybuf, "eqpos") == 0) {
 				eqpos = atoi(val);
 			} else if (strcmp(keybuf, "stat") == 0) {
-				obj->itemFlags = (uint8_t)atoi(val);
+				// CUSTOM: worlds hold loot and deeds that carry 0x08, which
+				// WriteWorld leaves out once they lie on the ground.
+				obj->itemFlags = (uint8_t)(atoi(val) & ~0x08);
 				CDataManager_SetLockdown(obj, 1);
 			} else if (strcmp(keybuf, "flags") == 0) {
 

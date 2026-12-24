@@ -4990,10 +4990,6 @@ ParseAlignment(char *text)
  * or multi) and places it per qualifier (wear, selfcontained, contained,
  * sellable, buyable, invent, at, in). Returns 1 on success, 0 at end.
  *
- * MODIFIED: 0x186A0-range companion NPCs get itemFlags |= 0x08 so they
- * are transient (not saved to dynamic0.mul), preventing NPC accumulation
- * across server restarts.
- *
  * MODIFIED: under FEAT_CLOSED_ECONOMY the director's things come with the
  * companions that the bank can pay for.
  *
@@ -5134,11 +5130,6 @@ CTemplateManager_SpawnVendorStock(CItem *mob, char *dataCursor, int *counter, CL
 			CMagicItemList_Destructor(&magicList);
 			return 0;
 		}
-
-		// MODIFIED: mark companion NPC as transient so it is
-		// not saved to dynamic0.mul (prevents accumulation
-		// of ITEM group NPCs across server restarts)
-		newEntity->itemFlags |= 0x08;
 
 		if (newEntity->resourceEntity.entity.removedFromWorld != 1) {
 			((void (*)(void *))VT_FN(newEntity, VT_HIDE))(newEntity);
