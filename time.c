@@ -401,11 +401,10 @@ CTimeManager_LogEntityStats(int arg)
  * spawn, weather, timers, player, clock, events, light) in the binary's
  * exact order.
  *
- * MODIFIED: carries an ungated periodic world save every 4096 ticks -
- * Account_SaveAll plus a fork()ed snapshot - which the binary does not
- * have. The auto initial-spawn deadline, resource regrowth and -dumpbank
- * diagnostics are the other CUSTOM additions, and those are flag- or
- * feature-gated.
+ * MODIFIED: saves the accounts and the world every 4096 ticks, which the
+ * binary does not do. The CUSTOM additions, such as the deadline of the
+ * initial spawn, the regrowth of resources and the -dumpbank output, each
+ * need a flag or a feature.
  */
 void
 CTimeManager_Update(void)

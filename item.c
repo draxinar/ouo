@@ -121,8 +121,7 @@ CItem_GetFlags_VT(CItem *item)
  * the spatial map before HIDE fires. Without the second 0x1D from
  * this branch, on every client era the rider keeps a stale copy of
  * the mount mob at its dismount-time location through every
- * re-mount cycle. See CUSTOM_SYSTEMS.md ("OBJ_TO_OBJ Broadcast For
- * Contained Mobiles").
+ * re-mount cycle.
  */
 void
 CItem_AddToContainerVT(CItem *item, CItem *container, CLocation *loc)

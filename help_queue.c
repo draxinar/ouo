@@ -1958,9 +1958,9 @@ GmCommandDispatch(CHelpQueue *q, CPlayer *player, const char *text)
 
 	// Custom: .packmerge NPC_A NPC_B - directly fold two packing NPCs into
 	// one pack via NPC_PackMerge, bypassing the random idle pack-scan, so
-	// tests/test_pack_merge.py can deterministically exercise the
-	// FEAT_ECOLOGY pack-merge path (UoDemo.exe's merge gate is inert - it
-	// only merges when combined hungerCapacity <= 3). The weaker NPC (by
+	// that a test can count on the FEAT_ECOLOGY pack-merge path
+	// (UoDemo.exe's merge gate is inert - it only merges when combined
+	// hungerCapacity <= 3). The weaker NPC (by
 	// encumbrance) becomes a follower of the stronger; read the resulting
 	// follower link back with .dumpnpc (the NpcPack line).
 	if (strncmp(cmd, "packmerge ", 10) == 0 && CPlayer_IsEditing(player)) {
