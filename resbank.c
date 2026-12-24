@@ -2338,15 +2338,16 @@ ClassifyTemplateItems(int templateId)
  * the threshold is maxSpawns[id] >> 4 instead of 0. In the shipped
  * demo, CheckTemplateOverLimit stubs this to a no-op.
  *
- * CUSTOM (FEAT_CLOSED_ECONOMY): the maxSpawns/16 threshold also applies
- * outside nospawn regions, so a resource stops spawning once its bank
- * drops to a sixteenth of capacity.
+ * MODIFIED (FEAT_CLOSED_ECONOMY): the maxSpawns >> 4 threshold applies in
+ * every region, and to all but shopkeepers. The last sixteenth of a resource
+ * is the reserve that keeps the shops staffed.
  */
 static int
 CResBankRegion_CanSpawnTemplate(CResBankRegion *region, uint16_t templateId)
 {
 	NPCTemplate *tmpl;
 	CResourceNode *node;
+	int reserve;
 
 	if (!CResManager_HasByInt(&g_TemplateManager.templates, (uint32_t)templateId))
 		return 0;
@@ -2382,23 +2383,12 @@ CResBankRegion_CanSpawnTemplate(CResBankRegion *region, uint16_t templateId)
 			continue;
 		}
 
-		// Dead in the demo (CheckTemplateOverLimit stub returns 1). Under
-		// FEAT_CLOSED_ECONOMY the gate is live: the binary's initial-spawn
-		// path keyed off `g_SpawningInProgress && region->nospawn`, but our
-		// shipped resbank.mul carries nospawn=0, so
-		// this is MODIFIED to also take the maxSpawns/16 path under the flag -
-		// a resource stops spawning once its bank drops to 1/16 of capacity.
-		if (g_SpawningInProgress && (region->nospawn || feat(FEAT_CLOSED_ECONOMY))) {
-			int quota = region->maxSpawns[nodeId] >> 4;
-			if (region->quantities[nodeId] > quota) {
-				node = node->next;
-				continue;
-			}
-		} else {
-			if (region->quantities[nodeId] > 0) {
-				node = node->next;
-				continue;
-			}
+		reserve = 0;
+		if (g_SpawningInProgress && (feat(FEAT_CLOSED_ECONOMY) ? tmpl->type != 4 : region->nospawn))
+			reserve = region->maxSpawns[nodeId] >> 4;
+		if (region->quantities[nodeId] > reserve) {
+			node = node->next;
+			continue;
 		}
 
 		return 0;
