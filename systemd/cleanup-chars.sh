@@ -15,7 +15,7 @@
 # It uses ../uotools (github.com/draxinar/uotools): dynconv (binary<->text)
 # and dynstrip -c (the cull).
 #
-# Usage: ./systemd/cleanup-chars.sh [--apply] [-m N] [user@host]
+# Usage: ./systemd/cleanup-chars.sh [--apply] [-m N] user@host
 #
 #   (default)    Dry run: download, cull, print the report, install nothing.
 #   --apply      Stop the service, cull, install (live files backed up as
@@ -26,7 +26,6 @@
 # the service starts again. So does a stop that could not save. An error in
 # the installation leaves the service stopped, for the rollback below.
 #
-# Default target: djc@serpent-isle.com
 # Requires sudo on the remote (no password).
 #
 # Rollback (if --apply produced a bad save, or failed in the installation):
@@ -37,20 +36,26 @@
 #       done' && sudo systemctl start ouo"
 set -euo pipefail
 
+usage() {
+	echo "usage: $0 [--apply] [-m N] user@host" >&2
+	exit 2
+}
+
 APPLY=0
 KEEP_LIMIT=5
+TARGET=
 while [ $# -gt 0 ]; do
 	case $1 in
 		--apply) APPLY=1; shift ;;
 		-m) KEEP_LIMIT="${2:?-m requires an argument}"; shift 2 ;;
-		--*) echo "Usage: $0 [--apply] [-m N] [user@host]" >&2; exit 1 ;;
-		*) break ;;
+		-*) usage ;;
+		*) [ -z "$TARGET" ] || usage; TARGET=$1; shift ;;
 	esac
 done
+[ -n "$TARGET" ] || usage
 
 SRCDIR="$(cd "$(dirname "$0")/.." && pwd)"
 TOOLSDIR="$(cd "$SRCDIR/../uotools" && pwd)"
-TARGET="${1:-djc@serpent-isle.com}"
 DESTDIR=/opt/ouo
 AL="$DESTDIR/.rundir/access.list"
 S="sudo -n"
