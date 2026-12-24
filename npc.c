@@ -1994,7 +1994,9 @@ CNPC_Heartbeat(CNPC *npc)
 			npc->npcInfo1_1--;
 	}
 
-	if (feat(FEAT_ECOLOGY)) {
+	// CUSTOM (FEAT_ECOLOGY): a frozen creature can neither walk to its food
+	// nor eat it, so its hunger waits until a player is near.
+	if (feat(FEAT_ECOLOGY) && !CNPC_IsFrozen(npc)) {
 		// Hunger lifecycle (CUSTOM). The binary initializes stomach to
 		// hungerCapacity but never decrements or refills it, so its food
 		// AI stays dormant. We drive the full loop here, but only for
