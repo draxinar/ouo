@@ -865,6 +865,8 @@ CBlockManager_LoadAll(CBlockManager *this)
 	LoadAll_RegionGrid();
 	InitTemplateClassification();
 	LoadAll_ResBankDistrib();
+	// Custom: the bank holds what the loaded world leaves of its budget.
+	ResBank_TakeStock();
 	LoadAll_ArtDim();
 
 	ProgressBar_Update(95);

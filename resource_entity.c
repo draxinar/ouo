@@ -186,6 +186,8 @@ CResourceEntity_NotifyPreModify(CItem *entity)
  * filtered by resTypeFilter) to dest. Whole nodes are relocated when they
  * fit; otherwise the surplus is split off. Resource-entity sources with
  * non-zero value2 are copied instead of moved.
+ *
+ * CUSTOM (FEAT_CLOSED_ECONOMY): dest owes the bank for what it gets.
  */
 void
 CResourceEntity_TransferResources(CItem *dest, CItem *source, int transferAmount, int resTypeFilter)
@@ -227,6 +229,7 @@ CResourceEntity_TransferResources(CItem *dest, CItem *source, int transferAmount
 			// copy instead of move.
 			if (node->value2 != 0 && ((int (*)(void *))VT_FN(source, VT_ITEM_CHECK_9C))(source)) {
 				CResourceEntity_AddNode(dest, node->id, 3, node->value3, 0, node->value3, 0);
+				ResBank_Moved(source, node, CResourceEntity_FindNode(dest, node->id, 3), node->value3);
 				node->value3 = 0;
 			} else {
 				CResourceEntity_RemoveNode(source, node);
@@ -237,6 +240,7 @@ CResourceEntity_TransferResources(CItem *dest, CItem *source, int transferAmount
 				break;
 		} else {
 			CResourceEntity_AddNode(dest, node->id, 3, (int32_t)transferAmount, 0, (int32_t)transferAmount, 0);
+			ResBank_Moved(source, node, CResourceEntity_FindNode(dest, node->id, 3), transferAmount);
 			node->value3 -= transferAmount;
 			break;
 		}
@@ -258,6 +262,8 @@ CResourceEntity_TransferResources(CItem *dest, CItem *source, int transferAmount
  * Consumes up to amount of resTypeId from the entity's type-3 resource
  * nodes. For CEgg sources with value2 != 0 the node is kept with value3=0;
  * otherwise the node is removed when fully consumed.
+ *
+ * CUSTOM (FEAT_CLOSED_ECONOMY): the bank gets back what is consumed.
  */
 void
 CResourceEntity_RemoveResource(CItem *entity, int amount, int resTypeId)
@@ -288,12 +294,14 @@ CResourceEntity_RemoveResource(CItem *entity, int amount, int resTypeId)
 
 		if (cur->value3 > amount) {
 			cur->value3 -= amount;
+			ResBank_Spent(entity, cur, amount);
 			break;
 		}
 
 		amount -= cur->value3;
 
 		if (cur->value2 != 0 && ((int (*)(void *))VT_FN(entity, VT_ITEM_CHECK_9C))(entity)) {
+			ResBank_Spent(entity, cur, cur->value3);
 			cur->value3 = 0;
 		} else {
 			CResourceEntity_RemoveNode(entity, cur);
@@ -473,6 +481,8 @@ CResourceEntity_SendMusicToPlayer(CItem *resEntity, CPlayer *player, uint16_t re
  *
  * Prepends node, then merges any duplicate (same id and type) into it by
  * accumulating value1/value2/value3 and freeing the old node.
+ *
+ * CUSTOM (FEAT_CLOSED_ECONOMY): node takes the old node's debt over.
  */
 void
 CResourceEntity_InsertNode(CItem *entity, CResourceNode *node)
@@ -498,6 +508,7 @@ CResourceEntity_InsertNode(CItem *entity, CResourceNode *node)
 			node->value1 += cur->value1;
 			node->value2 += cur->value2;
 			node->value3 += cur->value3;
+			ResBank_MoveDebt(node, cur, cur->owed);
 
 			CResourceEntity_RemoveNode(entity, cur);
 			ResourceNode_ReturnToPool(cur);
@@ -932,10 +943,14 @@ ResourceNode_AllocFromPool(void)
  * 0x004A8A22 - ResourceNode_ReturnToPool
  *
  * Pushes node onto the free list.
+ *
+ * CUSTOM (FEAT_CLOSED_ECONOMY): the bank gets back what node owes it.
+ * Each way for a thing to end comes through here.
  */
 void
 ResourceNode_ReturnToPool(CResourceNode *node)
 {
+	ResBank_Repay(node, node->owed);
 	node->next = g_ResNodeFreeList;
 	g_ResNodeFreeList = node;
 	VG_POOL_FREE(&g_ResNodeFreeList, node);

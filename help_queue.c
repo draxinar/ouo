@@ -2978,8 +2978,7 @@ GmCommandDispatch(CHelpQueue *q, CPlayer *player, const char *text)
 	// synchronously. Normally invoked by RespawnTimerCheck every
 	// 0x1000 ticks (~17 min). InitRespawn ages the per-template inspection
 	// countdowns and resets respawnChunkTimer to kick ProcessRespawnChunk's
-	// chunk-egg regrow pass. The closed-economy bank refund is synchronous
-	// (RefundResourceNodesToBank), so this tick is no longer a refund aid.
+	// chunk-egg regrow pass.
 	if (strcmp(cmd, "respawntick") == 0 && CPlayer_IsEditing(player)) {
 		CResBankManager_InitRespawn();
 		CPlayer_SystemMessage(player, "Respawn timer tick fired");
@@ -5023,12 +5022,9 @@ GM_TargetSpawnNPC(CPlayer *player, uint8_t type, uint32_t serial, uint16_t x, ui
 		}
 		g_PendingSpawnFame = 0;
 		g_PendingSpawnKarma = 0;
-		// CUSTOM (FEAT_CLOSED_ECONOMY): mirror the SpawnAtPoint
-		// bank deduct so a GM .spawn behaves symmetrically to a
-		// natural spawn. Without this, a GM session can quietly
-		// undo the closed-loop gate by creating NPCs whose type-3
-		// production nodes are never accounted for.
-		DeductSpawnFromBank((uint16_t)templateId, &spawnLoc);
+		// CUSTOM (FEAT_CLOSED_ECONOMY): the bank lends to a game
+		// master's creature as it does to the director's.
+		DeductSpawnFromBank(npc, (uint16_t)templateId, &spawnLoc);
 		char spawnMsg[120];
 		snprintf(spawnMsg, sizeof(spawnMsg), "Spawned %s (#%d) serial=0x%08X", g_TemplateManager.names[templateId] ? g_TemplateManager.names[templateId] : "?", templateId,
 		        npc->serial);

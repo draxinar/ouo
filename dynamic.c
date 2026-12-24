@@ -539,6 +539,9 @@ CMultiSlave_Save(CMultiSlave *slave, CDataBuffer *buf, int isComponent)
  * Serialises the common CItem/CEntity fields, tracking struct,
  * resource children, multi linkage, equipment position, and the
  * attached scripts and tag vars.
+ *
+ * CUSTOM (FEAT_CLOSED_ECONOMY): the line of a node that owes a bank ends with
+ * the debt and the number of the bank's region.
  */
 void
 CItem_Save(CItem *obj, CDataBuffer *b, int writeMarker)
@@ -620,6 +623,10 @@ CItem_Save(CItem *obj, CDataBuffer *b, int writeMarker)
 			if (rn->id == 0)
 				continue;
 			len = snprintf(buf, sizeof(buf), "r=%d %d %d %d %d", (int)rn->id, (int)(int8_t)rn->type, rn->value1, rn->value2, rn->value3);
+			// CUSTOM (FEAT_CLOSED_ECONOMY): a creature always tells what it
+			// owes. One that tells nothing is of an older save.
+			if (feat(FEAT_CLOSED_ECONOMY) && rn->type == 3 && (rn->owed > 0 || VT_IsNPC(obj)))
+				len += snprintf(buf + len, sizeof(buf) - len, " %d %d", rn->owed, rn->bank);
 			CDataBuffer_Append(b, buf, len + 1);
 		}
 	}
@@ -2224,8 +2231,22 @@ LoadDynamic0_ParseBlock(int blockIdx, char *data, int dataLen, CItem *recursiveP
 				}
 			} else if (strcmp(keybuf, "r") == 0) {
 				int rv1, rv2, rv3, rv4, rv5;
-				if (sscanf(val, "%d %d %d %d %d", &rv1, &rv2, &rv3, &rv4, &rv5) == 5) {
+				int owed, bank, n;
+
+				n = sscanf(val, "%d %d %d %d %d %d %d", &rv1, &rv2, &rv3, &rv4, &rv5, &owed, &bank);
+				if (n >= 5)
 					CResourceEntity_AddNode(obj, rv1, rv2, rv3, rv4, rv5, 1);
+				// CUSTOM (FEAT_CLOSED_ECONOMY): ResBank_TakeStock settles
+				// what the thing owes.
+				if (feat(FEAT_CLOSED_ECONOMY) && n >= 5 && rv2 == 3) {
+					CResourceNode *node = CResourceEntity_FindNode(obj, (uint16_t)rv1, 3);
+
+					if (node != NULL && n == 7) {
+						node->owed = owed;
+						node->bank = bank;
+					} else if (node != NULL && VT_IsNPC(obj)) {
+						node->owed = RESNODE_DEBT_UNKNOWN;
+					}
 				}
 			} else if (strcmp(keybuf, "job") == 0) {
 				{

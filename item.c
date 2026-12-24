@@ -530,36 +530,21 @@ CItem_DecayTick(CItem *item)
 		return;
 
 	if (!CItem_IsMultiOwner(item)) {
-		// CUSTOM (FEAT_CLOSED_ECONOMY): the binary's weight gate
-		// excludes items whose CItem_GetWeight_VT score is >= 0xFF,
-		// intended to skip statues / multis / houses. Sheep and other
-		// NPC corpses land at exactly 0xFF because CContainer is
-		// Mobile2 (so the gate adds GetStoredWeight) and the corpse's
-		// transient stored weight + per-amount overhead reaches 255.
-		// The corpse.m Wombat script has no decay callback, so the
-		// effect is corpses never decay - the closed-loop refund
-		// never fires either. Under FEAT_CLOSED_ECONOMY we skip the
-		// gate for corpses (bodyType == CORPSE_BODYTYPE) so they go
-		// through CItem_PlaceInWorld and refund the bank. With the
-		// flag off we keep the binary's persistent-corpse behavior.
-		int isCorpse = (item->resourceEntity.entity.bodyType == CORPSE_BODYTYPE);
-		if (!isCorpse || !feat(FEAT_CLOSED_ECONOMY)) {
-			int w = ((int (*)(void *))VT_FN(item, VT_GET_WEIGHT))(item);
-			if (w >= 0xFF) {
-				// CUSTOM (FEAT_AUTOFILL_CITY): heavy fillable
-				// containers (bookcases, weight-255 chests) at
-				// their home location in a city or justice
-				// region still need the decay event so their
-				// attached fill script can run. The post-event
-				// at-home gate below zeroes decayCount before
-				// any accumulation, preserving the homed-item
-				// invariant. Items without home= short-circuit
-				// inside CEntity_IsAtHome at the tag lookup, so
-				// statues, walls, and other heavy decoration
-				// keep the binary-faithful early exit.
-				if (!feat(FEAT_AUTOFILL_CITY) || !CEntity_IsAtHome(item))
-					return;
-			}
+		int w = ((int (*)(void *))VT_FN(item, VT_GET_WEIGHT))(item);
+		if (w >= 0xFF) {
+			// CUSTOM (FEAT_AUTOFILL_CITY): heavy fillable
+			// containers (bookcases, weight-255 chests) at
+			// their home location in a city or justice
+			// region still need the decay event so their
+			// attached fill script can run. The post-event
+			// at-home gate below zeroes decayCount before
+			// any accumulation, preserving the homed-item
+			// invariant. Items without home= short-circuit
+			// inside CEntity_IsAtHome at the tag lookup, so
+			// statues, walls, and other heavy decoration
+			// keep the binary-faithful early exit.
+			if (!feat(FEAT_AUTOFILL_CITY) || !CEntity_IsAtHome(item))
+				return;
 		}
 	}
 
@@ -627,20 +612,6 @@ CItem_DecayTick(CItem *item)
 	newDecay = (int)item->decayCount + increment;
 
 	if (newDecay >= (int)CItem_GetGlobalDecayMax(item)) {
-		// CUSTOM (FEAT_CLOSED_ECONOMY): refund undrained type-3 production
-		// nodes to the regional bank before the decay path deletes the
-		// item. The helper's value3<=0 guard skips nodes that harvest
-		// scripts have already drained, so a butchered-then-decayed
-		// corpse is not double-credited. Homeless items (typical corpses)
-		// reach this path once and are deleted via CItem_PlaceInWorld;
-		// the rare homed item with type-3 nodes can re-enter the decay
-		// cycle after being bounced back home, and would re-credit
-		// undrained nodes - shipped data has no such case. NPC corpses
-		// with type-3 meat/hide/wool nodes flow through here when no one
-		// harvested them, closing Raph Koster's loop without a separate
-		// corpse-decay hook.
-		if (feat(FEAT_CLOSED_ECONOMY))
-			RefundResourceNodesToBank(item);
 		CItem_PlaceInWorld(item, 0);
 	} else {
 		item->decayCount = (uint8_t)newDecay;
@@ -914,6 +885,8 @@ CItem_HasEnoughResources(CItem *item, ResEntitySlot *slot, int amount)
  *
  * Subtracts up to amount of resourceId from the item's type-3
  * resource nodes, unlinking and freeing any node fully consumed.
+ *
+ * CUSTOM (FEAT_CLOSED_ECONOMY): the bank gets back what is consumed.
  */
 void
 CItem_ConsumeResource(CItem *item, uint16_t resourceId, int amount)
@@ -937,6 +910,7 @@ CItem_ConsumeResource(CItem *item, uint16_t resourceId, int amount)
 			// Partial consume
 			node->value3 -= amount;
 			node->value1 -= amount;
+			ResBank_Spent(item, node, amount);
 			CLocation_Init(&loc);
 			Spawn_ScheduleRespawn(&loc, node->id, amount);
 			amount = 0;

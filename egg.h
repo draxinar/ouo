@@ -211,13 +211,13 @@ typedef struct PendingNPCRespawn {
 extern PendingNPCRespawn *g_pendingNPCRespawnHead;
 extern int g_PerNPCRespawnDelayMs;
 
-// CUSTOM: refund an item's type-3 nodes to the regional bank. Called from
-// destruction sites under FEAT_CLOSED_ECONOMY. Defined in resbank.c.
-void RefundResourceNodesToBank(CItem *item);
-
-// CUSTOM: deduct a template's type-3 production nodes from the regional bank.
-// Called from every NPC spawn path under FEAT_CLOSED_ECONOMY. Defined in resbank.c.
-void DeductSpawnFromBank(uint16_t templateId, CLocation *loc);
+// CUSTOM: the ledger of the closed economy. Defined in resbank.c.
+void DeductSpawnFromBank(CItem *thing, uint16_t templateId, CLocation *loc);
+void ResBank_Repay(CResourceNode *node, int32_t amount);
+void ResBank_MoveDebt(CResourceNode *to, CResourceNode *from, int32_t amount);
+void ResBank_Moved(CItem *source, CResourceNode *from, CResourceNode *to, int32_t amount);
+void ResBank_Spent(CItem *source, CResourceNode *from, int32_t amount);
+void ResBank_TakeStock(void);
 
 // CUSTOM: diagnostic flag and per-region quantities[] dump (-dumpbank).
 // Defined in resbank.c. No effect on binary-match behavior.

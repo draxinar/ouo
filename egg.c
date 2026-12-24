@@ -338,9 +338,8 @@ CEgg_Delete(CItem *item)
  *
  * No-op stub in the demo binary. Its binary call sites (the CResourceMobile
  * destructor's orphaned-owner respawn fallback, CItem_ConsumeResource) therefore
- * do nothing. The closed economy returns resources to the regional bank
- * synchronously at the destruction site (RefundResourceNodesToBank for corpse
- * decay, Script_returnResourcesToBank for harvest), not through this stub.
+ * do nothing. The closed economy settles what is used up at once, in the bank
+ * that lent it (ResBank_Spent, ResBank_Repay).
  */
 void
 Spawn_ScheduleRespawn(CLocation *loc, int info1, int info2)

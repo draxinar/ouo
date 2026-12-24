@@ -1334,9 +1334,7 @@ CResourceMobile_Constructor(CMobile *mob, uint16_t bodyType, uint8_t flag, CLoca
  * the list's scalar deleting destructor (0x00484380), frees resource
  * template pointers, chains to CMobile_Destructor.
  *
- * CUSTOM (FEAT_CLOSED_ECONOMY, FEAT_PERNPC_RESPAWN): death returns the
- * NPC's type 3 resource nodes to its region's spawned count and enqueues
- * a per-NPC respawn.
+ * CUSTOM (FEAT_PERNPC_RESPAWN): death enqueues a per-NPC respawn.
  */
 void
 CResourceMobile_Destructor(CNPC *npc)
@@ -1387,46 +1385,21 @@ CResourceMobile_Destructor(CNPC *npc)
 
 	NPC_RemoveFromHash(npc);
 
-	// CUSTOM: NPC death no longer refunds the bank - the corpse holds the
-	// produced resources. Refund happens when the corpse decays (see
-	// RefundResourceNodesToBank in resbank.c) or when the resource is
-	// extracted via Script_returnResourcesToBank (FEAT_CLOSED_ECONOMY
-	// harvest-side credit). Death only mirrors the spawn-side bookkeeping
-	// (SubtractFromSpawnedCount) and feeds the per-NPC respawn queue.
-	if (feat(FEAT_CLOSED_ECONOMY) || feat(FEAT_PERNPC_RESPAWN)) {
+	// CUSTOM: queues the NPC's respawn at the place it was made. An NPC that
+	// came with a group (Undead Group's lich at the spot of its spawner in
+	// CEMETERY_MOONGLOW, outside any LICH_* bbox) stays out of the queue:
+	// the group brings the next one.
+	if (feat(FEAT_PERNPC_RESPAWN)) {
 		uint16_t ti = (uint16_t)CResourceEntity_GetTemplateIndex(item);
-		if (ti != 0xFFFF) {
-			NPCTemplate *tmpl = CResManager_GetTemplateByID(ti);
-			if (tmpl != NULL) {
-				CResBankRegion *region = NULL;
-				CResourceNode *nd;
-				int hasType3 = 0;
+		NPCTemplate *tmpl = ti != 0xFFFF ? CResManager_GetTemplateByID(ti) : NULL;
+		CResourceNode *nd = tmpl != NULL ? tmpl->resourceNodes : NULL;
 
-				if (feat(FEAT_CLOSED_ECONOMY))
-					region = CResBankManager_GetRegionByLocation(item->resourceEntity.entity.location.x, item->resourceEntity.entity.location.y);
-
-				for (nd = tmpl->resourceNodes; nd != NULL; nd = nd->next) {
-					if (nd->type != 3 || nd->id == 0)
-						continue;
-					if (feat(FEAT_CLOSED_ECONOMY) && region != NULL && region != g_ResBankManager.noRegion)
-						CResBankRegion_SubtractFromSpawnedCount(region, nd->id, nd->value1);
-					hasType3 = 1;
-				}
-				// Per-NPC respawn only for NPCs that were created
-				// DIRECTLY in a sub-region listed in the template's
-				// <region>. NPCs created via a parent spawner's
-				// <eq> directive (e.g. Undead Group's lich child
-				// at the spawner's tile in CEMETERY_MOONGLOW,
-				// outside any LICH_* bbox) come from a separate
-				// mechanism and would compound past cap if both
-				// fired in parallel.
-				if (hasType3 && feat(FEAT_PERNPC_RESPAWN)) {
-					int16_t *cloc = (int16_t *)&item->resourceEntity.nextInContainer;
-					if (LocationInTemplateSubRegion(ti, cloc[0], cloc[1])) {
-						PendingNPCRespawn_Enqueue(ti, cloc[0], cloc[1], (int8_t)cloc[2]);
-					}
-				}
-			}
+		while (nd != NULL && (nd->type != 3 || nd->id == 0))
+			nd = nd->next;
+		if (nd != NULL) {
+			int16_t *cloc = (int16_t *)&item->resourceEntity.nextInContainer;
+			if (LocationInTemplateSubRegion(ti, cloc[0], cloc[1]))
+				PendingNPCRespawn_Enqueue(ti, cloc[0], cloc[1], (int8_t)cloc[2]);
 		}
 	}
 
@@ -7947,6 +7920,7 @@ CNPC_PurseDesiresHandler(CNPC *npc)
 			CItem *pile = CWorld_CreateItem(g_World, pileBody);
 			if (pile != NULL) {
 				CResourceEntity_AddNodeScaled(pile, (uint16_t)npc->resourceType, 3, (int)npc->resourceRate, 0, (int)npc->resourceRate, 0, 1, 1);
+				ResBank_Moved(target, node, CResourceEntity_FindNode(pile, (uint16_t)npc->resourceType, 3), (int)npc->resourceRate);
 				// A freshly minted gold pile defaults to amount 1;
 				// set the stack count so the drained quantity shows.
 				if (pileBody == 0xEED)
@@ -7955,6 +7929,8 @@ CNPC_PurseDesiresHandler(CNPC *npc)
 				stashed = 1;
 			}
 		}
+		if (!stashed)
+			ResBank_Spent(target, node, (int)npc->resourceRate);
 	}
 
 	// Anchor the lair on first acquisition so the hoard has a home.
@@ -8071,6 +8047,7 @@ CNPC_GrazeHandler(CNPC *npc)
 
 		CResourceEntity_NotifyPreModify(egg);
 		node->value3 -= bite;
+		ResBank_Spent(egg, node, bite);
 		CResourceEntity_NotifyPostModify(egg);
 		CResourceEntity_NotifyPostModifyIfActive(egg);
 
@@ -8167,6 +8144,7 @@ CNPC_CarnivoreFeed(CNPC *npc)
 
 					CResourceEntity_NotifyPreModify(ent);
 					node->value3 -= bite;
+					ResBank_Spent(ent, node, bite);
 					CResourceEntity_NotifyPostModify(ent);
 					CResourceEntity_NotifyPostModifyIfActive(ent);
 

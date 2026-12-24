@@ -18,6 +18,10 @@ __extension__ typedef struct ScriptAttachNode ScriptAttachNode;
  * Resource-bank node (0x18 bytes). Allocated at 0x004A8911 and linked at
  * 0x00485B6F, populated from "r=%d %d %d %d %d" lines in dynamic0.mul.
  * Doubly-linked off CResourceEntity.firstChild.
+ *
+ * CUSTOM (FEAT_CLOSED_ECONOMY): a node remembers which region's bank its
+ * units came out of, and how many of them did. The debt stands at the end
+ * of the "r=" line.
  */
 struct CResourceNode {
 	uint8_t type;        // 0x00
@@ -28,7 +32,12 @@ struct CResourceNode {
 	int32_t value3;      // 0x0C
 	CResourceNode *next; // 0x10
 	CResourceNode *prev; // 0x14
+	int32_t owed;        // CUSTOM: units of value3 that a bank lent
+	int32_t bank;        // CUSTOM: index of that bank's region
 };
+
+// CUSTOM: the debt of a node whose "r=" line tells none
+#define RESNODE_DEBT_UNKNOWN (-1)
 
 /*
  * Second rung of the hierarchy: CEntity -> CResourceEntity (0x1C bytes),

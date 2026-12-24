@@ -2578,7 +2578,7 @@ CResBankRegion_SpawnAtPoint(CResBankRegion *region, uint16_t templateId, uint16_
 			return 0;
 		}
 
-		DeductSpawnFromBank(templateId, &loc);
+		DeductSpawnFromBank(result, templateId, &loc);
 
 		return result->serial;
 	}
@@ -2639,7 +2639,7 @@ CResBankRegion_SpawnAtPointInBox(CResBankRegion *region, uint16_t templateId, Su
 	if (result == NULL) {
 		g_SpawnCreateFailCount++;
 	} else {
-		DeductSpawnFromBank(templateId, &resultLoc);
+		DeductSpawnFromBank(result, templateId, &resultLoc);
 	}
 done:
 	return result;
@@ -5616,103 +5616,345 @@ Spawn_GetTemplatesRM(void)
 }
 
 /*
- * Custom - DeductSpawnFromBank
+ * Custom - canOwe
  *
- * Walks templateId's type-3 production nodes and subtracts each value1
- * from the bank at loc via SubtractFromQuantity + AddToSpawnedCount.
- * Called from every NPC spawn path under FEAT_CLOSED_ECONOMY:
- *   - CResBankRegion_SpawnAtPoint / SpawnAtPointInBox (binary director spawns)
- *   - GM_TargetSpawnNPC (the GM .spawn command)
- *   - Script_createGlobalNPCAtSpecificLoc (Wombat builtin 684)
- *   - Script_createGlobalNPCAt (Wombat builtin 685)
- * Without this helper the GM and script paths would create NPCs
- * whose nodes are never accounted for, letting an operator or a
- * Wombat <spawn> call silently undo the bank's spawn-side gate.
+ * Tells whether templateId's production lists the node's resource. The bank
+ * has no part in a creature's other nodes: those of its alignment.
  */
-void
-DeductSpawnFromBank(uint16_t templateId, CLocation *loc)
+static int
+canOwe(uint16_t templateId, CResourceNode *node)
 {
-	CResBankRegion *region;
 	NPCTemplate *tmpl;
 	CResourceNode *nd;
 
-	if (!feat(FEAT_CLOSED_ECONOMY))
-		return;
-	if (loc == NULL)
-		return;
-	region = CResBankManager_GetRegionByLocation(loc->x, loc->y);
-	if (region == NULL || region == g_ResBankManager.noRegion)
-		return;
+	if (node->type != 3 || node->id == 0)
+		return 0;
 	tmpl = CResManager_GetTemplateByID(templateId);
 	if (tmpl == NULL)
-		return;
+		return 0;
 	for (nd = tmpl->resourceNodes; nd != NULL; nd = nd->next) {
-		int32_t avail;
-		int32_t take;
+		if (nd->type == 3 && nd->id == node->id)
+			return 1;
+	}
+	return 0;
+}
 
-		if (nd->type != 3 || nd->id == 0)
-			continue;
+/*
+ * Custom - lend
+ *
+ * Takes amount units out of region's bank, or what is left of them, and notes
+ * on node that it owes them.
+ */
+static void
+lend(CResBankRegion *region, CResourceNode *node, int32_t amount)
+{
+	int32_t left;
 
-		// CUSTOM (FEAT_CLOSED_ECONOMY): a resource bank cannot drop below
-		// empty. CanSpawnTemplate floor-gates the director spawn, but it is a
-		// pre-check - a single debit can overshoot a near-empty resource past
-		// zero - and the per-NPC respawn queue (PendingNPCRespawn_Tick ->
-		// SpawnAtPointForLocation) spawns with g_SpawningInProgress clear, so
-		// its CanSpawnTemplate check uses the looser >0 threshold instead of
-		// the maxSpawns>>4 floor. Either path can drive a thin resource (meat,
-		// carnivoremeat) negative, and a negative balance makes
-		// ResBankLimitCheck reject meat-vendor stock, which culls the stockless
-		// vendor (CTemplateManager_CreateFromTemplate). Clamp the debit at zero
-		// so the closed economy starves the spawn, not the shopkeeper.
-		avail = CResBankRegion_GetQuantity(region, nd->id);
-		take = nd->value1;
-		if (take > avail) {
-			take = (avail > 0) ? avail : 0;
-		}
+	left = CResBankRegion_GetQuantity(region, node->id);
+	if (amount > left) {
+		amount = left;
+	}
+	if (amount <= 0)
+		return;
+	CResBankRegion_SubtractFromQuantity(region, node->id, amount);
+	CResBankRegion_AddToSpawnedCount(region, node->id, amount);
+	node->owed += amount;
+	node->bank = region->regionIndex;
+}
 
-		CResBankRegion_SubtractFromQuantity(region, nd->id, take);
-		CResBankRegion_AddToSpawnedCount(region, nd->id, nd->value1);
+/*
+ * Custom - bankAt
+ *
+ * Returns the region whose bank serves loc, or NULL.
+ */
+static CResBankRegion *
+bankAt(CLocation *loc)
+{
+	CResBankRegion *region;
+
+	region = CResBankManager_GetRegionByLocation(loc->x, loc->y);
+	return region != g_ResBankManager.noRegion ? region : NULL;
+}
+
+/*
+ * Custom - bankOf
+ *
+ * Returns the region whose bank lent node its units, or NULL when a save names
+ * a region that there is none of.
+ */
+static CResBankRegion *
+bankOf(CResourceNode *node)
+{
+	return node->bank >= 0 && node->bank < g_ResBankManager.regionCount ? g_ResBankManager.hashTable[node->bank] : NULL;
+}
+
+/*
+ * Custom - DeductSpawnFromBank
+ *
+ * Under FEAT_CLOSED_ECONOMY, has the bank at loc lend thing what its template's
+ * production put on it. Called for whatever the director, a group, a game
+ * master or a script makes from a template.
+ */
+void
+DeductSpawnFromBank(CItem *thing, uint16_t templateId, CLocation *loc)
+{
+	CResBankRegion *region;
+	CResourceNode *node;
+
+	if (!feat(FEAT_CLOSED_ECONOMY))
+		return;
+	region = bankAt(loc);
+	if (region == NULL)
+		return;
+	for (node = thing->resourceEntity.firstChild; node != NULL; node = node->next) {
+		if (canOwe(templateId, node))
+			lend(region, node, node->value3 - node->owed);
 	}
 }
 
 /*
- * Helper - RefundResourceNodesToBank
+ * Custom - ResBank_Repay
  *
- * For each non-empty type-3 production node on item, credits the regional bank
- * at item->location directly via CResBankRegion_AddToQuantity. Called from
- * destruction sites (CItem_DecayTick path) under FEAT_CLOSED_ECONOMY, mirroring
- * the harvest-side credit in Script_returnResourcesToBank: a decayed corpse
- * returns its resources synchronously. The credit lands in quantities[], which
- * SaveResBank persists, so nothing is left in flight to drop on restart. The
- * value3<=0 guard skips nodes already drained by harvest scripts
- * (Script_returnResourcesToBank) so the bank is not double-credited.
+ * Gives amount of the units that node owes back to their bank, or all of them
+ * if it owes fewer.
  */
 void
-RefundResourceNodesToBank(CItem *item)
+ResBank_Repay(CResourceNode *node, int32_t amount)
 {
-	CResourceNode *nd;
-	CLocation *loc;
 	CResBankRegion *region;
 
-	if (item == NULL)
+	if (amount > node->owed)
+		amount = node->owed;
+	if (amount <= 0)
 		return;
-
-	loc = &item->resourceEntity.entity.location;
-	region = CResBankManager_GetRegionByLocation(loc->x, loc->y);
-	if (region == NULL || region == g_ResBankManager.noRegion)
+	node->owed -= amount;
+	region = bankOf(node);
+	if (region == NULL)
 		return;
+	CResBankRegion_AddToQuantity(region, node->id, amount);
+	CResBankRegion_SubtractFromSpawnedCount(region, node->id, amount);
+}
 
-	for (nd = item->resourceEntity.firstChild; nd != NULL; nd = nd->next) {
-		if (nd->type != 3 || nd->id == 0 || nd->value3 <= 0)
-			continue;
-		CResBankRegion_AddToQuantity(region, nd->id, nd->value3);
+/*
+ * Custom - ResBank_MoveDebt
+ *
+ * Makes to owe amount of the units that from owes. A node owes one bank only,
+ * so from repays them if to owes another one.
+ */
+void
+ResBank_MoveDebt(CResourceNode *to, CResourceNode *from, int32_t amount)
+{
+	if (amount > from->owed)
+		amount = from->owed;
+	if (amount <= 0)
+		return;
+	if (to->owed > 0 && to->bank != from->bank) {
+		ResBank_Repay(from, amount);
+		return;
 	}
+	from->owed -= amount;
+	to->owed += amount;
+	to->bank = from->bank;
+}
+
+/*
+ * Custom - isStock
+ *
+ * Tells whether node is what grows on an egg's land. The bank there fills it
+ * up again (CResBankManager_ProcessRespawnChunk).
+ */
+static int
+isStock(CItem *source, CResourceNode *node)
+{
+	return node->value2 != 0 && ((int (*)(void *))VT_FN(source, VT_ITEM_CHECK_9C))(source);
+}
+
+/*
+ * Custom - ResBank_Moved
+ *
+ * Settles the ledger of FEAT_CLOSED_ECONOMY after amount units of source's node
+ * from went to the node to. What grows on the land counts as lent by its bank
+ * once it is taken.
+ */
+void
+ResBank_Moved(CItem *source, CResourceNode *from, CResourceNode *to, int32_t amount)
+{
+	CResBankRegion *region;
+
+	if (!feat(FEAT_CLOSED_ECONOMY))
+		return;
+	if (!isStock(source, from)) {
+		ResBank_MoveDebt(to, from, amount);
+		return;
+	}
+	region = bankAt(&source->resourceEntity.entity.location);
+	if (region == NULL)
+		return;
+	if (to->owed > 0 && to->bank != region->regionIndex) {
+		CResBankRegion_AddToQuantity(region, from->id, amount);
+		return;
+	}
+	CResBankRegion_AddToSpawnedCount(region, from->id, amount);
+	to->owed += amount;
+	to->bank = region->regionIndex;
+}
+
+/*
+ * Custom - ResBank_Spent
+ *
+ * Settles the ledger of FEAT_CLOSED_ECONOMY after amount units of source's node
+ * from were used up. The bank gets back what from owed beyond the units that
+ * are left.
+ */
+void
+ResBank_Spent(CItem *source, CResourceNode *from, int32_t amount)
+{
+	CResBankRegion *region;
+
+	if (!feat(FEAT_CLOSED_ECONOMY))
+		return;
+	if (!isStock(source, from)) {
+		ResBank_Repay(from, from->owed - (from->value3 > 0 ? from->value3 : 0));
+		return;
+	}
+	region = bankAt(&source->resourceEntity.entity.location);
+	if (region != NULL)
+		CResBankRegion_AddToQuantity(region, from->id, amount);
+}
+
+/*
+ * Custom - forEachNode
+ *
+ * Calls fn for every type 3 node in the world that has a slot in the banks,
+ * those of the characters who are logged out included.
+ */
+static void
+forEachNode(void (*fn)(CItem *, CResourceNode *))
+{
+	CResourceNode *node;
+	CItem *item;
+	int i;
+
+	for (i = 0; i < 0x10000 + 0x4000; i++) {
+		item = i < 0x10000 ? g_World->hashTable[i] : g_ArchiveHash[i - 0x10000];
+		for (; item != NULL; item = item->hashNext) {
+			for (node = item->resourceEntity.firstChild; node != NULL; node = node->next) {
+				if (node->type == 3 && node->id != 0 && node->id < RESBANK_MAX_TEMPLATES)
+					fn(item, node);
+			}
+		}
+	}
+}
+
+/*
+ * Custom - lendAgain
+ *
+ * Has the bank lend a loaded node what it owed when it was saved.
+ */
+static void
+lendAgain(CItem *item, CResourceNode *node)
+{
+	int32_t amount;
+
+	USED(item);
+	if (node->owed <= 0)
+		return;
+	amount = node->owed < node->value3 ? node->owed : node->value3;
+	node->owed = 0;
+	if (bankOf(node) != NULL)
+		lend(bankOf(node), node, amount);
+}
+
+/*
+ * Custom - lendToOld
+ *
+ * Has the bank lend a creature what it holds if its save knew no debts.
+ */
+static void
+lendToOld(CItem *item, CResourceNode *node)
+{
+	CResBankRegion *region;
+
+	if (node->owed != RESNODE_DEBT_UNKNOWN)
+		return;
+	node->owed = 0;
+	region = bankAt(&item->resourceEntity.entity.location);
+	if (region != NULL && VT_IsNPC(item) && canOwe(CResourceEntity_GetTemplateIndex(item), node))
+		lend(region, node, node->value3);
+}
+
+/*
+ * Custom - addGap
+ *
+ * Gives the bank what is missing on its land.
+ */
+static void
+addGap(CItem *item, CResourceNode *node)
+{
+	CResBankRegion *region;
+
+	region = isStock(item, node) ? bankAt(&item->resourceEntity.entity.location) : NULL;
+	if (region != NULL)
+		CResBankRegion_AddToQuantity(region, node->id, node->value1 - node->value3);
+}
+
+/*
+ * Custom - ResBank_TakeStock
+ *
+ * Under FEAT_CLOSED_ECONOMY, fills each bank up to its budget and to what is
+ * missing on its land, less what the loaded world owes it. The original shares
+ * a budget between bank and world at the start in this way
+ * (CResBankDistrib_LoadBankDefs). The demo skips the count of the world
+ * (CResBankDistrib_ResourceNodeOp).
+ */
+void
+ResBank_TakeStock(void)
+{
+	CResBankRegion *region;
+	int i;
+
+	if (!feat(FEAT_CLOSED_ECONOMY))
+		return;
+	for (region = g_ResBankManager.first; region != NULL; region = region->next) {
+		for (i = 0; i < RESBANK_MAX_TEMPLATES; i++) {
+			region->quantities[i] = region->maxSpawns[i];
+			region->spawnedCounts[i] = 0;
+		}
+	}
+	forEachNode(addGap);
+	forEachNode(lendAgain);
+	forEachNode(lendToOld);
+}
+
+/*
+ * Custom - g_Unaccounted
+ *
+ * What the bank, the debts to it and the gaps on its land add up to, by region
+ * and resource, for CResBankManager_DumpQuantities.
+ */
+static int32_t g_Unaccounted[256][RESBANK_MAX_TEMPLATES];
+
+/*
+ * Custom - account
+ *
+ * Adds a node to g_Unaccounted.
+ */
+static void
+account(CItem *item, CResourceNode *node)
+{
+	CResBankRegion *region;
+
+	if (node->owed > 0 && bankOf(node) != NULL)
+		g_Unaccounted[node->bank][node->id] += node->owed;
+	region = isStock(item, node) ? bankAt(&item->resourceEntity.entity.location) : NULL;
+	if (region != NULL)
+		g_Unaccounted[region->regionIndex][node->id] -= node->value1 - node->value3;
 }
 
 /*
  * Custom - CResBankManager_DumpQuantities (diagnostic, -dumpbank)
  *
- * Reports the closed-economy resource bank (per-region quantities[]). A
+ * Reports the resource bank of FEAT_CLOSED_ECONOMY (per-region quantities[]). A
  * negative balance is the "seized" state in which ResBankLimitCheck rejects
  * a vendor's stock item; when a shopkeeper's whole stock is rejected,
  * CTemplateManager_CreateFromTemplate culls the stockless vendor (template.c)
@@ -5723,7 +5965,9 @@ RefundResourceNodesToBank(CItem *item)
  * (qty < 0), NEAR-FLOOR (0 <= qty <= maxSpawns>>4, the CanSpawnTemplate
  * respawn floor), or RECOVERED - not every dump. A compact one-line summary
  * is emitted every dump with the live vendor count and the running trend
- * (total balance, worst slot).
+ * (total balance, worst slot). Its last number is the sum of the units by
+ * which bank, debts and land miss the budget, with the slot that is furthest
+ * off. It is 0 as long as each unit that leaves the bank comes back.
  *
  * Each per-slot line is tagged vendor=yes/no: "yes" means the resource id
  * backs the stock of at least one shopkeeper (so a negative balance there can
@@ -5758,6 +6002,14 @@ CResBankManager_DumpQuantities(uint32_t tickCount)
 	int32_t worstQty = 0x7FFFFFFF;
 	int worstId = -1;
 	const char *worstRegion = NULL;
+	int64_t unaccounted = 0;
+	int32_t furthest = 0;
+	int furthestId = 0;
+	const char *furthestRegion = "";
+
+	memset(g_Unaccounted, 0, sizeof(g_Unaccounted));
+	if (feat(FEAT_CLOSED_ECONOMY))
+		forEachNode(account);
 
 	// Refresh the vendor-backing id set and the live vendor count from the
 	// vendor list. The head is the newest vendor; LinkToVendorList chains
@@ -5791,6 +6043,14 @@ CResBankManager_DumpQuantities(uint32_t tickCount)
 			int32_t q = region->quantities[i];
 			int floor = region->maxSpawns[i] >> 4;
 			int cur = (q < 0) ? 2 : (region->maxSpawns[i] > 0 && q <= floor) ? 1 : 0;
+			int32_t off = q + g_Unaccounted[region->regionIndex][i] - region->maxSpawns[i];
+
+			unaccounted += abs(off);
+			if (abs(off) > abs(furthest)) {
+				furthest = off;
+				furthestId = i;
+				furthestRegion = region->name;
+			}
 
 			totalBal += q;
 			if (q < worstQty) {
@@ -5824,7 +6084,8 @@ CResBankManager_DumpQuantities(uint32_t tickCount)
 		CResourceType *wrt = (worstId >= 0) ? CResourceTypeManager_GetId(worstId) : NULL;
 		const char *wname = (wrt != NULL) ? CResourceType_GetInternalName(wrt) : "?";
 
-		fprintf(stderr, "[bankdump] summary tick=%u vendors=%d overdrawn=%d(vendor=%d) nearfloor=%d totalbal=%lld worst=%d(%s@%s)\n", tickCount, vendorCount, totalNeg,
-		        vendorNeg, nearFloor, (long long)totalBal, (worstId >= 0) ? worstQty : 0, wname, (worstRegion != NULL) ? worstRegion : "?");
+		fprintf(stderr, "[bankdump] summary tick=%u vendors=%d overdrawn=%d(vendor=%d) nearfloor=%d totalbal=%lld worst=%d(%s@%s) unaccounted=%lld(%d of %d@%s)\n",
+		        tickCount, vendorCount, totalNeg, vendorNeg, nearFloor, (long long)totalBal, (worstId >= 0) ? worstQty : 0, wname,
+		        (worstRegion != NULL) ? worstRegion : "?", (long long)unaccounted, furthest, furthestId, furthestRegion);
 	}
 }
