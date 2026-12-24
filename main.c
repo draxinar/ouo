@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <unistd.h>
 
 #include "dat.h"
@@ -235,13 +236,14 @@ Server_Loop(void)
 	onSignal(SIGINT, shutdown_handler);
 
 	// CUSTOM: Linux accept path. The binary's main loop polls
-	// g_SocketManager->vtable[1/2] populated by Socket_Init;
-	// CListenSocket_Constructor_Listen is ORPHANED in the binary and
-	// serves as our POSIX equivalent.
+	// g_SocketManager->vtable[1/2] populated by Socket_Init. Its
+	// CListenSocket_Constructor_Listen is ORPHANED and lets 8 connections
+	// wait, too few for the players that a restart sends back at once.
 	listenSocket = malloc(sizeof(*listenSocket));
 	if (listenSocket == NULL)
 		return -1;
-	CListenSocket_Constructor_Listen(listenSocket, g_ServerPort);
+	CListenSocket_Constructor(&listenSocket->socket);
+	CListenSocket_Listen(listenSocket, g_ServerPort, SOMAXCONN);
 	{
 		char buf[64];
 		snprintf(buf, sizeof(buf), "listen on port %d", listenSocket->port);
