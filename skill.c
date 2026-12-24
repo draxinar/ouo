@@ -1439,13 +1439,15 @@ CMobile_GetBaseSkillValue(CMobile *mob, int8_t skillId)
 /*
  * 0x004D60E7 - CMobile::PostSkillGain
  *
- * Probabilistic stat-weighted skill decay. Binary has NO total skill cap.
- * Instead, each gain triggers decay attempts proportional to the gained
- * amount. Skills aligned with the mob's weak stats decay faster, creating
- * natural specialization. Uses a global shuffled order table and a
- * persistent iterator to ensure fairness across calls.
- * Doubles gained for dead mobs. Returns 1 if any skill was decremented.
- * Called from the periodic maintenance loop, not from CMobile_SkillGain.
+ * Probabilistic stat-weighted skill decay, with attempts proportional to
+ * the gained amount. Skills aligned with the mob's weak stats decay faster.
+ * Uses a global shuffled order table and a persistent iterator to ensure
+ * fairness across calls. Doubles gained for dead mobs. Returns 1 if any
+ * skill was decremented.
+ *
+ * Its one caller, the decay queue at 0x0046E4E1, is called by nothing. The
+ * decay that a gain brings, and the skill cap, are CMobile::NotifySkillGain
+ * (0x0047379C).
  *
  * CUSTOM (FEAT_SKILL_LOCK): a skill marked Up or Stop does not decay.
  */

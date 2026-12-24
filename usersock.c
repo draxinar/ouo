@@ -323,8 +323,9 @@ readSeed(CUserSock *this)
  * dispatches to per-type handlers.
  *
  * MODIFIED: readSeed handles multi-client encryption (Blowfish, Twofish,
- * XOR auto-detect, GodClient plaintext) for clients >= 1.25.35 that send a
- * 4-byte login seed, and for game connections, whose seed is a relay key.
+ * XOR auto-detect, GodClient plaintext) for the clients from 1.25.30 on,
+ * which send a 4-byte login seed, and for game connections, whose seed is a
+ * relay key.
  * Packet type limit raised from 0xB6 to 0xE3 for 1.26+ through 5.0.x.
  *
  * MODIFIED: the size lookup reads this->packetTable, where the binary
@@ -355,7 +356,7 @@ UserSock_DoHandlePacket(CUserSock *this)
 
 	// MODIFIED: seed consumption for multi-client support.
 	// The binary has no seed handling - UO Demo uses unencrypted
-	// packets. Clients >= 1.25.35 send a 4-byte login seed before the first packet.
+	// packets. Clients from 1.25.30 on send a 4-byte login seed before the first packet.
 	if (this->seedConsumed == 0 && !readSeed(this))
 		return 0;
 

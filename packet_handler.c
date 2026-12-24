@@ -1515,15 +1515,15 @@ BroadcastToRangeWithLOS(uint8_t *buf, CLocation *loc, int maxCount, int range)
 /*
  * 0x0047E45C - HandlePacket_LOGIN (packet 0x00 CREATE_CHARACTER)
  *
- * Demo/1.25.x: 100 bytes.
- * Client 1.26.0: 104 bytes (+4 bytes for starting city index at end).
+ * The packet ends with a shard-selector byte, the starting-city index byte,
+ * the character-slot dword and the client-IP dword (100 bytes). 1.26.0 and
+ * later append two hue words (104 bytes).
  *
- * MODIFIED: the tail is a shard-selector byte, the starting-city index
- * byte, the character-slot dword and the client-IP dword for every
- * client (100 bytes); 1.26.0 and later append two hue words. The account
- * check and the five-character-per-account limit are custom. The fixed
- * name and password fields are copied into terminated buffers before
- * use, since the packet fields carry no guaranteed terminator.
+ * MODIFIED: starts the character in the city of the index byte, which the
+ * binary reads and ignores. The account check and the five-character-per-
+ * account limit are custom. The fixed name and password fields are copied
+ * into terminated buffers before use, since the packet fields carry no
+ * guaranteed terminator.
  *
  * FIXED: a connection keeps the character it plays. The binary gives it
  * the new one, and the first goes on pointing at the connection after it
@@ -1767,9 +1767,9 @@ HandlePacket_PRELOGIN(CUserSock *this, uint8_t *buf)
 /*
  * 0x0047E8D8 - HandlePacket_ACCT_LOGIN_REQ (binary original)
  *
- * The pre-1.25.35 account login handler. HandlePacket_ACCT_LOGIN_REQ
+ * The pre-1.25.30 account login handler. HandlePacket_ACCT_LOGIN_REQ
  * below dispatches to it and is the entry the packet table names.
- * Unused in client >= 1.25.35.
+ * Unused in client >= 1.25.30.
  *
  * MODIFIED: the account layer the demo binary shipped without.
  * loginAccount resolves the login, and the characters are those of
@@ -1881,9 +1881,9 @@ HandlePacket_ACCT_LOGIN_REQ(CUserSock *this, uint8_t *buf)
  * MODIFIED: actually deletes the character. Finds the player by slot
  * index in the global player list, verifies not logged in and not still
  * in the world during delayed logout, removes from the list, deletes the
- * entity via vtable, and sends updated character list (0x86
- * ALL_CHARACTERS) back to client. The slot is compared unsigned so a
- * large index cannot walk off the vector.
+ * entity via vtable, and sends the updated character list
+ * (CITIES_AND_CHARS) back to the client. The slot is compared unsigned so
+ * a large index cannot walk off the vector.
  */
 void
 HandlePacket_ACCT_DEL_CHAR(CUserSock *this, uint8_t *buf)
@@ -9766,8 +9766,6 @@ HandlePacket_CLIENT_VERSION(CUserSock *this, uint8_t *buf)
 
 	Log_Game(this->addr, "'%s' client version %s", this->account ? this->account->login : "?", this->clientVersion);
 }
-
-// SpeechKeywordDispatch deleted (CUSTOM) - binary handles via wombat scripts
 
 /*
  * Custom - HandlePacket_SKILLOCK

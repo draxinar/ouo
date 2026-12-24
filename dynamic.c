@@ -1741,11 +1741,10 @@ bringBackToMap(CPlayer *player)
  * skill manager does not know. Ids 46 to 49 are stored here and refused
  * by the binary.
  *
- * MODIFIED: four keys the binary's loader does not have - dc, fs, fw and
- * fa. The binary's saver drops deathCount and the three combat bytes and
- * its loader has no handler for them; ours writes and reads both halves,
- * so a save round-trips them. The parser pushes 167 key strings and none
- * of these four is among them.
+ * MODIFIED: reads four keys that the binary's saver writes and its loader
+ * has no handler for: dc, fs, fa and fw, the deaths and the three combat
+ * bytes of a player. The parser pushes 167 key strings and none of these
+ * four is among them.
  *
  * CUSTOM (FEAT_SKILL_LOCK): one more key, skilllock, for the skill locks.
  *

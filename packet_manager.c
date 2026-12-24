@@ -1601,7 +1601,7 @@ PacketManager_MakePacket_LOGIN_COMPLETE(uint8_t *buf)
 /*
  * 0x0049B40A - PacketManager::MakePacket_ACCT_LOGIN_OK
  *
- * Unused in client >= 1.25.35.
+ * Unused in client >= 1.25.30.
  *
  * FIXED: fills the fields of the shard and the starting place with zeros.
  * The binary copies 16 and 31 bytes from shorter strings, and sends what lies
@@ -1708,7 +1708,7 @@ Britannia g_BritanniaList[] = {
 };
 
 /*
- * Not present on UoDemo, but required on clients >= 1.25.35.
+ * Not present on UoDemo, but required on clients >= 1.25.30.
  * Flag byte: opaque round-trip token. The client stores it as
  * nextLoginKey and echoes it back as byte 61 of the next 0x80
  * ACCT_LOGIN_REQ. No client validates the value. 0x5D is conventional.
@@ -1738,7 +1738,7 @@ PacketManager_MakePacket_BRITANNIA_LIST(uint8_t *buf, const uint8_t *serverAddr)
 }
 
 /*
- * Not present on UoDemo, but required on clients >= 1.25.35.
+ * Not present on UoDemo, but required on clients >= 1.25.30.
  * The last 4 bytes are the auth seed that the client will send as
  * its login seed when reconnecting to the game server.
  */
