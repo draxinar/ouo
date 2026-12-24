@@ -1150,6 +1150,9 @@ PacketManager_MakePacket_ATTACK_END(uint8_t *buf)
  * Builds a MOBILESTAT (0x11) status bar packet for a mobile. If
  * extended, appends stats/stam/mana/gold/armor/weight. viewerSerial is
  * used to decide whether the NPC is renameable by the viewer.
+ *
+ * FIXED: the binary copies the name of a player with a title in front, such
+ * as Lord, whole into its 30 bytes. Ours cuts it.
  */
 uint16_t
 PacketManager_MakePacket_MOBILESTAT(uint8_t *buf, CMobile *mob, uint32_t viewerSerial, uint8_t extended)
@@ -1167,7 +1170,7 @@ PacketManager_MakePacket_MOBILESTAT(uint8_t *buf, CMobile *mob, uint32_t viewerS
 
 	if (VT_IsPlayer(&mob->container.item)) {
 		char *nameStr = ((char *(*)(void *, int))VT_FN(&mob->container.item, VT_SPEAK_SYS_MSG))(&mob->container.item, 1);
-		strcpy(name, nameStr);
+		strncpy(name, nameStr, sizeof(name) - 1);
 		PutString(buf, name, 30);
 		PutWord(buf, (uint16_t)mob->hp);
 		PutWord(buf, (uint16_t)mob->maxHp);
@@ -2203,6 +2206,9 @@ PacketManager_MakePacket_SHOP_DATA(uint8_t *buf, CMobile *vendor, CContainer *co
  *
  * Builds a SHOP_SELL (0x9E) SellList packet from sellEntries produced
  * by Shopkeeper_ScanBackpack.
+ *
+ * FIXED: cuts a name at 100 characters, as MakePacket_SHOP_DATA does. The
+ * names of 250 entries could be longer than the largest packet.
  */
 void
 PacketManager_MakePacket_SHOP_SELL(uint8_t *buf, CMobile *vendor, uint16_t count, CVendorSellEntry *sellEntries)
@@ -2214,13 +2220,17 @@ PacketManager_MakePacket_SHOP_SELL(uint8_t *buf, CMobile *vendor, uint16_t count
 	PutWord(buf, count);
 
 	for (i = 0; i < (count & 0xffff); i++) {
+		int len = strlen(sellEntries[i].name);
+
+		if (len > 100)
+			len = 100;
 		PutDWord(buf, sellEntries[i].serial);
 		PutWord(buf, sellEntries[i].bodyType);
 		PutWord(buf, sellEntries[i].color);
 		PutWord(buf, sellEntries[i].amount);
 		PutWord(buf, sellEntries[i].price);
-		PutWord(buf, strlen(sellEntries[i].name));
-		PutString(buf, sellEntries[i].name, strlen(sellEntries[i].name));
+		PutWord(buf, len);
+		PutString(buf, sellEntries[i].name, len);
 	}
 }
 

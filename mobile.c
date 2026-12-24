@@ -1105,11 +1105,18 @@ CMobile_SetDirection(CItem *mob, uint32_t dir)
  *
  * Copies newName into the name buffer and refreshes the player's
  * status bar.
+ *
+ * FIXED: cuts the name at 29 characters. The binary takes any length, and the
+ * packet makers copy the name into the 30 bytes that a packet has for it.
  */
 void
 CMobile_SetName(CMobile *this, char *newName)
 {
-	StringAssign(&this->name, newName);
+	char name[30];
+
+	strncpy(name, newName, sizeof(name) - 1);
+	name[sizeof(name) - 1] = '\0';
+	StringAssign(&this->name, name);
 
 	if (VT_IsPlayer((CItem *)this))
 		SendStatusToPlayer(this, (CPlayer *)this, this->container.item.serial, 1);

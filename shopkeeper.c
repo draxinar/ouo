@@ -277,11 +277,14 @@ Vendor_GetMarkupPercent(CMobile *vendor, CPlayer *player)
  *
  * The stock item loop calls Vendor_GetItemPrice then CItem_SetSortKey
  * (a no-op) - effectively dead code, reproduced for binary fidelity.
+ *
+ * FIXED: the binary's 25008 bytes hold 250 names of 100 characters, but no
+ * price in front of them. MakePacket_SHOP_DATA writes up to 255 entries.
  */
 void
 CShopkeeper_OpenBuyWindow(CPlayer *player, CMobile *vendor)
 {
-	uint8_t obuf[25008];
+	uint8_t obuf[8 + 255 * (4 + 1 + 100)];
 	CContainer *stockCont;
 	CContainer *offeredCont;
 	CItem *item;

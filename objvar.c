@@ -22,7 +22,10 @@
  * 0x004C45D6 - ObjVar_EscapeStr
  *
  * Escapes spaces and backslashes in src into a static buffer and
- * returns it. No bounds check.
+ * returns it.
+ *
+ * FIXED: the binary writes past the buffer when src is long. Ours cuts the
+ * text at the end of it.
  */
 // 0x006E76A8 - ObjVar_EscapeStr output scratch buffer
 static char g_EscapeBuf[0x4000];
@@ -30,10 +33,11 @@ static char g_EscapeBuf[0x4000];
 char *
 ObjVar_EscapeStr(const char *src)
 {
-	char *dst;
+	char *dst, *end;
 
 	dst = g_EscapeBuf;
-	while (src != NULL && *src != '\0') {
+	end = g_EscapeBuf + sizeof(g_EscapeBuf) - 2; // an escaped character and the NUL
+	while (src != NULL && *src != '\0' && dst < end) {
 		if (*src == ' ' || *src == '\\')
 			*dst++ = '\\';
 		*dst++ = *src++;
@@ -64,6 +68,8 @@ ObjVar_UnescapeStr(const char *src, char *dst)
  *
  * Hex-encodes each UCS-2 character as 4 lowercase nibbles into a
  * static buffer and returns it.
+ *
+ * FIXED: cuts the text at the end of the buffer, as ObjVar_EscapeStr does.
  */
 // 0x006EB6A8 - ObjVar_EscapeUStr output scratch buffer
 static char g_UEscapeBuf[0x4000];
@@ -72,10 +78,11 @@ char *
 ObjVar_EscapeUStr(const uint16_t *src)
 {
 	static const char *hexchars = "0123456789abcdef";
-	char *dst;
+	char *dst, *end;
 
 	dst = g_UEscapeBuf;
-	while (src != NULL && *src != 0) {
+	end = g_UEscapeBuf + sizeof(g_UEscapeBuf) - 4; // a character and the NUL
+	while (src != NULL && *src != 0 && dst < end) {
 		uint16_t ch = *src;
 		*dst++ = hexchars[(ch >> 12)];
 		*dst++ = hexchars[(ch >> 8) & 0xF];
@@ -128,6 +135,9 @@ ObjVar_ValidateListPtr(CList *ptr)
  *
  * Emits each node as a " TYPE VALUE" token into buf, recursing into
  * nested lists. Types: 0=int, 1=str, 2=ust, 3=loc, 4=obj, 5=lis.
+ *
+ * FIXED: the binary prints a str or ust with its type into tmp, whatever its
+ * length. Ours appends the text by itself.
  */
 void
 List_SerializeToBuf(CDataBuffer *buf, CList *list)
@@ -157,17 +167,17 @@ List_SerializeToBuf(CDataBuffer *buf, CList *list)
 		case 1: // str (CString pointer)
 		{
 			char *escaped = ObjVar_EscapeStr(CString_GetData((CString *)(uintptr_t)node->value));
-			(void)strlen(escaped);
-			sprintf(tmp, " %3s %s", g_tagTypeNames[node->typeTag], escaped);
+			sprintf(tmp, " %3s ", g_tagTypeNames[node->typeTag]);
 			CDataBuffer_Append(buf, tmp, strlen(tmp));
+			CDataBuffer_Append(buf, escaped, strlen(escaped));
 			break;
 		}
 		case 2: // ust (CUString pointer)
 		{
 			char *escaped = ObjVar_EscapeUStr((const uint16_t *)(uintptr_t)CUString_GetData((CUString *)(uintptr_t)node->value));
-			(void)strlen(escaped);
-			sprintf(tmp, "%3s %s", g_tagTypeNames[node->typeTag], escaped);
+			sprintf(tmp, "%3s ", g_tagTypeNames[node->typeTag]);
 			CDataBuffer_Append(buf, tmp, strlen(tmp));
+			CDataBuffer_Append(buf, escaped, strlen(escaped));
 			break;
 		}
 		case 5: // lis (nested CList pointer)

@@ -541,6 +541,9 @@ CMultiSlave_Save(CMultiSlave *slave, CDataBuffer *buf, int isComponent)
  * resource children, multi linkage, equipment position, and the
  * attached scripts and tag vars.
  *
+ * FIXED: appends the text of a str or ust variable by itself. The binary
+ * prints it behind the name of the variable into the same 0x4000 bytes.
+ *
  * CUSTOM (FEAT_CLOSED_ECONOMY): the line of a node that owes a bank ends with
  * the debt and the number of the bank's region.
  */
@@ -767,15 +770,15 @@ CItem_Save(CItem *obj, CDataBuffer *b, int writeMarker)
 					CDataBuffer_Append(b, buf, len + 1);
 					break;
 				case WTYPE_STRING: {
-					CString *tagStr = (CString *)(uintptr_t)node->value;
-					len += snprintf(buf + len, sizeof(buf) - len, "%s", ObjVar_EscapeStr(CString_GetData(tagStr)));
-					CDataBuffer_Append(b, buf, len + 1);
+					char *text = ObjVar_EscapeStr(CString_GetData((CString *)(uintptr_t)node->value));
+					CDataBuffer_Append(b, buf, len);
+					CDataBuffer_Append(b, text, strlen(text) + 1);
 					break;
 				}
 				case WTYPE_USTRING: {
-					CUString *tagUStr = (CUString *)(uintptr_t)node->value;
-					len += snprintf(buf + len, sizeof(buf) - len, "%s", ObjVar_EscapeUStr((const uint16_t *)CUString_GetData(tagUStr)));
-					CDataBuffer_Append(b, buf, len + 1);
+					char *text = ObjVar_EscapeUStr((const uint16_t *)CUString_GetData((CUString *)(uintptr_t)node->value));
+					CDataBuffer_Append(b, buf, len);
+					CDataBuffer_Append(b, text, strlen(text) + 1);
 					break;
 				}
 				case WTYPE_LOC: {

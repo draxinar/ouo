@@ -58,6 +58,8 @@
 #include "wombat_compile.h"
 #include "world.h"
 
+enum { TypedTextMax = 240 }; // a client's input line has room for 128 characters
+
 static void LastSpell(CPlayer *player); // 0x00447C2E
 static CItem *FindSpellInContainer(CItem *container, int spellId); // 0x0044800A
 static void OpenSpellbookToSpell(CPlayer *player, char *text); // 0x0044819A
@@ -2890,7 +2892,8 @@ Speech_BroadcastAlive(CPlayer *speaker, uint8_t speechType, char *text, uint16_t
  * "uninvis" event. Switch on speechType to dead/alive speech
  * sub-functions with type-specific ranges.
  *
- * MODIFIED: logs every line.
+ * FIXED: cuts the text at TypedTextMax characters. The binary checks no more
+ * than these for a letter, and then speaks the text up to the next NUL.
  *
  * CUSTOM: under -test a non-GM's '.' or '=' line is routed to
  * TC_CommandDispatch and consumed; the binary falls straight through to the
@@ -2904,7 +2907,8 @@ HandlePacket_SPEECH(CPlayer *this, uint8_t *buf)
 	uint8_t speechType;
 	uint16_t hue;
 	uint16_t font;
-	char *text;
+	char *field;
+	char text[TypedTextMax + 1];
 	CPlayer *p;
 	int hasNonSpace;
 	int i;
@@ -2920,7 +2924,9 @@ HandlePacket_SPEECH(CPlayer *this, uint8_t *buf)
 	GetByte(buf, &off, &speechType);
 	GetWord(buf, &off, &hue);
 	GetWord(buf, &off, &font);
-	GetString(buf, &off, &text, 241);
+	GetString(buf, &off, &field, 241);
+	strncpy(text, field, TypedTextMax);
+	text[TypedTextMax] = '\0';
 
 	if (!CPlayer_IsEditing(this)) {
 		font = 3;
@@ -6107,7 +6113,10 @@ HandlePacket_BRITANNIA_SELECT(CUserSock *this, uint8_t *buf)
  * Allocates textBuf via OperatorNew, copies text, null-terminates.
  * Calls CWorld_FindBySerial, then Entity_ExecuteEvent(entity, 0x3A,
  * promptID, CMobile_GetSerial(player), promptType, textBuf).
- * Frees textBuf. Verified exact match with binary.
+ * Frees textBuf.
+ *
+ * FIXED: cuts the text at TypedTextMax characters. The binary takes 64 KB,
+ * and scripts store such a text as the name of a key, a rune or a house.
  */
 void
 HandlePacket_TEXT_ENTRY(CPlayer *this, uint8_t *buf)
@@ -6131,6 +6140,8 @@ HandlePacket_TEXT_ENTRY(CPlayer *this, uint8_t *buf)
 		textLen = (int)(GetPacketOffset(buf) & 0xFFFF) - (int)off;
 		if (textLen <= 1)
 			return;
+		if (textLen > TypedTextMax + 1)
+			textLen = TypedTextMax + 1;
 
 		textBuf = OperatorNew(textLen);
 		GetString(buf, &off, &text, textLen);
@@ -6274,6 +6285,9 @@ HandlePacket_REQ_TIP(CPlayer *this, uint8_t *buf)
  *
  * Forwards a dialog-string response to the target entity via event
  * StringResponse (0x3A).
+ *
+ * FIXED: cuts the text at TypedTextMax characters. The binary reads on to
+ * the next NUL, whatever length the packet gives.
  */
 void
 HandlePacket_STRING_RESPONSE(CPlayer *this, uint8_t *buf)
@@ -6283,7 +6297,8 @@ HandlePacket_STRING_RESPONSE(CPlayer *this, uint8_t *buf)
 	uint16_t promptType;
 	uint8_t responseType;
 	uint16_t textLength;
-	char *text;
+	char *field;
+	char text[TypedTextMax + 1];
 	CItem *entity;
 
 	off = 0;
@@ -6291,7 +6306,11 @@ HandlePacket_STRING_RESPONSE(CPlayer *this, uint8_t *buf)
 	GetWord(buf, &off, &promptType);
 	GetByte(buf, &off, &responseType);
 	GetWord(buf, &off, &textLength);
-	GetString(buf, &off, &text, textLength);
+	GetString(buf, &off, &field, textLength);
+	if (textLength > TypedTextMax)
+		textLength = TypedTextMax;
+	memcpy(text, field, textLength);
+	text[textLength] = '\0';
 
 	entity = CWorld_FindBySerial(g_World, serial);
 	if (entity == NULL)

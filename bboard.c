@@ -51,10 +51,34 @@ MakePacket_WritableHeader(uint8_t *buf, int flag, CItem *entity)
 	PutString(buf, g_ItemTileData[bodyType].name, 0x1E);
 }
 /*
+ * Custom - countLines
+ *
+ * Returns how many of the lines from node on fit into size bytes of a post.
+ */
+static int
+countLines(CListNode *node, int size)
+{
+	int n;
+
+	for (n = 0; node != NULL; node = node->next) {
+		size -= 2; // the length and the NUL
+		if (node->typeTag == 1)
+			size -= CString_GetLength((CString *)(uintptr_t)node->value);
+		if (size < 0)
+			break;
+		n++;
+	}
+	return n;
+}
+
+/*
  * 0x00431404 - MakePacket_BBOARD
  *
  * Builds a BBOARD (0x71) packet. type=1 is the board summary, type=2 is
  * a post body with line data.
+ *
+ * FIXED: ends a post at the last line that fits into the packet. A post can
+ * have 255 lines of 254 characters, twice as much as the packet holds.
  */
 static void
 MakePacket_BBOARD(uint8_t *buf, int type, CItem *post, int flag)
@@ -64,6 +88,7 @@ MakePacket_BBOARD(uint8_t *buf, int type, CItem *post, int flag)
 	int len;
 	int postTime;
 	int day, hour, minute;
+	int n;
 	char timeBuf[40];
 
 	tagResult = NULL;
@@ -224,8 +249,9 @@ MakePacket_BBOARD(uint8_t *buf, int type, CItem *post, int flag)
 		}
 		if (node != NULL && node->typeTag == 1) {
 			node = node->next;
-			PutByte(buf, (uint8_t)(tagResult->count - 1));
-			while (node != NULL) {
+			n = countLines(node, 0x8000 - GetPacketOffset(buf) - 1);
+			PutByte(buf, (uint8_t)n);
+			while (n-- > 0) {
 				if (node->typeTag == 1) {
 					len = CString_GetLength((CString *)(uintptr_t)node->value) + 1;
 					PutByte(buf, (uint8_t)len);
@@ -389,11 +415,14 @@ CBulletinBoard_SendBoardSummary(CBulletinBoard *bb, CPlayer *player, CItem *post
  * 0x00431DEC - CBulletinBoard::SendPostBody
  *
  * Sends the post body BBOARD packet to player.
+ *
+ * FIXED: the binary has 0x1904 bytes for the packet, which a post of 200
+ * full lines exceeds. Ours has the 0x8000 that MakePacket_BBOARD may fill.
  */
 void
 CBulletinBoard_SendPostBody(CBulletinBoard *bb, CPlayer *player, CItem *post)
 {
-	uint8_t buf[0x1904];
+	uint8_t buf[0x8000];
 
 	USED(bb);
 	MakePacket_BBOARD(buf, 2, post, 0);

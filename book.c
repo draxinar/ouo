@@ -790,11 +790,16 @@ SetBookAuthor(CItem *item, const char *author, int authorId)
  *
  * Stores the lines for pageNum as a LIST objvar holding one CString per
  * line, reusing a single stack temporary that CList::Append deep-copies.
+ *
+ * FIXED: cuts a line at the 79 characters that a client has room for. The
+ * binary takes any length, and BookContent_open writes 50 pages into 0x8000
+ * bytes.
  */
 void
 SetBookPage(CItem *item, int pageNum, int lineCount, char **lines)
 {
 	char pageName[20];
+	char line[80];
 	CList *pageList;
 	CString tmp;
 	int i;
@@ -811,7 +816,9 @@ SetBookPage(CItem *item, int pageNum, int lineCount, char **lines)
 	CList_Clear(pageList);
 	CString_DefaultConstructor(&tmp);
 	for (i = 0; i < lineCount; i++) {
-		CString_AssignCStr(&tmp, lines[i]);
+		strncpy(line, lines[i], sizeof(line) - 1);
+		line[sizeof(line) - 1] = '\0';
+		CString_AssignCStr(&tmp, line);
 		CList_Append(pageList, WTYPE_STRING, (uintptr_t)&tmp);
 	}
 	CString_Destructor(&tmp);
