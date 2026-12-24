@@ -5190,6 +5190,9 @@ HandlePacket_NEW_HUES(CPlayer *this, uint8_t *buf)
  *
  * The binary reads weatherDay before weatherSeason, even though weatherDay
  * sits at the higher struct offset.
+ *
+ * FIXED: ends both names at 39 characters. One of 40 fills its field, and the
+ * binary's readers go on into the fields behind it.
  */
 void
 HandlePacket_NEW_REGION(CPlayer *this, uint8_t *buf)
@@ -5204,6 +5207,7 @@ HandlePacket_NEW_REGION(CPlayer *this, uint8_t *buf)
 	off = 0;
 	GetString(buf, &off, &namePtr, 0x28);
 	strncpy(region.name, namePtr, 0x28);
+	region.name[sizeof(region.name) - 1] = '\0';
 	GetDWord(buf, &off, (uint32_t *)&region.prefix);
 	GetWord(buf, &off, (uint16_t *)&region.x);
 	GetWord(buf, &off, (uint16_t *)&region.y);
@@ -5213,6 +5217,7 @@ HandlePacket_NEW_REGION(CPlayer *this, uint8_t *buf)
 	GetWord(buf, &off, (uint16_t *)&region.zMax);
 	GetString(buf, &off, &name2Ptr, 0x28);
 	strncpy(region.name2, name2Ptr, 0x28);
+	region.name2[sizeof(region.name2) - 1] = '\0';
 	GetWord(buf, &off, (uint16_t *)&region.weatherDay);
 	GetWord(buf, &off, (uint16_t *)&region.weatherSeason);
 	GetWord(buf, &off, (uint16_t *)&region.weatherNight);
