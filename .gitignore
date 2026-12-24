@@ -1,3 +1,4 @@
 ouo
 *.o
+.version
 *.swp

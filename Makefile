@@ -1,10 +1,10 @@
 CC=gcc
 LD=gcc
 
-GIT_VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || echo unknown)
+# git refuses to describe the tree of another user. The last version stays then.
+GIT_VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || cat .version 2>/dev/null || echo unknown)
 
 CFLAGS+=-Wall -Wextra -Wpedantic -O0 -g -std=c99 -pthread -D_POSIX_C_SOURCE=200809L
-CFLAGS+=-DOUO_VERSION='"$(GIT_VERSION)"'
 # The code comes from a compiler that knew none of these optimizations: it
 # reads memory by other types and counts on integers that wrap around.
 CFLAGS+=-fno-strict-aliasing -fwrapv -fno-delete-null-pointer-checks
@@ -237,8 +237,16 @@ $(TARG): $(OFILES) $(HFILES)
 %.o: %.c $(HFILES)
 	$(CC) -c $(CFLAGS) $*.c
 
+main.o: CFLAGS+=-DOUO_VERSION='"$(GIT_VERSION)"'
+main.o: .version
+
+.version: FORCE
+	@echo "$(GIT_VERSION)" | cmp -s - $@ || echo "$(GIT_VERSION)" > $@
+
+FORCE:
+
 clean:
-	rm -f *.o ouo
+	rm -f *.o ouo .version
 
 install: $(TARG)
 	install -d $(DESTDIR)/opt/ouo/run
