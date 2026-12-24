@@ -38,8 +38,8 @@ struct CNPC {
 	uint8_t _npc_pad3A6[0x02]; // 0x3A6-0x3A7
 
 	uint32_t aiState;              // 0x3A8 (current AI state, init 0xA via 0x00421300)
-	uint32_t ltype;                // 0x3AC (load: "ltype", save: "stateInfo" field 1)
-	uint32_t stateInfo2;           // 0x3B0 (save: "stateInfo" field 2, init 0)
+	uint32_t ltype;                // 0x3AC (save: "stateInfo" field 2, init 0xA)
+	uint32_t stateInfo2;           // 0x3B0 (save: "stateInfo" field 3, init 0xA)
 	uint32_t prevAIState;          // 0x3B4 (saved by SetState: prev = current)
 	uint32_t resourceTargetSerial; // 0x3B8 (init 0, serial of food/resource target)
 	uint32_t actionTarget;         // 0x3BC (target serial for AI, set by CombatInitiate)

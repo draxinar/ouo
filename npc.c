@@ -1181,6 +1181,10 @@ CResourceMobile_SetBodyAndPlace(CMobile *mob, uint16_t bodyType, uint8_t flag, C
  * Initializes all NPC-specific fields (including state=IDLE and
  * a random tick offset), increments g_NPCCount, and inserts the NPC
  * into the serial hash table.
+ *
+ * FIXED: the binary leaves the two states that follow a walk, ltype and
+ * stateInfo2, as it finds them in the new memory, and saves them. Ours are
+ * IDLE, the state that HandleStates makes of a number it does not know.
  */
 void
 CNPC_InitFields(CNPC *npc)
@@ -1206,6 +1210,8 @@ CNPC_InitFields(CNPC *npc)
 	CLocation_Invalidate(&npc->patrolTarget);
 	CNPC_SetState(npc, NPC_STATE_IDLE);
 	npc->prevAIState = NPC_STATE_IDLE;
+	npc->ltype = NPC_STATE_IDLE;
+	npc->stateInfo2 = NPC_STATE_IDLE;
 	// Overwritten later to 0xC8
 	npc->npcInfo1_0 = 0;
 	npc->actionTarget = 0;
