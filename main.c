@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "dat.h"
 
@@ -56,6 +57,7 @@
 static void StaticInit_WeaponManager(void); // 0x00467BC6
 static void freeWorld(void);
 static void shutdown_handler(int sig);
+static void abandonStart(int sig);
 static void onSignal(int sig, void (*handler)(int));
 
 static void parseargs(int argc, char **argv);
@@ -186,6 +188,7 @@ StaticInit_WeaponManager(void)
  * dispatch and Sleep(0); listen socket uses CListenSocket (ORPHANED in
  * the binary); shutdown saves world state (no binary equivalent) and
  * closes the files, which the binary leaves to the destructor of g_Config.
+ * A stop while the world loads ends the process at once.
  * FIXED: 10-second warning threshold (binary has > 0xA).
  *
  * CUSTOM skips (Win32-only, no Linux equivalent): dialog HWND spin-wait,
@@ -199,13 +202,13 @@ Server_Loop(void)
 	CSocket *s;
 	uint32_t lastPeriodicTime, lastTickTime, now;
 	uint32_t beforeTick, afterTick;
-	int i, loaded;
+	int i;
 	int failed = 0;
 
 	g_GameTick = GetTickCount_UO();
 
-	onSignal(SIGTERM, shutdown_handler);
-	onSignal(SIGINT, shutdown_handler);
+	onSignal(SIGTERM, abandonStart);
+	onSignal(SIGINT, abandonStart);
 
 	Noop_47DF20("startup");
 
@@ -228,6 +231,8 @@ Server_Loop(void)
 	ProgressBar_Update(-1);
 	Socket_Init();
 	CBlockManager_Setup(&g_SpatialGrid, g_mapWidth, g_mapHeight);
+	onSignal(SIGTERM, shutdown_handler);
+	onSignal(SIGINT, shutdown_handler);
 
 	// CUSTOM: Linux accept path. The binary's main loop polls
 	// g_SocketManager->vtable[1/2] populated by Socket_Init;
@@ -255,9 +260,6 @@ Server_Loop(void)
 	// 0x004681B3: ShowWindow(hwnd, SW_HIDE)    - Win32-only. CUSTOM: skipped.
 	// 0x004681C2: GetDlgItem(hwnd, 2) and, when it resolves, a second
 	// ShowWindow(SW_HIDE)                      - Win32-only. CUSTOM: skipped.
-
-	// CUSTOM: the loaders stop short when g_shutdown is set.
-	loaded = !g_shutdown;
 
 	while (!g_shutdown) {
 		// 0x004681F2: ClientWindowPoll(&localBuf), which sets the
@@ -326,12 +328,10 @@ Server_Loop(void)
 
 	// CUSTOM: world-state persistence (binary has no disk-save path).
 	Watchdog_Shutdown();
-	if (loaded) {
-		if (SaveDynamic0() != 0)
-			failed = 1;
-		if (Account_SaveAll() != 0)
-			failed = 1;
-	}
+	if (SaveDynamic0() != 0)
+		failed = 1;
+	if (Account_SaveAll() != 0)
+		failed = 1;
 	// CUSTOM: ReportSaveError has written to the game masters. A client that
 	// reads no more does not hold up the stop.
 	for (s = GLOBAL_CSocket_first; s != NULL; s = s->next) {
@@ -516,6 +516,24 @@ shutdown_handler(int sig)
 {
 	USED(sig);
 	g_shutdown = 1;
+}
+
+/*
+ * Custom - abandonStart
+ *
+ * Signal handler while the server loads. It ends the server at once: there is
+ * nothing to save yet.
+ */
+static void
+abandonStart(int sig)
+{
+	static const char msg[] = "server: stopped before the world was loaded\n";
+	ssize_t n;
+
+	USED(sig);
+	n = write(STDOUT_FILENO, msg, sizeof(msg) - 1);
+	USED(n);
+	_exit(0);
 }
 
 static void
