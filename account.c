@@ -365,27 +365,63 @@ Account_ReserveNum(uint32_t accountNum)
 }
 
 /*
- * Custom - readLine
+ * Custom - readLines
  *
- * Has *line hold the next line of access.list, and *text point to it, behind
- * the byte order mark that some editors write. Returns 1, 0 at the end of the
- * file, or -1 with errno set, which it also does for a file in UTF-16.
+ * Returns the lines of access.list, each with a zero byte behind it, and sets
+ * end behind the last one, and st to the file before it was read. Returns NULL
+ * with errno set when the file cannot be read, which it also does for one in
+ * UTF-16.
  */
-static int
-readLine(FILE *fp, char **line, size_t *size, const char **text)
+static char *
+readLines(char **end, struct stat *st)
 {
-	ssize_t len;
+	FILE *fp;
+	char *text = NULL, *p;
+	size_t len = 0;
+	int err = 0;
 
-	len = getline(line, size, fp);
-	if (len == -1)
-		return ferror(fp) ? -1 : 0;
-	if (memchr(*line, '\0', len) != NULL) {
-		logAccount("access.list has a zero byte in it");
-		errno = EILSEQ;
-		return -1;
+	fp = fopen(accessListPath, "r");
+	if (fp == NULL)
+		return NULL;
+	if (fstat(fileno(fp), st) != 0 || (text = malloc(st->st_size + 1)) == NULL) {
+		err = errno;
+	} else {
+		len = fread(text, 1, st->st_size, fp);
+		if (ferror(fp)) {
+			err = errno;
+		} else if (memchr(text, '\0', len) != NULL) {
+			logAccount("access.list has a zero byte in it");
+			err = EILSEQ;
+		}
 	}
-	*text = strncmp(*line, "\xEF\xBB\xBF", 3) == 0 ? *line + 3 : *line;
-	return 1;
+	fclose(fp);
+	if (err != 0) {
+		free(text);
+		errno = err;
+		return NULL;
+	}
+	*end = text + len;
+	**end = '\0';
+	for (p = text; (p = strchr(p, '\n')) != NULL; p++)
+		*p = '\0';
+	return text;
+}
+
+/*
+ * Custom - nextLine
+ *
+ * Returns the line at *p, behind the byte order mark that some editors write,
+ * and moves *p to the next one. Returns NULL at end.
+ */
+static char *
+nextLine(char **p, const char *end)
+{
+	char *line = *p;
+
+	if (line >= end)
+		return NULL;
+	*p += strlen(line) + 1;
+	return strncmp(line, "\xEF\xBB\xBF", 3) == 0 ? line + 3 : line;
 }
 
 /*
@@ -464,25 +500,18 @@ setAccount(CAccount *acct, const CAccount *fields)
  * gives its name another number stays unused in the file. It keeps its chat name
  * when the line has none, since an edit may be of a copy from before the player
  * picked it. Text that is too long for a chat name gets a line of its own. The
- * connections of a banned account end. Returns 0, or -1 when the file cannot be
- * read.
+ * connections of a banned account end.
  */
-static int
-readAccounts(FILE *fp, int *updated, int *added)
+static void
+readAccounts(char *lines, const char *end, int *updated, int *added)
 {
 	CAccount new, *acct, *other;
-	struct stat st;
-	char *line = NULL;
-	size_t size = 0;
-	const char *text, *extra, *why;
+	const char *line, *extra, *why;
 	char behind[80];
-	int got;
 
 	*updated = *added = 0;
-	if (fstat(fileno(fp), &st) != 0)
-		return -1;
-	while ((got = readLine(fp, &line, &size, &text)) == 1) {
-		why = parseLine(text, &new, &extra);
+	while ((line = nextLine(&lines, end)) != NULL) {
+		why = parseLine(line, &new, &extra);
 		acct = Account_FindByLogin(new.login);
 		if (why == badCredential && acct != NULL && acct->accountNum == new.accountNum) {
 			logAccount("'%s' keeps its password (%s)", acct->login, why);
@@ -493,7 +522,7 @@ readAccounts(FILE *fp, int *updated, int *added)
 		if (why == NULL && acct != NULL && acct->accountNum != new.accountNum)
 			why = "the account of that name has another number";
 		if (why != NULL) {
-			keepLine(text, why);
+			keepLine(line, why);
 			continue;
 		}
 		if (extra != NULL) {
@@ -514,11 +543,6 @@ readAccounts(FILE *fp, int *updated, int *added)
 				logAccount("'%s' has the number of '%s'", acct->login, other->login);
 		}
 	}
-	free(line);
-	if (got != 0)
-		return -1;
-	accessListStat = st;
-	return 0;
 }
 
 /*
@@ -532,37 +556,32 @@ readAccounts(FILE *fp, int *updated, int *added)
 int
 Account_LoadAll(void)
 {
-	FILE *fp;
 	CAccount new, *acct;
-	char *line = NULL;
-	size_t size = 0;
-	const char *text, *extra;
+	char *lines, *p, *end;
+	const char *line, *extra;
 	struct stat st;
-	int updated, added, got;
+	int updated, added;
 
 	if (lstat(accessListPath, &st) != 0 && errno == ENOENT)
 		return 0;
-	fp = fopen(accessListPath, "r");
-	if (fp == NULL) {
+	lines = readLines(&end, &accessListStat);
+	if (lines == NULL) {
 		fprintf(stderr, "%s: %s\n", accessListPath, strerror(errno));
 		exit(EX_CONFIG);
 	}
 
 	// An older server made another account, with a higher number, at every
 	// login of a 30-character name: the lowest counts.
-	while ((got = readLine(fp, &line, &size, &text)) == 1) {
-		if (parseLine(text, &new, &extra) != NULL)
+	p = lines;
+	while ((line = nextLine(&p, end)) != NULL) {
+		if (parseLine(line, &new, &extra) != NULL)
 			continue;
 		acct = Account_FindByLogin(new.login);
 		if (acct == NULL || new.accountNum < acct->accountNum)
 			setAccount(acct, &new);
 	}
-	free(line);
-	if (got != 0 || fseek(fp, 0, SEEK_SET) != 0 || readAccounts(fp, &updated, &added) != 0) {
-		fprintf(stderr, "%s: %s\n", accessListPath, strerror(errno));
-		exit(EX_CONFIG);
-	}
-	fclose(fp);
+	readAccounts(lines, end, &updated, &added);
+	free(lines);
 	return updated + added;
 }
 
@@ -845,28 +864,27 @@ Account_SaveAll(void)
 int
 Account_ReloadAll(void)
 {
-	FILE *fp;
-	char *lastLines = keptLines;
-	int updated, added, err = 0;
+	char *lines, *end, *lastLines = keptLines;
+	struct stat st;
+	int updated, added;
 
+	lines = readLines(&end, &st);
+	if (lines == NULL) {
+		logAccount("reload failed - access.list: %s", strerror(errno));
+		return -1;
+	}
+	accessListStat = st;
 	keptLines = NULL;
-	fp = fopen(accessListPath, "r");
-	if (fp == NULL || readAccounts(fp, &updated, &added) != 0)
-		err = errno;
-	if (fp != NULL)
-		fclose(fp);
-	if (err != 0) {
-		free(keptLines);
-		keptLines = lastLines;
-		logAccount("reload failed - access.list: %s", strerror(err));
-	} else if (updated + added == 0 && keptLines == NULL) {
+	readAccounts(lines, end, &updated, &added);
+	free(lines);
+	if (updated + added == 0 && keptLines == NULL) {
 		keptLines = lastLines;
 		logAccount("access.list is empty: the next save writes its lines again");
 	} else {
 		free(lastLines);
 		logAccount("reloaded access.list (%d updated, %d added)", updated, added);
 	}
-	return err == 0 ? 0 : -1;
+	return 0;
 }
 
 /*
