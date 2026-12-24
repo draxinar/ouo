@@ -7,19 +7,23 @@
  */
 
 #include <ctype.h>
+#include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "dat.h"
+#include "fns.h"
 
+#include "config.h"
 #include "container.h"
 #include "dynamic.h"
 #include "egg.h"
 #include "filemanager.h"
 #include "io.h"
 #include "load.h"
+#include "log.h"
 #include "magicfactory.h"
 #include "main.h"
 #include "multi.h"
@@ -762,4 +766,114 @@ void
 SaveAll_ResBank(void)
 {
 	CResBankManager_NoOp(&g_ResBankManager);
+}
+
+/*
+ * Custom - checkFile
+ *
+ * Ends the server when the file at path is missing or has less than size
+ * bytes.
+ */
+static void
+checkFile(const char *path, long size)
+{
+	char name[256], buf[320];
+	const char *why;
+	FILE *fp;
+	int whole;
+
+	errno = ENOENT;
+	fp = fopen_ServerSide(path, "rb");
+	if (fp != NULL) {
+		whole = fseek_ServerSide(fp, size - 1, SEEK_SET) == 0 && fgetc_ServerSide(fp) != EOF;
+		fclose_ServerSide(fp);
+		if (whole)
+			return;
+		why = "the file is cut short";
+	} else {
+		why = strerror(errno);
+	}
+	snprintf(name, sizeof(name), "%s", path);
+	snprintf(buf, sizeof(buf), "the server cannot start: %s: %s", strlwr(name), why);
+	EventLogger_Log(&g_EventLogger, 0, 0, 0, "", "load", "error", buf);
+	exit(1);
+}
+
+/*
+ * Custom - staticsSize
+ *
+ * Returns where the last block of statics0.mul ends by its index.
+ */
+static long
+staticsSize(void)
+{
+	int32_t entry[3];
+	long blockEnd, end = 1;
+	FILE *index;
+
+	index = fopen_ServerSide(GLOBAL_file_staidx0_mul, "rb");
+	if (index == NULL)
+		return end;
+	while (fread_ServerSide(entry, sizeof(entry), 1, index) == 1) {
+		blockEnd = (long)entry[0] + entry[1];
+		if (entry[0] != -1 && entry[1] > 0 && blockEnd > end)
+			end = blockEnd;
+	}
+	fclose_ServerSide(index);
+	return end;
+}
+
+/*
+ * Custom - CheckGameFiles
+ *
+ * Ends the server when a file that every start reads is missing or empty, or
+ * when one of the map is cut short. Some loaders crash on such a file. Others
+ * leave their part of the world empty, and the server would drop what stands
+ * there and save the rest.
+ */
+void
+CheckGameFiles(void)
+{
+	static const char *const files[] = {
+		"skills.txt",
+		"books.idx",
+		"books.mul",
+		"weather.txt",
+		"hues.mul",
+		"time.mul",
+		"animdata.mul",
+		"tiledata.mul",
+		"multi.txt",
+		"classifier/start.cls",
+		"scripts/sdb.txt",
+		"restypes.mul",
+		"itemres.mul",
+		"convo/define.lst",
+		"convo/fragment.lst",
+		"bank/namestable.dat",
+		"bank/defines",
+		"bank/templatestable.dat",
+		"loginscr.txt",
+		"artdim.dat",
+	};
+	static const char *const own[] = {
+		"server.txt",
+		"regions.txt",
+		"resregions.txt",
+	};
+	const long blocks = g_SpatialGrid.totalBlocks;
+	char path[256];
+	size_t i;
+
+	for (i = 0; i < nelem(files); i++) {
+		snprintf(path, sizeof(path), "../.rundir/%s", files[i]);
+		checkFile(path, 1);
+	}
+	checkFile(GLOBAL_file_map0_mul, blocks * (4 + 64 * 3)); // a header and 64 cells
+	checkFile(GLOBAL_file_staidx0_mul, blocks * 12);
+	checkFile(GLOBAL_file_statics0_mul, staticsSize());
+	for (i = 0; i < nelem(own); i++) {
+		snprintf(path, sizeof(path), "../.rundir/%s/%s", g_Config.serverName, own[i]);
+		checkFile(path, 1);
+	}
 }

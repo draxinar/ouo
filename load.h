@@ -22,5 +22,6 @@ void LoadAll_Skills(void); // 0x004E257B
 void SaveAll_ItemRes(void); // 0x004E25BE
 void SaveAll_ResTypes(void); // 0x004E2694
 void SaveAll_ResBank(void); // 0x004E2753
+void CheckGameFiles(void); // Custom
 
 #endif /* LOAD_H_ */

@@ -804,6 +804,7 @@ CBlockManager_LoadAll(CBlockManager *this)
 	Noop_47DF20("loading");
 	ProgressBar_Update(0);
 
+	CheckGameFiles();
 	LoadAll_Skills();
 	LoadAll_Books();
 
