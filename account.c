@@ -1054,6 +1054,20 @@ Account_SetChatName(CAccount *acct, const char *chatName)
 }
 
 /*
+ * Custom - Account_SetPassword
+ *
+ * Gives an account a password and saves it.
+ */
+void
+Account_SetPassword(CAccount *acct, const char *password)
+{
+	readEdits();
+	generateSalt(acct->salt);
+	computePassHash(acct->salt, password, acct->passHash);
+	Account_SaveAll();
+}
+
+/*
  * Custom - Account_CheckPassword
  */
 int

@@ -9615,7 +9615,8 @@ GetAccountString(uint8_t *buf, uint32_t *off, char str[31])
  * name, or NULL when the login is refused. Behind the password the client
  * sends back the flag byte of BRITANNIA_LIST. Older servers read a password
  * that fills its field on to the next zero byte, so an account they made may
- * have more in its hash: such a password is tried that way too.
+ * have more in its hash. Such a password is tried that way too, and kept as the
+ * field alone when it fits: another client has another byte behind it.
  */
 static CAccount *
 loginAccount(uint8_t *buf, char login[31])
@@ -9630,8 +9631,11 @@ loginAccount(uint8_t *buf, char login[31])
 	strncpy(password, field, 30);
 	password[30] = '\0';
 	account = Account_FindOrCreate(login, password);
-	if (account == NULL && strlen(field) > 30)
+	if (account == NULL && strlen(field) > 30) {
 		account = Account_FindOrCreate(login, field);
+		if (account != NULL)
+			Account_SetPassword(account, password);
+	}
 	return account;
 }
 
