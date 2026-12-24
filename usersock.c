@@ -288,11 +288,13 @@ readSeed(CUserSock *this)
 		return 0;
 	}
 
-	if (g_AutoDetect && this->buf[0] == PacketType_ACCT_LOGIN_REQ && AutoDetectPlaintext(this->buf, this->curr)) {
-		this->detectedKeyIndex = CLIENT_DEMO;
-		this->packetTable = Version_GetPacketTable(PROTO_DEMO);
+	if (this->buf[0] == PacketType_ACCT_LOGIN_REQ && (g_AutoDetect || !g_UseEncryption) && AutoDetectPlaintext(this->buf, this->curr)) {
+		if (g_AutoDetect) {
+			this->detectedKeyIndex = CLIENT_DEMO;
+			this->packetTable = Version_GetPacketTable(PROTO_DEMO);
+			Log_Auth(this->addr, "auto-detected seedless plaintext client (UoDemo)");
+		}
 		this->seedConsumed = 1;
-		Log_Auth(this->addr, "auto-detected seedless plaintext client (UoDemo)");
 		return 1;
 	}
 
