@@ -2200,6 +2200,12 @@ CResBankManager_InitRespawn(void)
  * each block's chunk egg adds the periodic respawn increment from each
  * type==3 resource node back into the region via SubtractFromQuantity.
  * Sets respawnChunkTimer = -1 when the last block is processed.
+ *
+ * FIXED: a resource grows back whatever template has its number. The binary
+ * asks CanSpawnTemplate about that template, a merchant for most of them, who
+ * is made of meat. A resource whose number no template has never grows back.
+ *
+ * CUSTOM (FEAT_CLOSED_ECONOMY): the land gets what the bank has of it.
  */
 int
 CResBankManager_ProcessRespawnChunk(int maxIterations)
@@ -2244,8 +2250,8 @@ CResBankManager_ProcessRespawnChunk(int maxIterations)
 			if (node->value3 + amount > node->value1)
 				amount = node->value1 - node->value3;
 
-			if (!CResBankRegion_CanSpawnTemplate(region, node->id))
-				continue;
+			if (feat(FEAT_CLOSED_ECONOMY) && amount > CResBankRegion_GetQuantity(region, node->id))
+				amount = CResBankRegion_GetQuantity(region, node->id);
 
 			CResBankRegion_SubtractFromQuantity(region, node->id, amount);
 
