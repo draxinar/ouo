@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sysexits.h>
 
 #include "dat.h"
 
@@ -262,7 +263,7 @@ CConfig_Init(CConfig *this)
 	f = fopen_ServerSide(key, "r");
 	if (!f) {
 		perror(strlwr(key));
-		exit(1);
+		exit(EX_CONFIG);
 	}
 	do {
 		line = GetLine(f);

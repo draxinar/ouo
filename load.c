@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sysexits.h>
 
 #include "dat.h"
 #include "fns.h"
@@ -796,7 +797,7 @@ checkFile(const char *path, long size)
 	snprintf(name, sizeof(name), "%s", path);
 	snprintf(buf, sizeof(buf), "the server cannot start: %s: %s", strlwr(name), why);
 	EventLogger_Log(&g_EventLogger, 0, 0, 0, "", "load", "error", buf);
-	exit(1);
+	exit(EX_CONFIG);
 }
 
 /*

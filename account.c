@@ -20,6 +20,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <sysexits.h>
 #include <unistd.h>
 #ifdef __linux__
 #include <sys/xattr.h>
@@ -544,7 +545,7 @@ Account_LoadAll(void)
 	fp = fopen(accessListPath, "r");
 	if (fp == NULL) {
 		fprintf(stderr, "%s: %s\n", accessListPath, strerror(errno));
-		exit(1);
+		exit(EX_CONFIG);
 	}
 
 	// An older server made another account, with a higher number, at every
@@ -559,7 +560,7 @@ Account_LoadAll(void)
 	free(line);
 	if (got != 0 || fseek(fp, 0, SEEK_SET) != 0 || readAccounts(fp, &updated, &added) != 0) {
 		fprintf(stderr, "%s: %s\n", accessListPath, strerror(errno));
-		exit(1);
+		exit(EX_CONFIG);
 	}
 	fclose(fp);
 	return updated + added;

@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sysexits.h>
 #include <unistd.h>
 
 #include "dat.h"
@@ -3096,7 +3097,7 @@ CheckWorldFiles(void)
 		return;
 	}
 	EventLogger_Log(&g_EventLogger, 0, 0, 0, "", "load", "error", buf);
-	exit(1);
+	exit(EX_CONFIG);
 }
 
 /*

@@ -64,7 +64,7 @@ $ sudo systemctl daemon-reload
 $ sudo systemctl enable --now ouo.service ouo-backup.timer ouo-status.timer
 ```
 
-The server auto-restarts on crash and logs a stack trace via the coredump service. The backup timer archives the world and the accounts to `/opt/ouo/backups/` hourly, and `/opt/ouo/ouo-backup.sh` tells how to restore them. The status timer writes a `status.json` file every minute.
+The server auto-restarts on crash and logs a stack trace via the coredump service. It does not restart after a start that it refused (status 78): the log then names the file to mend. The backup timer archives the world and the accounts to `/opt/ouo/backups/` hourly, and `/opt/ouo/ouo-backup.sh` tells how to restore them. The status timer writes a `status.json` file every minute.
 
 View logs:
 
