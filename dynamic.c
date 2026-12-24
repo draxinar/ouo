@@ -1698,6 +1698,27 @@ Dynamic_LoadQueuedWomScripts(CItem *obj, CVector *womScrLines)
 }
 
 /*
+ * Custom - bringBackToMap
+ *
+ * Gives a saved character whose place is off the map its last valid one.
+ * Without one it gets the first tile of the map, where the login sends it to
+ * its town.
+ */
+static void
+bringBackToMap(CPlayer *player)
+{
+	CLocation *loc = &player->mobile.container.item.resourceEntity.entity.location;
+
+	if (CBlockManager_IsValidCoord(&g_SpatialGrid, loc->x, loc->y))
+		return;
+	CLocation_SetLoc(loc, &player->lastValidLocation);
+	if (CBlockManager_IsValidCoord(&g_SpatialGrid, loc->x, loc->y))
+		return;
+	CLocation_Init(&player->lastValidLocation);
+	CLocation_Set(loc, g_mapStartX, g_mapStartY, 0);
+}
+
+/*
  * 0x004C9184 - LoadDynamic0_ParseBlock
  *
  * Parses a block's NUL-delimited object stream. Each object begins
@@ -1707,6 +1728,10 @@ Dynamic_LoadQueuedWomScripts(CItem *obj, CVector *womScrLines)
  * FIXED: After deleting a duplicate egg, the binary leaves obj
  * dangling so a later VT_IsPlayer(obj) reads its freed vtable.
  * Sets obj = NULL after the VT_DELETE call.
+ *
+ * FIXED: a character whose place is off the map starts where it last stood,
+ * or in its town. The binary deletes it like any other object, which a player
+ * survives, and crashes when it takes it off the map of players.
  *
  * MODIFIED: the skillmod case bounds the index against the array where
  * the binary calls CMobile::SetSkillBonus, which rejects any id the
@@ -2779,6 +2804,9 @@ LoadDynamic0_ParseBlock(int blockIdx, char *data, int dataLen, CItem *recursiveP
 			if (recursiveParent != NULL) {
 				CLocation_Set(&obj->resourceEntity.entity.location, (int16_t)blockX, (int16_t)blockY, (int16_t)blockZ);
 			}
+
+			if (VT_IsPlayer(obj))
+				bringBackToMap((CPlayer *)obj);
 
 			if (!CBlockManager_IsValidCoord(&g_SpatialGrid, obj->resourceEntity.entity.location.x, obj->resourceEntity.entity.location.y)) {
 				if (obj != NULL)
