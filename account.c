@@ -475,21 +475,63 @@ setAccount(CAccount *acct, const CAccount *fields)
 
 	if (acct == NULL) {
 		acct = malloc(sizeof(CAccount));
-		link = &accountHash[hashLogin(fields->login)];
-		acct->next = *link;
-		*link = acct;
 	} else {
+		link = &accountHash[hashLogin(acct->login)];
+		while (*link != acct)
+			link = &(*link)->next;
+		*link = acct->next;
 		link = &accountNumHash[acct->accountNum % ACCOUNT_HASH_SIZE];
 		while (*link != acct)
 			link = &(*link)->nextNum;
 		*link = acct->nextNum;
 	}
 	memcpy(acct, fields, offsetof(CAccount, next));
+	link = &accountHash[hashLogin(acct->login)];
+	acct->next = *link;
+	*link = acct;
 	link = &accountNumHash[acct->accountNum % ACCOUNT_HASH_SIZE];
 	acct->nextNum = *link;
 	*link = acct;
 	Account_ReserveNum(acct->accountNum);
 	return acct;
+}
+
+/*
+ * Custom - isNamed
+ *
+ * Reports whether one of the lines has a login name.
+ */
+static int
+isNamed(const char *login, char *lines, const char *end)
+{
+	CAccount acct;
+	const char *line, *extra;
+
+	while ((line = nextLine(&lines, end)) != NULL) {
+		parseLine(line, &acct, &extra);
+		if (strcasecmp(acct.login, login) == 0)
+			return 1;
+	}
+	return 0;
+}
+
+/*
+ * Custom - findRenamed
+ *
+ * Returns the account that a line with a new name renames, or NULL: it has the
+ * number and the credential of that line, and no line has its name.
+ */
+static CAccount *
+findRenamed(const CAccount *new, char *lines, const char *end)
+{
+	CAccount *acct;
+
+	for (acct = accountNumHash[new->accountNum % ACCOUNT_HASH_SIZE]; acct != NULL; acct = acct->nextNum) {
+		if (acct->accountNum == new->accountNum && memcmp(acct->salt, new->salt, sizeof(new->salt)) == 0 &&
+		        memcmp(acct->passHash, new->passHash, sizeof(new->passHash)) == 0 && !isNamed(acct->login, lines, end))
+			return acct;
+	}
+	return NULL;
 }
 
 /*
@@ -506,6 +548,7 @@ static void
 readAccounts(char *lines, const char *end, int *updated, int *added)
 {
 	CAccount new, *acct, *other;
+	char *first = lines;
 	const char *line, *extra, *why;
 	char behind[80];
 
@@ -528,6 +571,11 @@ readAccounts(char *lines, const char *end, int *updated, int *added)
 		if (extra != NULL) {
 			snprintf(behind, sizeof(behind), "behind the privilege level of '%s'", new.login);
 			keepLine(extra, behind);
+		}
+		if (acct == NULL) {
+			acct = findRenamed(&new, first, end);
+			if (acct != NULL)
+				logAccount("'%s' is called '%s' now", acct->login, new.login);
 		}
 		if (acct != NULL && new.chatName[0] == '\0')
 			memcpy(new.chatName, acct->chatName, sizeof(new.chatName));
@@ -857,9 +905,10 @@ Account_SaveAll(void)
  * Custom - Account_ReloadAll
  *
  * Reads access.list again. An account that is gone from the file stays, since
- * its player may be in the world, and so do the lines that the server does not
- * use when the file is empty: it lost its text. The main loop calls this in
- * response to SIGHUP. Returns 0, or -1 after logging why the file cannot be read.
+ * its player may be in the world, unless a line renames it. The lines that the
+ * server does not use stay when the file is empty: it lost its text. The main
+ * loop calls this in response to SIGHUP. Returns 0, or -1 after logging why the
+ * file cannot be read.
  */
 int
 Account_ReloadAll(void)
