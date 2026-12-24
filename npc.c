@@ -1398,7 +1398,7 @@ CResourceMobile_Destructor(CNPC *npc)
 			nd = nd->next;
 		if (nd != NULL) {
 			int16_t *cloc = (int16_t *)&item->resourceEntity.nextInContainer;
-			if (LocationInTemplateSubRegion(ti, cloc[0], cloc[1]))
+			if (LocationInTemplateSubRegion(ti, cloc[0], cloc[1], cloc[2]))
 				PendingNPCRespawn_Enqueue(ti, cloc[0], cloc[1], (int8_t)cloc[2]);
 		}
 	}

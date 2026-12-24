@@ -2702,7 +2702,7 @@ CountMobilesInBox(uint16_t templateId, int x1, int y1, int z1, int x2, int y2, i
 /*
  * Helper - LocationInTemplateSubRegion
  *
- * CUSTOM: returns 1 if (x, y) lies inside a sub-region that directly
+ * CUSTOM: returns 1 if (x, y, z) lies inside a sub-region that directly
  * spawns templateId in the region. Identifies "direct-spawned" NPCs
  * (created by SpawnInSubRegion at a home tile in one of the template's
  * own sub-regions) versus "indirect" NPCs created by parent spawners
@@ -2712,7 +2712,7 @@ CountMobilesInBox(uint16_t templateId, int x1, int y1, int z1, int x2, int y2, i
  * parent spawner handles respawn.
  */
 int
-LocationInTemplateSubRegion(uint16_t templateId, int16_t x, int16_t y)
+LocationInTemplateSubRegion(uint16_t templateId, int16_t x, int16_t y, int16_t z)
 {
 	CResBankRegion *region;
 	int i, j;
@@ -2735,7 +2735,7 @@ LocationInTemplateSubRegion(uint16_t templateId, int16_t x, int16_t y)
 
 	for (j = 0; j < entry->numSubRegions; j++) {
 		sub = (SubRegion *)((char *)region->templateDb + entry->subRegionIds[j] * sizeof(SubRegion));
-		if ((int)x >= (int)sub->x1 && (int)x <= (int)sub->x2 && (int)y >= (int)sub->y1 && (int)y <= (int)sub->y2)
+		if (x >= sub->x1 && x <= sub->x2 && y >= sub->y1 && y <= sub->y2 && z >= sub->z1 && z <= sub->z2)
 			return 1;
 	}
 
@@ -2807,6 +2807,36 @@ DensityAtCapForRespawn(uint16_t templateId, int16_t x, int16_t y)
 }
 
 /*
+ * Custom - isInSubRegion
+ *
+ * Tells whether loc lies in the box of sub.
+ */
+static int
+isInSubRegion(SubRegion *sub, CLocation *loc)
+{
+	return loc->x >= sub->x1 && loc->x < sub->x2 && loc->y >= sub->y1 && loc->y < sub->y2 && loc->z >= sub->z1 && loc->z < sub->z2;
+}
+
+/*
+ * Custom - findSpotInShop
+ *
+ * Finds the free place nearest to the middle of the box of sub, on a floor
+ * that belongs to it.
+ */
+static int
+findSpotInShop(SubRegion *sub, int moveType, CLocation *spot)
+{
+	int ring;
+
+	for (ring = 0; ring <= 6; ring++) {
+		CLocation_Set(spot, (int16_t)((sub->x2 - sub->x1) / 2 + sub->x1), (int16_t)((sub->y2 - sub->y1) / 2 + sub->y1), sub->z1);
+		if (CBlockManager_FindSpawnSpotExt(spot, -128, sub->z2 - 1, ring, ring, 0x10, moveType, 0) && isInSubRegion(sub, spot))
+			return 1;
+	}
+	return 0;
+}
+
+/*
  * 0x004AFC4B - CResBankRegion::SpawnInSubRegion
  *
  * Picks a random sub-region from entry, computes a density cap,
@@ -2827,6 +2857,12 @@ DensityAtCapForRespawn(uint16_t templateId, int16_t x, int16_t y)
  * FIXED: count == 0 fall-through. For SCALING
  * sub-regions with area < 2560, the binary's density gate is
  * skipped. Floor count at 1 so the gate always engages.
+ *
+ * FIXED: a shopkeeper gets the free place nearest to the middle of the shop,
+ * on the shop's own floor. The binary takes the first free level right in the
+ * middle. Once a colleague stands there, that is the upper floor or the roof,
+ * outside the box, and it deletes the shopkeeper and all the stock again, at
+ * each try.
  */
 static CItem *
 CResBankRegion_SpawnInSubRegion(CResBankRegion *region, ResSpawnEntry *entry, int noWander)
@@ -2901,18 +2937,16 @@ CResBankRegion_SpawnInSubRegion(CResBankRegion *region, ResSpawnEntry *entry, in
 	}
 
 	if (noWander) {
-		int midX, midY;
-		int16_t z;
 		uint32_t serial;
 		CItem *mob;
+		CLocation spot;
 
-		midX = ((int)sub->x2 - (int)sub->x1) / 2 + (int)sub->x1;
-		midY = ((int)sub->y2 - (int)sub->y1) / 2 + (int)sub->y1;
-		z = sub->z1;
-		if (z > sub->z2)
-			z = sub->z2;
+		if (!findSpotInShop(sub, GetCreatureHeight(entry->templateId), &spot)) {
+			g_SpawnLocationFailCount++;
+			return NULL;
+		}
 
-		serial = CResBankRegion_SpawnAtPoint(region, entry->templateId, (uint16_t)midX, (uint16_t)midY, z, 6);
+		serial = CResBankRegion_SpawnAtPoint(region, entry->templateId, spot.x, spot.y, spot.z, 0);
 
 		if (serial == 0)
 			return NULL;
@@ -2921,15 +2955,8 @@ CResBankRegion_SpawnInSubRegion(CResBankRegion *region, ResSpawnEntry *entry, in
 		if (mob == NULL)
 			return NULL;
 
-		{
-			int16_t mx, my, mz;
-			mx = (int16_t)mob->resourceEntity.entity.location.x;
-			my = (int16_t)mob->resourceEntity.entity.location.y;
-			mz = mob->resourceEntity.entity.location.z;
-
-			if (mx >= sub->x1 && mx < sub->x2 && my >= sub->y1 && my < sub->y2 && mz >= sub->z1 && mz < sub->z2)
-				return mob;
-		}
+		if (isInSubRegion(sub, &mob->resourceEntity.entity.location))
+			return mob;
 
 		if (mob != NULL)
 			((void (*)(void *))VT_FN(mob, VT_DELETE))(mob);
