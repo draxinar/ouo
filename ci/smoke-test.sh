@@ -30,5 +30,11 @@ if ! ss -tlnp | grep -q ":$PORT "; then
 fi
 
 kill $SRV_PID
-wait $SRV_PID || true
+status=0
+wait $SRV_PID || status=$?
+if [ $status -ne 0 ]; then
+	echo "::error::Server stopped with status $status"
+	cat "$LOG"
+	exit 1
+fi
 echo "Server shut down cleanly"
