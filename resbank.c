@@ -86,6 +86,7 @@ static void ProcessDynamicItemForSpawn(CItem *item); // 0x004B91B2
 static CResListNode **CStringList_FindByName(CResList *list, CResListNode **outIter, CString *name, CResListNode *inIterNode, int direction); // 0x004B31B0
 static void ClassifyTemplateBody(int templateId); // 0x004B2873
 static void RegisterTemplateInRegion(uint16_t templateId, int regionIndex); // 0x004B277D
+static CResBankRegion *bankAt(CLocation *loc); // Custom
 static int ResolveRegionName(const char *name); // 0x004B26C9
 static void FinalizeClassification(void); // 0x004B241C
 static int CResBankRegion_AddTemplateDbEntry(CResBankRegion *region, int x1, int y1, int x2, int y2, int z1, int z2, int ni, const char *name); // 0x004B225A
@@ -4987,6 +4988,9 @@ ParseAlignment(char *text)
  * are transient (not saved to dynamic0.mul), preventing NPC accumulation
  * across server restarts.
  *
+ * MODIFIED: under FEAT_CLOSED_ECONOMY the director's things come with the
+ * companions that the bank can pay for.
+ *
  * FIXED: the AT qualifier block falls through to script name parsing
  * like every other qualifier. The binary at 0x004BB837 jumps to
  * 0x004BB89B (isSelfContained check), not to after_placement; 308
@@ -5013,6 +5017,7 @@ CTemplateManager_SpawnVendorStock(CItem *mob, char *dataCursor, int *counter, CL
 	CMagicItemList magicList;
 	int colorOut;
 	int magicChance, magicMin, magicMax;
+	CResBankRegion *region;
 
 	bodyType = 0;
 	savedCursor = 0;
@@ -5103,7 +5108,13 @@ CTemplateManager_SpawnVendorStock(CItem *mob, char *dataCursor, int *counter, CL
 		else
 			ownerSerial = 0;
 
-		newEntity = CTemplateManager_CreateFromTemplate((uint16_t)(bodyType - 0x186A0), &loc, 1, 0, NULL);
+		region = bankAt(&loc);
+		if (limit != 0 && feat(FEAT_CLOSED_ECONOMY) && region != NULL && !CResBankRegion_CanSpawnTemplate(region, (uint16_t)(bodyType - 0x186A0)))
+			newEntity = NULL;
+		else
+			newEntity = CTemplateManager_CreateFromTemplate((uint16_t)(bodyType - 0x186A0), &loc, 1, 0, NULL);
+		if (newEntity != NULL)
+			DeductSpawnFromBank(newEntity, (uint16_t)(bodyType - 0x186A0), &loc);
 
 		if (!CTemplateManager_ValidateOwner(ownerSerial, mob)) {
 			CString_Destructor(&labelStr);
