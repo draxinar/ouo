@@ -222,6 +222,7 @@ AutoDetectXorKeys(CUserSock *this, uint32_t seed, uint8_t *encrypted, int len)
 			this->cryptA2 = info->cryptA2;
 			this->cryptB = info->cryptB;
 			this->cryptDoubleRound = (info->cipherType == CIPHER_DOUBLE_ROUND);
+			this->cryptPolynomial = 0;
 			this->detectedBfIndex = info->bfIndex;
 			this->detectedKeyIndex = info->clientEnum;
 			this->packetTable = Version_GetPacketTable(info->protocol);
@@ -292,7 +293,8 @@ AutoDetectPolynomial(CUserSock *this, uint32_t seed, uint8_t *encrypted, int len
  *
  * Called when AutoDetectXorKeys fails (no key matched). Checks whether
  * the data is already valid plaintext, indicating a GodClient 2.0.8n
- * connection (all encryption patched out).
+ * connection (all encryption patched out). Also checks what the login
+ * cipher of the -client option has decrypted.
  *
  * Two valid plaintext patterns:
  *   0x80 (ACCT_LOGIN_REQ): login connection.

@@ -32,6 +32,11 @@ CUserSock_vtable VTABLE_CUserSock = {
 	CSocket_Close,
 };
 
+enum {
+	SeedSize = 4,
+	LoginSize = 35, // the first packet up to the end of the account name in POSTLOGIN
+};
+
 CUserSock *GLOBAL_CUserSock;
 uint8_t g_ServerAddr[4];
 uint16_t g_ServerPort = 2593;
@@ -104,15 +109,219 @@ isPostLogin(const uint8_t *buf)
 }
 
 /*
+ * Custom - freeCiphers
+ *
+ * Releases the ciphers of a game connection.
+ */
+static void
+freeCiphers(CUserSock *this)
+{
+	free(this->gameCrypt);
+	this->gameCrypt = NULL;
+	free(this->twofishCrypt);
+	this->twofishCrypt = NULL;
+	free(this->socket.sendCipher);
+	this->socket.sendCipher = NULL;
+}
+
+/*
+ * Custom - decrypt
+ *
+ * Decrypts received bytes in place with the ciphers that the connection has.
+ * Clients 2.0.0c to 2.0.3 encrypt with Blowfish first and Twofish on top.
+ */
+static void
+decrypt(CUserSock *this, uint8_t *buf, int n)
+{
+	if (this->twofishCrypt != NULL)
+		TwofishCipher_Decrypt(this->twofishCrypt, buf, n);
+	if (this->gameCrypt != NULL)
+		CGameCrypt_Decrypt(this->gameCrypt, buf, n);
+	UserSock_Decrypt(this, buf, n);
+}
+
+/*
+ * Custom - setGameCipher
+ *
+ * Gives a game connection a cipher of the client that a relay key stands for.
+ */
+static void
+setGameCipher(CUserSock *this, const PendingAuth *pa, int cipher)
+{
+	const ClientVersionInfo *info;
+
+	switch (cipher) {
+	case GAME_BF_TF: // 2.0.0c to 2.0.3
+		this->gameCrypt = (CGameCrypt *)malloc(sizeof(CGameCrypt));
+		CGameCrypt_InitWithRotation(this->gameCrypt, pa->bfIndex);
+		this->twofishCrypt = (TwofishCipher *)malloc(sizeof(TwofishCipher));
+		TwofishCipher_Init(this->twofishCrypt, htonl(pa->nonce));
+		break;
+	case GAME_TF: // 2.0.4 and later
+		this->twofishCrypt = (TwofishCipher *)malloc(sizeof(TwofishCipher));
+		TwofishCipher_Init(this->twofishCrypt, htonl(pa->nonce));
+		this->socket.sendCipher = malloc(sizeof(TwofishSendCipher));
+		TwofishSendCipher_Init(this->socket.sendCipher, this->twofishCrypt);
+		break;
+	case GAME_BF: // 1.26.0 to 2.0.0b
+		this->gameCrypt = (CGameCrypt *)malloc(sizeof(CGameCrypt));
+		CGameCrypt_Init(this->gameCrypt, pa->bfIndex);
+		break;
+	case GAME_NONE: // plaintext, or the login cipher of 1.25.x
+		info = Version_Find(pa->xorVersion);
+		if (info == NULL)
+			break;
+		this->cryptA1 = info->cryptA1;
+		this->cryptA2 = info->cryptA2;
+		this->cryptB = info->cryptB;
+		this->cryptDoubleRound = (info->cipherType == CIPHER_DOUBLE_ROUND);
+		this->cryptPolynomial = (info->cipherType == CIPHER_POLYNOMIAL);
+		CUserSock_InitCrypt(this, pa->nonce);
+		break;
+	}
+}
+
+/*
+ * Custom - openGame
+ *
+ * Decrypts what a game connection has sent behind its relay key. Reports
+ * whether that is the POSTLOGIN of the key, and leaves the connection as it
+ * was when it is not.
+ */
+static int
+openGame(CUserSock *this, const PendingAuth *pa, int cipher)
+{
+	uint8_t start[5];
+	uint8_t *data;
+
+	data = &this->buf[SeedSize];
+	memcpy(start, data, sizeof(start));
+	setGameCipher(this, pa, cipher);
+	decrypt(this, data, sizeof(start));
+	if (isPostLogin(this->buf)) {
+		decrypt(this, data + sizeof(start), this->curr - SeedSize - (int)sizeof(start));
+		return 1;
+	}
+	memcpy(data, start, sizeof(start));
+	freeCiphers(this);
+	this->encrypted = 0;
+	return 0;
+}
+
+/*
+ * Custom - isLogin
+ *
+ * Reports whether a packet of this type opens a connection: ACCT_LOGIN_REQ
+ * that of a login, POSTLOGIN that of a game.
+ */
+static int
+isLogin(uint8_t type)
+{
+	return type == PacketType_ACCT_LOGIN_REQ || type == PacketType_POSTLOGIN;
+}
+
+/*
+ * Custom - openLogin
+ *
+ * Decrypts what a connection without a relay key has sent behind its seed, with
+ * the login cipher of the -client option or with the one that fits. Reports
+ * whether that is a login.
+ */
+static int
+openLogin(CUserSock *this, uint32_t seed)
+{
+	uint8_t *data;
+	int len;
+
+	data = &this->buf[SeedSize];
+	len = this->curr - SeedSize;
+	if (!g_AutoDetect) {
+		if (g_UseEncryption)
+			CUserSock_InitCrypt(this, seed);
+		decrypt(this, data, len);
+		return AutoDetectPlaintext(data, len);
+	}
+	if (!g_NoCrypt && (AutoDetectXorKeys(this, seed, data, len) || AutoDetectPolynomial(this, seed, data, len))) {
+		CUserSock_InitCrypt(this, seed);
+		decrypt(this, data, len);
+		return 1;
+	}
+	if (!AutoDetectPlaintext(data, len))
+		return 0;
+	// CLIENT_VERSION (0xBD) names a client that -nocrypt lets in.
+	this->detectedGodClient = !g_NoCrypt;
+	return 1;
+}
+
+/*
+ * Custom - readSeed
+ *
+ * Reads the seed that a client sends ahead of its first packet, and finds the
+ * client and its ciphers by that packet. The seed of a game connection is its
+ * relay key, which brings them with the account of the login connection. A
+ * client whose key went unused sends it as the seed of its next login. UoDemo
+ * sends no seed.
+ *
+ * Returns 1 when the buffer starts with the first packet. Returns 0 while the
+ * account name in it is not whole, and when no client sends such bytes, which
+ * closes the connection.
+ */
+static int
+readSeed(CUserSock *this)
+{
+	uint8_t *data;
+	uint32_t seed;
+	PendingAuth *pa;
+	int len;
+
+	data = &this->buf[SeedSize];
+	len = this->curr - SeedSize;
+	if (len < 1)
+		return 0;
+	memcpy(&seed, this->buf, SeedSize);
+	seed = ntohl(seed);
+	pa = PendingAuth_Find(seed);
+	if (len < LoginSize) {
+		// All login ciphers start with the same key byte.
+		if (pa == NULL && this->buf[0] != PacketType_ACCT_LOGIN_REQ && !isLogin(data[0]) && !isLogin(data[0] ^ (uint8_t)(seed ^ 0xAA)))
+			this->socket.status = SocketClosing;
+		return 0;
+	}
+
+	if (g_AutoDetect && this->buf[0] == PacketType_ACCT_LOGIN_REQ && AutoDetectPlaintext(this->buf, this->curr)) {
+		this->detectedKeyIndex = CLIENT_DEMO;
+		this->packetTable = Version_GetPacketTable(PROTO_DEMO);
+		this->seedConsumed = 1;
+		Log_Auth(this->addr, "auto-detected seedless plaintext client (UoDemo)");
+		return 1;
+	}
+
+	// Client 2.0.0c logs in like 2.0.0, which has no Twofish.
+	if (pa != NULL && (openGame(this, pa, pa->gameCipher) || (pa->gameCipher == GAME_BF_TF && openGame(this, pa, GAME_BF)))) {
+		this->packetTable = pa->packetTable;
+		if (pa->clientEnum >= 0)
+			this->detectedKeyIndex = pa->clientEnum;
+		this->account = pa->account;
+	} else if (!openLogin(this, seed)) {
+		this->socket.status = SocketClosing;
+		return 0;
+	}
+	PendingAuth_Remove(seed);
+	memmove(this->buf, data, len);
+	this->curr = len;
+	this->seedConsumed = 1;
+	return 1;
+}
+
+/*
  * 0x0047EB43 - UserSock_DoHandlePacket
  *
  * Packet dispatch loop: reads packet type, validates pre-login gate,
  * dispatches to per-type handlers.
  *
- * MODIFIED: seed consumption handles multi-client encryption (Blowfish,
- * Twofish, XOR auto-detect, GodClient plaintext) for clients >= 1.25.35
- * that send a 4-byte login seed. A game connection's seed is its relay
- * key, which brings the ciphers and the account of the login connection.
+ * MODIFIED: readSeed handles multi-client encryption (Blowfish, Twofish,
+ * XOR auto-detect, GodClient plaintext) for clients >= 1.25.35 that send a
+ * 4-byte login seed, and for game connections, whose seed is a relay key.
  * Packet type limit raised from 0xB6 to 0xE3 for 1.26+ through 5.0.x.
  *
  * MODIFIED: the size lookup reads this->packetTable, where the binary
@@ -144,152 +353,8 @@ UserSock_DoHandlePacket(CUserSock *this)
 	// MODIFIED: seed consumption for multi-client support.
 	// The binary has no seed handling - UO Demo uses unencrypted
 	// packets. Clients >= 1.25.35 send a 4-byte login seed before the first packet.
-	if (this->seedConsumed == 0) {
-		uint32_t seed;
-
-		if (this->curr < 4)
-			return 0;
-
-		// Seedless plaintext detection: UoDemo and 1.25.33 send no
-		// login seed - the first byte is the packet type (0x80).
-		// Check for a valid plaintext ACCT_LOGIN_REQ before trying
-		// seed consumption. A seeded encrypted client whose seed
-		// starts with 0x80 will fail the printable-ASCII check on
-		// the following bytes (encrypted data, not an account name).
-		if (g_AutoDetect && this->buf[0] == 0x80 && AutoDetectPlaintext(this->buf, this->curr)) {
-			this->detectedKeyIndex = CLIENT_DEMO;
-			this->packetTable = Version_GetPacketTable(PROTO_DEMO);
-			this->seedConsumed = 1;
-			Log_Auth(this->addr, "auto-detected seedless plaintext client (UoDemo)");
-			if (this->curr <= 0)
-				return 0;
-			goto seed_done;
-		}
-
-		memcpy(&seed, this->buf, 4);
-		seed = ntohl(seed);
-
-		{
-			PendingAuth *pa = PendingAuth_Find(seed);
-			if (pa) {
-				// Game connection: account and cipher config from login handoff.
-				if (pa->gameCipher == GAME_BF_TF && this->curr < 9)
-					return 0;
-				this->packetTable = pa->packetTable;
-				if (pa->clientEnum >= 0)
-					this->detectedKeyIndex = pa->clientEnum;
-				switch (pa->gameCipher) {
-				case GAME_BF_TF:
-					// 2.0.0c-2.0.3: BF with rotation + TF.
-					// Trial decrypt: try TF+BF, fall back to BF only. The
-					// wrong cipher gives the packet type once in 256 keys,
-					// so the key field has to match as well.
-					this->gameCrypt = (CGameCrypt *)malloc(sizeof(CGameCrypt));
-					if (this->gameCrypt)
-						CGameCrypt_InitWithRotation(this->gameCrypt, pa->bfIndex);
-					this->twofishCrypt = (TwofishCipher *)malloc(sizeof(TwofishCipher));
-					TwofishCipher_Init(this->twofishCrypt, htonl(seed));
-					{
-						int dataLen = this->curr - 4;
-						uint8_t *saved = malloc(dataLen);
-						memcpy(saved, &this->buf[4], dataLen);
-
-						TwofishCipher_Decrypt(this->twofishCrypt, &this->buf[4], dataLen);
-						CGameCrypt_Decrypt(this->gameCrypt, &this->buf[4], dataLen);
-
-						if (isPostLogin(this->buf)) {
-							free(saved);
-						} else {
-							memcpy(&this->buf[4], saved, dataLen);
-							free(saved);
-							CGameCrypt_Init(this->gameCrypt, this->gameCrypt->tableIndex);
-							CGameCrypt_Decrypt(this->gameCrypt, &this->buf[4], dataLen);
-							if (isPostLogin(this->buf)) {
-								free(this->twofishCrypt);
-								this->twofishCrypt = NULL;
-							} else {
-								PendingAuth_Remove(seed);
-								this->socket.status = SocketClosing;
-								return 0;
-							}
-						}
-					}
-					break;
-				case GAME_TF:
-					// 2.0.4+: Twofish only.
-					this->twofishCrypt = (TwofishCipher *)malloc(sizeof(TwofishCipher));
-					TwofishCipher_Init(this->twofishCrypt, htonl(seed));
-					this->socket.sendCipher = malloc(sizeof(TwofishSendCipher));
-					TwofishSendCipher_Init(this->socket.sendCipher, this->twofishCrypt);
-					if (this->curr > 4)
-						TwofishCipher_Decrypt(this->twofishCrypt, &this->buf[4], this->curr - 4);
-					break;
-				case GAME_BF:
-					// 1.26.0-2.0.0b: Blowfish only (no rotation).
-					this->gameCrypt = (CGameCrypt *)malloc(sizeof(CGameCrypt));
-					if (this->gameCrypt)
-						CGameCrypt_Init(this->gameCrypt, pa->bfIndex);
-					if (this->curr > 4)
-						CGameCrypt_Decrypt(this->gameCrypt, &this->buf[4], this->curr - 4);
-					break;
-				case GAME_NONE:
-					// Plaintext or 1.25.x XOR inherited from login.
-					if (pa->xorVersion >= 0) {
-						const ClientVersionInfo *xorInfo = Version_Find(pa->xorVersion);
-						if (xorInfo) {
-							this->cryptA1 = xorInfo->cryptA1;
-							this->cryptA2 = xorInfo->cryptA2;
-							this->cryptB = xorInfo->cryptB;
-							this->cryptDoubleRound = (xorInfo->cipherType == CIPHER_DOUBLE_ROUND);
-							this->cryptPolynomial = (xorInfo->cipherType == CIPHER_POLYNOMIAL);
-							CUserSock_InitCrypt(this, seed);
-							if (this->curr > 4)
-								UserSock_Decrypt(this, &this->buf[4], this->curr - 4);
-							Log_Game(this->addr, "game connection: inherited XOR cipher from %s", xorInfo->name);
-						}
-					}
-					break;
-				}
-				this->account = pa->account;
-				PendingAuth_Remove(seed);
-			} else if (g_AutoDetect) {
-				if (this->curr <= 4)
-					return 0;
-				if (g_NoCrypt) {
-					// Nocrypt auto-detect: data is plaintext, skip cipher trials.
-					// CLIENT_VERSION (0xBD) refines detectedKeyIndex later.
-					if (!AutoDetectPlaintext(&this->buf[4], this->curr - 4)) {
-						this->socket.status = SocketClosing;
-						return 0;
-					}
-				} else if (AutoDetectXorKeys(this, seed, &this->buf[4], this->curr - 4)) {
-					CUserSock_InitCrypt(this, seed);
-					UserSock_Decrypt(this, &this->buf[4], this->curr - 4);
-				} else if (AutoDetectPolynomial(this, seed, &this->buf[4], this->curr - 4)) {
-					CUserSock_InitCrypt(this, seed);
-					UserSock_Decrypt(this, &this->buf[4], this->curr - 4);
-				} else if (AutoDetectPlaintext(&this->buf[4], this->curr - 4)) {
-					this->detectedGodClient = 1;
-				} else {
-					this->socket.status = SocketClosing;
-					return 0;
-				}
-			} else {
-				if (g_UseEncryption)
-					CUserSock_InitCrypt(this, seed);
-				if (g_UseEncryption && this->curr > 4)
-					UserSock_Decrypt(this, &this->buf[4], this->curr - 4);
-			}
-		}
-
-		for (i = 4; i < this->curr; i++)
-			this->buf[i - 4] = this->buf[i];
-		this->curr -= 4;
-		this->seedConsumed = 1;
-		if (this->curr <= 0)
-			return 0;
-seed_done:;
-	}
+	if (this->seedConsumed == 0 && !readSeed(this))
+		return 0;
 
 	buf = this->buf;
 
@@ -512,18 +577,7 @@ CUserSock_Delete(CUserSock *this)
 			CUserSock_DetachPlayer(this, player);
 		}
 	}
-	if (this->gameCrypt) {
-		free(this->gameCrypt);
-		this->gameCrypt = NULL;
-	}
-	if (this->twofishCrypt) {
-		free(this->twofishCrypt);
-		this->twofishCrypt = NULL;
-	}
-	if (this->socket.sendCipher) {
-		free(this->socket.sendCipher);
-		this->socket.sendCipher = NULL;
-	}
+	freeCiphers(this);
 	return CSocket_Delete(&this->socket);
 }
 
@@ -571,22 +625,8 @@ CUserSock_Handle_Input(CUserSock *this)
 
 	// Decrypt newly received bytes. Only after the 4-byte seed has
 	// been consumed (seedConsumed == 1). The seed itself is plaintext.
-	if (this->seedConsumed == 1) {
-		if (this->twofishCrypt && this->gameCrypt) {
-			// BF+TF mode (2.0.0c-2.0.3): Twofish first (outer), then Blowfish (inner)
-			TwofishCipher_Decrypt(this->twofishCrypt, &this->buf[this->curr], n);
-			CGameCrypt_Decrypt(this->gameCrypt, &this->buf[this->curr], n);
-		} else if (this->twofishCrypt) {
-			// Game connection: Twofish streaming decrypt (2.0.4+)
-			TwofishCipher_Decrypt(this->twofishCrypt, &this->buf[this->curr], n);
-		} else if (this->gameCrypt) {
-			// Game connection: Blowfish CFB decrypt (1.26.0-2.0.0b)
-			CGameCrypt_Decrypt(this->gameCrypt, &this->buf[this->curr], n);
-		} else if (g_UseEncryption) {
-			// Login connection: XOR cipher decrypt
-			UserSock_Decrypt(this, &this->buf[this->curr], n);
-		}
-	}
+	if (this->seedConsumed == 1)
+		decrypt(this, &this->buf[this->curr], n);
 
 	this->curr += n;
 	if (this->curr >= 1) {
