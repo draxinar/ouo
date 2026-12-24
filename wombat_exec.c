@@ -10833,10 +10833,10 @@ Script_setSkillLevel(uint32_t serial, int skillId, int value)
  *
  * Adds delta to the mobile's base value for skillId.
  *
- * CUSTOM (FEAT_SKILL_LOCK): an NPC's lesson is a gain, which obeys the
- * locks and the skill cap, and is taught whole or not at all. Publish 1,
- * for a player at the cap whose skills are all marked "stop" or "up": "You
- * will not be able to train with the NPC".
+ * CUSTOM (FEAT_SKILL_LOCK): an NPC's lesson is a gain, which teaches as
+ * much as the locks and the skill cap leave room for. Publish 1, for a
+ * player at the cap whose skills are all marked "stop" or "up": "You will
+ * not be able to train with the NPC".
  */
 void
 Script_addSkillLevel(uint32_t serial, int skillId, int delta)
@@ -10847,7 +10847,8 @@ Script_addSkillLevel(uint32_t serial, int skillId, int delta)
 	if (ent == NULL)
 		return;
 	if (delta > 0 && IsLessonWithLocks(ent, skillId)) {
-		if (CPlayer_LimitSkillGain((CPlayer *)ent, skillId, delta) < delta)
+		delta = CPlayer_LimitSkillGain((CPlayer *)ent, skillId, delta);
+		if (delta <= 0)
 			return;
 		CMobile_AddToSkill((CMobile *)ent, (int8_t)skillId, delta);
 		if (CMobile_CalcTotalSkillWeight((CMobile *)ent) > SKILL_CAP)
