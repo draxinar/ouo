@@ -251,8 +251,6 @@ install: $(TARG)
 	install -m 644 systemd/ouo-status.timer $(DESTDIR)/usr/lib/systemd/system/
 	install -m 644 systemd/ouo-backup.service $(DESTDIR)/usr/lib/systemd/system/
 	install -m 644 systemd/ouo-backup.timer $(DESTDIR)/usr/lib/systemd/system/
-	install -d $(DESTDIR)/usr/share/polkit-1/rules.d
-	install -m 644 systemd/50-ouo.rules $(DESTDIR)/usr/share/polkit-1/rules.d/
 	install -d $(DESTDIR)/etc/default
 	test -f $(DESTDIR)/etc/default/ouo || install -m 644 systemd/ouo.default $(DESTDIR)/etc/default/ouo
 
