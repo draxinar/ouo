@@ -535,6 +535,25 @@ findRenamed(const CAccount *new, char *lines, const char *end)
 }
 
 /*
+ * Custom - logChanges
+ *
+ * Logs what a line changes of an account's rights and of its password. An edit
+ * of an older copy lifts a ban that is newer.
+ */
+static void
+logChanges(const CAccount *old, const CAccount *new)
+{
+	if ((old->flags & ACCT_BANNED) != (new->flags & ACCT_BANNED))
+		logAccount("'%s' is %s", new->login, new->flags & ACCT_BANNED ? "banned" : "banned no more");
+	if ((old->flags | ACCT_BANNED) != (new->flags | ACCT_BANNED))
+		logAccount("'%s' has the flags %u, not %u", new->login, new->flags, old->flags);
+	if (old->plevel != new->plevel)
+		logAccount("'%s' has the privilege level %u, not %u", new->login, (unsigned)new->plevel, (unsigned)old->plevel);
+	if (memcmp(old->salt, new->salt, sizeof(new->salt)) != 0 || memcmp(old->passHash, new->passHash, sizeof(new->passHash)) != 0)
+		logAccount("'%s' has another password", new->login);
+}
+
+/*
  * Custom - readAccounts
  *
  * Has each line of access.list update its account, or make one. The number is
@@ -579,10 +598,12 @@ readAccounts(char *lines, const char *end, int *updated, int *added)
 		}
 		if (acct != NULL && new.chatName[0] == '\0')
 			memcpy(new.chatName, acct->chatName, sizeof(new.chatName));
-		if (acct == NULL)
-			(*added)++;
-		else
+		if (acct != NULL) {
+			logChanges(acct, &new);
 			(*updated)++;
+		} else {
+			(*added)++;
+		}
 		acct = setAccount(acct, &new);
 		if (acct->flags & ACCT_BANNED)
 			CUserSock_CloseAccount(acct);

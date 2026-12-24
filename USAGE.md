@@ -139,7 +139,7 @@ The server also reads an edited file before it writes it, which it does at every
 
 It writes a new file and renames it over the old one, and the file belongs to the server's user from then on. When it may not write the directory, or the file is mounted by itself or has an access control list, it writes over the old text, which a kill of the server in the middle can damage. The path may be a link to a file in another directory, which has to be there when the server starts.
 
-The server logs a line that it cannot use, such as one with a field missing, and leaves it in the file. It makes no new account by a name in it.
+The log tells which accounts an edit bans, or bans no more, and of new flags, privilege levels and passwords. An edit of an older copy may undo what another administrator has changed since. The server logs a line that it cannot use, such as one with a field missing, and leaves it in the file. It makes no new account by a name in it.
 
 `plevel` and `flags` are applied in `Player_Login` and cleared on logout, so they affect every character on the account on every login. Already-connected users must disconnect and reconnect for a change to take effect. Two things happen at once: a ban ends the account's connections, and the God Client can switch god mode on only with the new `plevel`.
 
