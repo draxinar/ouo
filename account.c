@@ -497,6 +497,24 @@ setAccount(CAccount *acct, const CAccount *fields)
 }
 
 /*
+ * Custom - isDamaged
+ *
+ * Reports whether a line is that of an account but for its credential: it has
+ * the name and the number.
+ */
+static int
+isDamaged(const char *line)
+{
+	CAccount fields, *acct;
+	const char *extra;
+
+	if (parseLine(line, &fields, &extra) != badCredential)
+		return 0;
+	acct = Account_FindByLogin(fields.login);
+	return acct != NULL && acct->accountNum == fields.accountNum;
+}
+
+/*
  * Custom - isNamed
  *
  * Reports whether one of the lines has a login name.
@@ -568,14 +586,15 @@ readAccounts(char *lines, const char *end, int *updated, int *added)
 {
 	CAccount new, *acct, *other;
 	char *first = lines;
-	const char *line, *extra, *why;
+	char *line;
+	const char *extra, *why;
 	char behind[80];
 
 	*updated = *added = 0;
 	while ((line = nextLine(&lines, end)) != NULL) {
 		why = parseLine(line, &new, &extra);
 		acct = Account_FindByLogin(new.login);
-		if (why == badCredential && acct != NULL && acct->accountNum == new.accountNum) {
+		if (isDamaged(line)) {
 			logAccount("'%s' keeps its password (%s)", acct->login, why);
 			memcpy(new.salt, acct->salt, sizeof(new.salt));
 			memcpy(new.passHash, acct->passHash, sizeof(new.passHash));
@@ -588,6 +607,9 @@ readAccounts(char *lines, const char *end, int *updated, int *added)
 			continue;
 		}
 		if (extra != NULL) {
+			// A remark can read like the line of an account. No name has a colon.
+			if (isDamaged(extra))
+				line[extra - line] = ':';
 			snprintf(behind, sizeof(behind), "behind the privilege level of '%s'", new.login);
 			keepLine(extra, behind);
 		}
