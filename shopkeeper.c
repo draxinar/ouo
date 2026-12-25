@@ -398,6 +398,10 @@ Vendor_SplitItem(CItem *srcItem, int amount)
  * and backpack is initialised to 0 at 0x004D0FC1 and assigned only inside
  * the equipment scan, so a buyer with no accessible container dereferences
  * NULL. Each site is guarded, which takes the drop-at-feet path instead.
+ * The binary also searches a container that the vendor lacks, which is now
+ * an order that cannot be fulfilled. It takes any quantity of a thing in
+ * equipment[27], so that the price can overflow. The quantity goes up to
+ * what is there, as for equipment[26].
  */
 void
 CMobile_ProcessBuyList(CMobile *this, CPlayer *player, int numItems, BuyEntry *entries)
@@ -407,6 +411,7 @@ CMobile_ProcessBuyList(CMobile *this, CPlayer *player, int numItems, BuyEntry *e
 	CItem *newItem;
 	CItem *backpack;
 	CItem *goldItem;
+	CItem *cont;
 	int totalPrice;
 	int markupPercent;
 	int playerGold;
@@ -430,7 +435,10 @@ CMobile_ProcessBuyList(CMobile *this, CPlayer *player, int numItems, BuyEntry *e
 	USED(markupPercent);
 
 	for (i = 0; i < numItems; i++) {
-		item = CContainer_FindItemBySerial((CContainer *)this->equipment[ent[i].layer & 0xFF], ent[i].serial);
+		cont = this->equipment[ent[i].layer & 0xFF];
+		item = NULL;
+		if (cont != NULL)
+			item = CContainer_FindItemBySerial((CContainer *)cont, ent[i].serial);
 
 		if (item == NULL) {
 			((void (*)(void *, CItem *, uint32_t, const char *))VT_FN((CItem *)this, VT_SAY_TO_ENTITY))(
@@ -438,14 +446,15 @@ CMobile_ProcessBuyList(CMobile *this, CPlayer *player, int numItems, BuyEntry *e
 			return;
 		}
 
-		if ((ent[i].layer & 0xFF) == 0x1a) {
+		if ((ent[i].layer & 0xFF) == 0x1a)
 			stockAmount = Vendor_GetItemPrice(item);
-			if (stockAmount < (int)(ent[i].qty & 0xFFFF)) {
-				sprintf(msgbuf, "%s is not available in that quantity, please try again.", g_ItemTileData[item->resourceEntity.entity.bodyType & 0xFFFF].name);
-				((void (*)(void *, CItem *, uint32_t, const char *))VT_FN((CItem *)this, VT_SAY_TO_ENTITY))(
-				        this, (CItem *)player, player->mobile.container.item.serial, msgbuf);
-				return;
-			}
+		else
+			stockAmount = ((int (*)(void *))VT_FN(item, VT_GET_ITEM_AMOUNT))(item);
+		if (stockAmount < (int)(ent[i].qty & 0xFFFF)) {
+			sprintf(msgbuf, "%s is not available in that quantity, please try again.", g_ItemTileData[item->resourceEntity.entity.bodyType & 0xFFFF].name);
+			((void (*)(void *, CItem *, uint32_t, const char *))VT_FN((CItem *)this, VT_SAY_TO_ENTITY))(
+			        this, (CItem *)player, player->mobile.container.item.serial, msgbuf);
+			return;
 		}
 
 		{

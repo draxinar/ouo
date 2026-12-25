@@ -5007,7 +5007,10 @@ HandlePacket_GROUPS(CPlayer *this, uint8_t *buf)
  * FIXED: the binary derives the entry count as (packetLen - 8) / 7 and
  * fills a 250-entry stack array (0xBD0 frame) with no bound, so a long
  * packet writes past it - up to 9361 entries. Reject a count outside
- * 0..250 before reading any entry.
+ * 0..250 before reading any entry. The binary also looks for a thing in
+ * any of 256 equipment slots, and a second time for one that it has
+ * handed over at its first entry. Reject a list with a layer that is
+ * not the shop's, or with a thing that comes twice or not at all.
  */
 void
 HandlePacket_OFFERACCEPT(CPlayer *this, uint8_t *buf)
@@ -5017,7 +5020,7 @@ HandlePacket_OFFERACCEPT(CPlayer *this, uint8_t *buf)
 	uint8_t flag;
 	CItem *vendor;
 	int numItems;
-	int i;
+	int i, j;
 	// Binary: 0xC-byte padded struct array on stack (0xBCC bytes total).
 	// GetByte writes layer at base + i*0xC + 0, GetDWord writes
 	// serial at base + i*0xC + 4, GetWord writes qty at base + i*0xC + 8.
@@ -5045,6 +5048,13 @@ HandlePacket_OFFERACCEPT(CPlayer *this, uint8_t *buf)
 		GetByte(buf, &off, &entries[i].layer);
 		GetDWord(buf, &off, &entries[i].serial);
 		GetWord(buf, &off, &entries[i].qty);
+
+		if ((entries[i].layer != 26 && entries[i].layer != 27) || entries[i].qty == 0)
+			return;
+		for (j = 0; j < i; j++) {
+			if (entries[j].serial == entries[i].serial)
+				return;
+		}
 	}
 
 	CMobile_ProcessBuyList((CMobile *)vendor, this, numItems, entries);
@@ -5059,7 +5069,9 @@ HandlePacket_OFFERACCEPT(CPlayer *this, uint8_t *buf)
  * FIXED: the binary trusts the uint16 item count and fills a 250-entry
  * stack array (0xBCC frame) with no bound, before it even resolves the
  * vendor, so a large count writes past it - up to 65535 entries. Reject
- * a count above 250 before reading any entry.
+ * a count above 250 before reading any entry. The binary also pays for a
+ * thing at each of its entries. Reject a list with a thing that comes
+ * twice or not at all.
  */
 void
 HandlePacket_SHOP_OFFER(CPlayer *this, uint8_t *buf)
@@ -5067,7 +5079,7 @@ HandlePacket_SHOP_OFFER(CPlayer *this, uint8_t *buf)
 	uint32_t off;
 	uint32_t vendorSerial;
 	uint16_t itemCount;
-	int i;
+	int i, j;
 	CItem *vendor;
 	// Binary: 0xC-byte padded struct array on stack (0xBCC bytes total).
 	// GetDWord writes serial at base + i*0xC + 4, GetWord writes
@@ -5083,6 +5095,13 @@ HandlePacket_SHOP_OFFER(CPlayer *this, uint8_t *buf)
 	for (i = 0; i < (int)(itemCount & 0xFFFF); i++) {
 		GetDWord(buf, &off, &entries[i].serial);
 		GetWord(buf, &off, &entries[i].amount);
+
+		if (entries[i].amount == 0)
+			return;
+		for (j = 0; j < i; j++) {
+			if (entries[j].serial == entries[i].serial)
+				return;
+		}
 	}
 
 	vendor = CWorld_FindEntityInRange(g_World, (CEntity *)this, vendorSerial, 0x12);
