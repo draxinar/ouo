@@ -7981,15 +7981,19 @@ CNPC_PurseDesiresHandler(CNPC *npc)
  * Stateless rescan of the live node chain (the same chain
  * CNPC_InitFromResourceNodes walks), so it cannot desync across save/load
  * or pack merges.
+ *
+ * A ghost has such a node for spookiness, which it finds wherever it is.
  */
 static int
 CNPC_HasFoodAppetite(CNPC *npc)
 {
 	CResourceNode *node;
+	CResourceType *spookiness;
 
+	spookiness = CResourceTypeManager_FindByName("SPOOKINESS");
 	node = npc->mobile.container.item.resourceEntity.firstChild;
 	while (node != NULL) {
-		if ((int8_t)node->type == 0 && (uint16_t)node->id != 0)
+		if ((int8_t)node->type == 0 && (uint16_t)node->id != 0 && (spookiness == NULL || (uint16_t)node->id != spookiness->typeId))
 			return 1;
 		node = node->next;
 	}
