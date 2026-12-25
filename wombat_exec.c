@@ -20287,6 +20287,9 @@ BM_BuildBadCharTable(const char *pattern)
  * Builds the good-suffix shift table for case-insensitive
  * Boyer-Moore from pattern. Three-pass algorithm: compute suffix
  * lengths, fill default shifts, then apply the suffix overrides.
+ *
+ * FIXED: stops at the first letter of the pattern. The binary compares the
+ * bytes in front of a pattern that repeats itself, like "aa".
  */
 static void
 BM_BuildGoodSuffixTable(const char *pattern)
@@ -20302,7 +20305,7 @@ BM_BuildGoodSuffixTable(const char *pattern)
 	// Pass 1: compute suffix match lengths
 	for (i = 1; i < len; i++) {
 		j = 0;
-		while (j < len) {
+		while (i + j < len) {
 			if (tolower((unsigned char)pattern[lastIdx - j]) != tolower((unsigned char)pattern[lastIdx - i - j]))
 				break;
 			j++;
