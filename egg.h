@@ -213,6 +213,7 @@ extern int g_PerNPCRespawnDelayMs;
 
 // CUSTOM: the ledger of the closed economy. Defined in resbank.c.
 void DeductSpawnFromBank(CItem *thing, uint16_t templateId, CLocation *loc);
+void ResBank_Await(uint16_t templateId, int16_t x, int16_t y, int count);
 void ResBank_Repay(CResourceNode *node, int32_t amount);
 void ResBank_MoveDebt(CResourceNode *to, CResourceNode *from, int32_t amount);
 void ResBank_Moved(CItem *source, CResourceNode *from, CResourceNode *to, int32_t amount);

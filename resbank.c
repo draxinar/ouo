@@ -79,6 +79,7 @@ static CItem *CResBankRegion_SpawnAtPointInBox(CResBankRegion *region, uint16_t 
 static uint32_t CResBankRegion_SpawnAtPoint(CResBankRegion *region, uint16_t templateId, uint16_t x, uint16_t y, int16_t z, int noWander); // 0x004AF97C
 static int CanSpawnHere(CLocation *loc); // 0x004AF8E3
 static int CResBankRegion_CanSpawnTemplate(CResBankRegion *region, uint16_t templateId); // 0x004AF57A
+static int32_t heldBack(CResBankRegion *region, NPCTemplate *tmpl, uint16_t id); // Custom
 static int ClassifyTemplateItems(int templateId); // 0x004AF4C4
 static char *CResBankRegion_GetName(CResBankRegion *region); // 0x004AF4B1
 static void CClassification_InsertEntry(CResBankRegion *region, int entryIdx, uint16_t templateId, int frequency); // 0x004B1BB0
@@ -2331,6 +2332,13 @@ ClassifyTemplateItems(int templateId)
 	return 2;
 }
 
+// CUSTOM (FEAT_CLOSED_ECONOMY): set while the queue of the dead makes a creature
+static int spawningAgain;
+
+// CUSTOM (FEAT_CLOSED_ECONOMY): what the queue of the dead will take out of each
+// bank, by the index of its region and the id of the resource
+static int32_t awaited[256][RESBANK_MAX_TEMPLATES];
+
 /*
  * 0x004AF57A - CResBankRegion::CanSpawnTemplate
  *
@@ -2339,9 +2347,7 @@ ClassifyTemplateItems(int templateId)
  * the threshold is maxSpawns[id] >> 4 instead of 0. In the shipped
  * demo, CheckTemplateOverLimit stubs this to a no-op.
  *
- * MODIFIED (FEAT_CLOSED_ECONOMY): the maxSpawns >> 4 threshold applies in
- * every region, and to all but shopkeepers. The last sixteenth of a resource
- * is the reserve that keeps the shops staffed.
+ * MODIFIED (FEAT_CLOSED_ECONOMY): heldBack sets the threshold in every region.
  */
 static int
 CResBankRegion_CanSpawnTemplate(CResBankRegion *region, uint16_t templateId)
@@ -2385,7 +2391,9 @@ CResBankRegion_CanSpawnTemplate(CResBankRegion *region, uint16_t templateId)
 		}
 
 		reserve = 0;
-		if (g_SpawningInProgress && (feat(FEAT_CLOSED_ECONOMY) ? tmpl->type != 4 : region->nospawn))
+		if (feat(FEAT_CLOSED_ECONOMY))
+			reserve = heldBack(region, tmpl, nodeId);
+		else if (g_SpawningInProgress && region->nospawn)
 			reserve = region->maxSpawns[nodeId] >> 4;
 		if (region->quantities[nodeId] > reserve) {
 			node = node->next;
@@ -2898,10 +2906,12 @@ SpawnAgain(uint16_t templateId, int16_t x, int16_t y, int16_t z)
 
 	tmpl = CResManager_GetTemplateByID(templateId);
 	sub = subRegionAt(templateId, x, y, z);
+	spawningAgain = 1;
 	if (tmpl == NULL || tmpl->type != 4 || sub == NULL)
 		SpawnAtPointForLocation(templateId, x, y, z, 6);
 	else if (findSpotInShop(sub, GetCreatureHeight(templateId), &spot))
 		SpawnAtPointForLocation(templateId, spot.x, spot.y, spot.z, 0);
+	spawningAgain = 0;
 }
 
 /*
@@ -5812,6 +5822,50 @@ DeductSpawnFromBank(CItem *thing, uint16_t templateId, CLocation *loc)
 	for (node = thing->resourceEntity.firstChild; node != NULL; node = node->next) {
 		if (canOwe(templateId, node))
 			lend(region, node, node->value3 - node->owed);
+	}
+}
+
+/*
+ * Custom - heldBack
+ *
+ * Returns how much of a resource region's bank keeps from a template. The last
+ * sixteenth is a reserve for shopkeepers. The director leaves it, and what the
+ * queue of the dead will take as well. That queue may use half of the reserve,
+ * so that an animal finds its meat although a pack has taken some. Everything
+ * else gets the last unit, as in the binary.
+ */
+static int32_t
+heldBack(CResBankRegion *region, NPCTemplate *tmpl, uint16_t id)
+{
+	const int32_t reserve = region->maxSpawns[id] >> 4;
+
+	if (tmpl->type == 4)
+		return 0;
+	if (g_SpawningInProgress)
+		return reserve + awaited[region->regionIndex & 0xFF][id];
+	return spawningAgain ? reserve / 2 : 0;
+}
+
+/*
+ * Custom - ResBank_Await
+ *
+ * Has the bank at (x, y) keep the units of count more creatures of templateId,
+ * or, below zero, let go of them.
+ */
+void
+ResBank_Await(uint16_t templateId, int16_t x, int16_t y, int count)
+{
+	CResBankRegion *region;
+	NPCTemplate *tmpl;
+	CResourceNode *node;
+
+	region = CResBankManager_GetRegionByLocation(x, y);
+	tmpl = CResManager_GetTemplateByID(templateId);
+	if (region == NULL || tmpl == NULL)
+		return;
+	for (node = tmpl->resourceNodes; node != NULL; node = node->next) {
+		if (node->type == 3 && node->id < RESBANK_MAX_TEMPLATES)
+			awaited[region->regionIndex & 0xFF][node->id] += count * node->value1;
 	}
 }
 

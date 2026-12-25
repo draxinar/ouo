@@ -76,6 +76,7 @@ PendingNPCRespawn_Enqueue(uint16_t templateId, int16_t x, int16_t y, int8_t z)
 	p->fireTickMs = GetTickCount_UO() + (uint32_t)g_PerNPCRespawnDelayMs;
 	p->next = g_pendingNPCRespawnHead;
 	g_pendingNPCRespawnHead = p;
+	ResBank_Await(templateId, x, y, 1);
 }
 
 void
@@ -96,6 +97,7 @@ PendingNPCRespawn_Tick(void)
 		// Unlink BEFORE checking density so this entry's reservation
 		// slot in CountMobilesInBox isn't double-counted.
 		*pp = p->next;
+		ResBank_Await(p->templateId, p->x, p->y, -1);
 		// Drop the entry if the target sub-region is at cap.
 		// SpawnAgain has no density check of its own, so without this
 		// gate the queue would compound spawns beyond cap on every
