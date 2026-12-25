@@ -2827,43 +2827,68 @@ isInSubRegion(SubRegion *sub, CLocation *loc)
 }
 
 /*
- * Custom - findShopFloor
+ * Custom - isAmong
  *
- * Puts at on the lowest free level of its place in the box of sub, and tells
- * whether there is one. A floor comes before ground below the level of the sea
- * under it: the houses of Papua stand on posts.
+ * Tells whether loc is one of the count places.
  */
 static int
-findShopFloor(SubRegion *sub, int moveType, CLocation *at)
+isAmong(CLocation *place, int count, CLocation *loc)
 {
-	int level, above;
+	int i;
+
+	for (i = 0; i < count; i++) {
+		if (CLocation_IsEqualXYZ(&place[i], loc))
+			return 1;
+	}
+	return 0;
+}
+
+/*
+ * Custom - findShopFloor
+ *
+ * Puts at on the lowest free level of its place in the box of sub that is none
+ * of the shut places, and tells whether there is one. A floor comes before
+ * ground below the level of the sea under it: the houses of Papua stand on
+ * posts.
+ */
+static int
+findShopFloor(SubRegion *sub, int moveType, CLocation *shut, int shutCount, CLocation *at)
+{
+	CLocation above;
+	int wet;
 
 	at->z = sub->z1;
 	if (!isInSubRegion(sub, at))
 		return 0;
-	level = CTerrainManager_CanWalkWrapper(*at, -128, sub->z2 - 1, 0x10, moveType, NULL, 0);
-	if (level != -128 && level < 0) {
-		at->z = (int16_t)(level + 0x10);
-		above = CTerrainManager_CanWalkWrapper(*at, -128, sub->z2 - 1, 0x10, moveType, NULL, 0);
-		if (above > level)
-			level = above;
+	at->z = (int16_t)CTerrainManager_CanWalkWrapper(*at, -128, sub->z2 - 1, 0x10, moveType, NULL, 0);
+	if (at->z == -128)
+		return 0;
+	wet = at->z < 0;
+	while (wet || isAmong(shut, shutCount, at)) {
+		CLocation_Set(&above, (int16_t)at->x, (int16_t)at->y, (int16_t)(at->z + 0x10));
+		above.z = (int16_t)CTerrainManager_CanWalkWrapper(above, -128, sub->z2 - 1, 0x10, moveType, NULL, 0);
+		if (above.z <= at->z)
+			break;
+		CLocation_SetLoc(at, &above);
+		wet = 0;
 	}
-	at->z = (int16_t)level;
-	return level != -128 && isInSubRegion(sub, at) && CanSpawnHere(at);
+	return isInSubRegion(sub, at) && CanSpawnHere(at) && !isAmong(shut, shutCount, at);
 }
 
 /*
- * Custom - findSpotInShop
+ * Custom - findOpenSpot
  *
  * Finds a free place in the box of sub, on a floor that belongs to it, as near
- * to the middle as there is one. Of the places at one distance it takes the
- * lowest above the sea: a keeper stands beside the table. A place one storey
- * lower goes first as long as it is near: a box can reach over the upper floor.
+ * to the middle as there is one, and none of the shut places. Of the places at
+ * one distance it takes the lowest above the sea: a keeper stands beside the
+ * table. A place one storey lower goes first as long as it is near: a box can
+ * reach over the upper floor and the roof. The lowest roof lies 19 above its
+ * floor, and the highest floor on posts 16 above the ground.
  */
 static int
-findSpotInShop(SubRegion *sub, int moveType, CLocation *spot)
+findOpenSpot(SubRegion *sub, int moveType, CLocation *shut, int shutCount, CLocation *spot)
 {
-	enum { STOREY = 20, NEAR = 4 };
+	enum { STOREY = 18, NEAR = 4 };
 	const int dx = sub->x2 - sub->x1, dy = sub->y2 - sub->y1;
 	const int midX = dx / 2 + sub->x1, midY = dy / 2 + sub->y1;
 	const int reach = (dx > dy ? dx : dy) / 2;
@@ -2878,7 +2903,7 @@ findSpotInShop(SubRegion *sub, int moveType, CLocation *spot)
 			step = y == midY - ring || y == midY + ring ? 1 : 2 * ring;
 			for (x = midX - ring; x <= midX + ring; x += step) {
 				CLocation_Set(&at, (int16_t)x, (int16_t)y, 0);
-				if (!findShopFloor(sub, moveType, &at))
+				if (!findShopFloor(sub, moveType, shut, shutCount, &at))
 					continue;
 				rank = at.z < 0 ? at.z + 256 : at.z;
 				if (rank > highest)
@@ -2899,11 +2924,73 @@ findSpotInShop(SubRegion *sub, int moveType, CLocation *spot)
 }
 
 /*
+ * Custom - walkOut
+ *
+ * Walks from loc to all sides, through doors and creatures, and tells whether
+ * one gets out of the box of sub or to more places than a closed room has. If
+ * not, the places it came to follow the count ones in place, which has size.
+ */
+static int
+walkOut(SubRegion *sub, CLocation *loc, CLocation *place, int *count, int size)
+{
+	enum { BESIDE = 4, GHOST = 6 };
+	static const int dx[] = { 0, 1, 0, -1 }, dy[] = { -1, 0, 1, 0 };
+	CLocation next;
+	int i, side, low, high, end = *count;
+
+	if (end == size)
+		return 1;
+	CLocation_SetLoc(&place[end++], loc);
+	for (i = *count; i < end; i++) {
+		if (place[i].x < sub->x1 - BESIDE || place[i].x > sub->x2 + BESIDE || place[i].y < sub->y1 - BESIDE || place[i].y > sub->y2 + BESIDE)
+			return 1;
+		for (side = 0; side < 4; side++) {
+			CTerrainManager_GetMinMaxZ(&low, &high, place[i], 2 * side, GHOST, NULL, 1);
+			CLocation_Set(&next, (int16_t)(place[i].x + dx[side]), (int16_t)(place[i].y + dy[side]), place[i].z);
+			next.z = (int16_t)CTerrainManager_CanWalkWrapper(next, low, high + 2, 0x10, GHOST, NULL, 0);
+			if (next.z == -128 || isAmong(place, end, &next))
+				continue;
+			if (end == size)
+				return 1;
+			CLocation_SetLoc(&place[end++], &next);
+		}
+	}
+	*count = end;
+	return 0;
+}
+
+/*
+ * Custom - findSpotInShop
+ *
+ * Finds the place of a keeper in the box of sub (see findOpenSpot). Customers
+ * come from outside, so a cellar without a door is none, nor is a gap between
+ * the tables, as long as there is another.
+ */
+static int
+findSpotInShop(SubRegion *sub, int moveType, CLocation *spot)
+{
+	CLocation shut[400], at;
+	int count = 0, found = 0;
+
+	while (findOpenSpot(sub, moveType, shut, count, &at)) {
+		if (!found)
+			CLocation_SetLoc(spot, &at);
+		found = 1;
+		if (walkOut(sub, &at, shut, &count, (int)(sizeof(shut) / sizeof(shut[0])))) {
+			CLocation_SetLoc(spot, &at);
+			break;
+		}
+	}
+	return found;
+}
+
+/*
  * Custom - SpawnAgain
  *
  * Makes a creature in the place of one of templateId that was made at
  * (x, y, z). A shopkeeper gets a place in that shop, as from the director:
- * somebody may stand on the old one.
+ * somebody may stand on the old one. Where the shop has none, its floor lies
+ * out of the box, and only the old one is left.
  */
 void
 SpawnAgain(uint16_t templateId, int16_t x, int16_t y, int16_t z)
@@ -2915,10 +3002,10 @@ SpawnAgain(uint16_t templateId, int16_t x, int16_t y, int16_t z)
 	tmpl = CResManager_GetTemplateByID(templateId);
 	sub = subRegionAt(templateId, x, y, z);
 	spawningAgain = 1;
-	if (tmpl == NULL || tmpl->type != 4 || sub == NULL)
-		SpawnAtPointForLocation(templateId, x, y, z, 6);
-	else if (findSpotInShop(sub, GetCreatureHeight(templateId), &spot))
+	if (tmpl != NULL && tmpl->type == 4 && sub != NULL && findSpotInShop(sub, GetCreatureHeight(templateId), &spot))
 		SpawnAtPointForLocation(templateId, spot.x, spot.y, spot.z, 0);
+	else
+		SpawnAtPointForLocation(templateId, x, y, z, 6);
 	spawningAgain = 0;
 }
 
