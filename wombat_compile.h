@@ -94,6 +94,7 @@ void EventParamBlock_Destructor(EventParamBlock *pb); // 0x0042DE10
 void EventParamBlock_AddParam(EventParamBlock *pb, int type, uintptr_t value); // 0x0042DF40
 ResultNode *AppendResultNode(ResultNode **chain);
 
+void forgetRefusals(void); // CUSTOM
 void WombatCompile_DestroyPools(void); // CUSTOM
 void Wombat_FreeParserStrings(void); // CUSTOM
 void Wombat_FreeNodePoolBlocks(void); // CUSTOM

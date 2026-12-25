@@ -1646,6 +1646,23 @@ refuseScript(const char *name, const struct timespec *changed, int isHeir, const
 }
 
 /*
+ * Custom - forgetRefusals
+ *
+ * Has the loader read each refused script again. One that inherits another may
+ * compile once that one is replaced.
+ */
+void
+forgetRefusals(void)
+{
+	struct refusal *r;
+
+	while ((r = g_refusals) != NULL) {
+		g_refusals = r->next;
+		OperatorDelete(r);
+	}
+}
+
+/*
  * 0x004261BB - CScriptManager::LoadScript
  *
  * Reads "<name>.m" from the script directory, parses it via

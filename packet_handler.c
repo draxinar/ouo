@@ -6989,6 +6989,9 @@ TriggerEdit_Op545E(CItem *ent, const char *data)
  * from every entity, optionally unlinks and frees the CScript object if
  * no other script inherits from it, then re-attaches the script to all
  * entities that had it. Used by TriggerEdit case 7 to reload a script.
+ *
+ * FIXED: does nothing when the file does not load, where the binary takes the
+ * script from everything that has it.
  */
 static void
 TriggerEdit_Op546F(const char *scriptName)
@@ -7001,6 +7004,13 @@ TriggerEdit_Op546F(const char *scriptName)
 	CScript *check;
 	CScript **pp;
 	uintptr_t *p;
+
+	target = CScriptManager_LoadScript(&g_ScriptManager, scriptName);
+	if (target == NULL)
+		return;
+	g_ScriptManager.head = target->nextLoaded;
+	CScript_ScalarDelete(target, 1);
+	forgetRefusals();
 
 	CVector_Constructor(&vec, &typeFlag);
 
