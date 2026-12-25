@@ -48,7 +48,7 @@ struct CPlayer {
 	uint32_t pingTimer;           // 0x3D8
 	uint32_t npcAIState;          // 0x3DC (NPC AI state)
 	uint8_t npcAIMode;            // 0x3E0 (NPC: init 4)
-	uint8_t _pl_pad4a[0x03];      // 0x3E1-0x3E3
+	uint8_t directionFlags[3];    // 0x3E1-0x3E3 (24 flags, toggled by macro 0x57)
 	uint32_t isWalking;           // 0x3E4 (walking-in-progress flag)
 	uint8_t regionIndex;          // 0x3E8
 	uint8_t regionActive;         // 0x3E9

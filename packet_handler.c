@@ -377,6 +377,10 @@ FindSpellInContainer(CItem *container, int spellId)
  * Parses "spellId spellbookSerial" out of text, finds the matching
  * spell in that spellbook, and fires UseItem on it. Sends "You do not
  * have that spell!" on any miss.
+ *
+ * FIXED: the binary takes whatever has the serial for a spellbook. It follows
+ * the damage dice of a weapon as the list of its spells, and without two
+ * numbers in text it goes by what the stack holds. Both miss here.
  */
 static void
 OpenSpellbookToSpell(CPlayer *player, char *text)
@@ -386,10 +390,10 @@ OpenSpellbookToSpell(CPlayer *player, char *text)
 	CItem *spellbook;
 	CItem *child;
 
-	sscanf(text, "%d %d", &spellId, (int *)&serial);
-
-	spellbook = CWorld_FindBySerial(g_World, serial);
-	if (spellbook == NULL) {
+	spellbook = NULL;
+	if (sscanf(text, "%d %d", &spellId, (int *)&serial) == 2)
+		spellbook = CWorld_FindBySerial(g_World, serial);
+	if (spellbook == NULL || !((int (*)(void *))VT_FN(spellbook, VT_EXCLUDED_AMOUNT))(spellbook)) {
 		CPlayer_SystemMessage(player, "You do not have that spell!");
 		return;
 	}
@@ -4150,6 +4154,11 @@ HandlePacket_ATTACK(CPlayer *this, uint8_t *buf)
  * 480-byte incantation buffer, emitting up to two bytes per input
  * character with no output bound, so an unterminated 0xF1-byte macro
  * field overruns it. The scan is capped at 240 input characters.
+ * A text without its number leaves the binary with what the stack holds for
+ * the skill (0x24), the spell (0x56) or the combat bytes (0x5C). There is no
+ * such skill or spell here, and the bytes stay. Subtype 0x57 toggles one of
+ * 256 flags where only 24 have their place, and the others lie in the next
+ * fields, the account number among them. Those are refused.
  */
 void
 HandlePacket_GODCOMMAND(CPlayer *this, uint8_t *buf)
@@ -4181,7 +4190,8 @@ HandlePacket_GODCOMMAND(CPlayer *this, uint8_t *buf)
 			CPlayer_SystemMessage(this, "You can not use skills.");
 			break;
 		}
-		sscanf(text, "%d %d", &skillId, &skillArg);
+		if (sscanf(text, "%d %d", &skillId, &skillArg) < 1)
+			break;
 		if (!CSkillManager_HasSkill(&g_SkillManager, skillId))
 			break;
 		if (!CSkillManager_CanUseDirect(&g_SkillManager, (uint8_t)skillId)) {
@@ -4288,7 +4298,8 @@ opendoor_done:
 		CMobile *mob = &this->mobile;
 		CItem *found;
 
-		sscanf(text, "%d", &spellId);
+		if (sscanf(text, "%d", &spellId) != 1)
+			spellId = -1;
 		// Step 1: search equipped items
 		for (i = 0; i < 26; i++) {
 			CItem *equip = mob->equipment[i];
@@ -4329,6 +4340,8 @@ castspell_done:
 
 		dirVal = atoi(text);
 		dirVal2 = atoi(text);
+		if ((uint8_t)dirVal >= 8 * sizeof(this->directionFlags))
+			break;
 		if (CPlayer_GetDirectionFlag(this, (uint8_t)dirVal) != dirVal2)
 			CPlayer_ToggleDirectionFlag(this, (uint8_t)dirVal);
 		break;
@@ -4377,7 +4390,8 @@ castspell_done:
 		// OpenClose / SetCombatBytes: parses "%d %d %d",
 		// sets combatBytes at offsets 0x33D, 0x33E, 0x33F
 		int combatByte2, combatByte3, combatByte4;
-		sscanf(text, "%d %d %d", &combatByte2, &combatByte3, &combatByte4);
+		if (sscanf(text, "%d %d %d", &combatByte2, &combatByte3, &combatByte4) != 3)
+			break;
 		this->mobile.combatByte2 = (uint8_t)combatByte2;
 		this->mobile.combatByte3 = (uint8_t)combatByte3;
 		this->mobile.combatByte4 = (uint8_t)combatByte4;
@@ -5394,6 +5408,8 @@ HandlePacket_NEW_TERR(CPlayer *this, uint8_t *buf)
  * Other commands: require lockOwner==player. Call PlotOnMap (0x0048AF39)
  *   for map pin operations, broadcast via player list function (0x0045004C).
  *
+ * MODIFIED: the stale check looks for lockOwner among the players online, who
+ * are those that are not removed. EntityManager_DeletePlayer frees a player.
  */
 void
 HandlePacket_MAP_COMMAND(CPlayer *this, uint8_t *buf)
@@ -5423,12 +5439,10 @@ HandlePacket_MAP_COMMAND(CPlayer *this, uint8_t *buf)
 
 	if ((command & 0xFF) == 6) {
 		map = (CSignpost *)entity;
-		lockOwner = map->lockOwner;
-
-		// lockOwner offset 6 (CEntity.removedFromWorld)
-		if (lockOwner != NULL && lockOwner->mobile.container.item.resourceEntity.entity.removedFromWorld) {
-			map->lockOwner = NULL;
-		}
+		lockOwner = g_PlayerList.head;
+		while (lockOwner != NULL && lockOwner != map->lockOwner)
+			lockOwner = lockOwner->next;
+		map->lockOwner = lockOwner;
 
 		if (map->lockOwner == NULL) {
 			map->lockOwner = this;
@@ -5754,7 +5768,7 @@ HandlePacket_BBOARD(CPlayer *this, uint8_t *buf)
 		board = CWorld_FindEntityInRange(g_World, (CEntity *)this, boardSerial, 0x12);
 		post = CWorld_FindEntityInRange(g_World, (CEntity *)this, postSerial, 0x12);
 
-		if (board != NULL && ((int (*)(void *))VT_FN(board, VT_CHECK_DC))(board) && post != NULL) {
+		if (board != NULL && ((int (*)(void *))VT_FN(board, VT_CHECK_DC))(board) && post != NULL && post->parent == board) {
 			CBulletinBoard_SendPostBody((CBulletinBoard *)board, this, post);
 		}
 		break;
@@ -5768,7 +5782,7 @@ HandlePacket_BBOARD(CPlayer *this, uint8_t *buf)
 		board = CWorld_FindEntityInRange(g_World, (CEntity *)this, boardSerial, 0x12);
 		post = CWorld_FindEntityInRange(g_World, (CEntity *)this, postSerial, 0x12);
 
-		if (board != NULL && ((int (*)(void *))VT_FN(board, VT_CHECK_DC))(board) && post != NULL) {
+		if (board != NULL && ((int (*)(void *))VT_FN(board, VT_CHECK_DC))(board) && post != NULL && post->parent == board) {
 			CBulletinBoard_SendBoardSummary((CBulletinBoard *)board, this, post);
 		}
 		break;
@@ -5828,6 +5842,8 @@ HandlePacket_BBOARD(CPlayer *this, uint8_t *buf)
 		post = CWorld_FindEntityInRange(g_World, (CEntity *)this, postSerial, 0x12);
 
 		if (board == NULL || post == NULL)
+			break;
+		if (!((int (*)(void *))VT_FN(board, VT_CHECK_DC))(board) || post->parent != board)
 			break;
 
 		CBulletinBoard_RemovePost((CBulletinBoard *)board, post, (CMobile *)this);
@@ -6418,9 +6434,9 @@ HandlePacket_GMSingle(CPlayer *this, uint8_t *buf)
  * CUSTOM (FEAT_CHAT, FEAT_SKILL_LOCK): the chat text/open and skill-lock
  * packets are only dispatched when their flag is on.
  *
- * MODIFIED: the resource, GodView, resource-definition, trigger-edit and
- * monitor packets are dispatched from the main switch, so any logged-in
- * client could reach the world editor. They are gated on
+ * MODIFIED: the move-object, resource, GodView, resource-definition,
+ * trigger-edit and monitor packets are dispatched from the main switch, so any
+ * logged-in client could reach the world editor. They are gated on
  * CPlayer_IsGameMaster here, matching the plevel gate GODMODE_TOGGLE
  * uses to enable editing.
  */
@@ -6468,7 +6484,8 @@ DoHandlePacket_Player(CPlayer *this, int type, uint8_t *buf)
 		HandlePacket_CLIENTQUERY(this, buf);
 		break;
 	case PacketType_MOVEOBJECT:
-		HandlePacket_MOVEOBJECT(this, buf);
+		if (CPlayer_IsGameMaster(this))
+			HandlePacket_MOVEOBJECT(this, buf);
 		break;
 	case PacketType_GROUPS:
 		HandlePacket_GROUPS(this, buf);

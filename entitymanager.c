@@ -21,6 +21,7 @@
 #include "item.h"
 #include "log.h"
 #include "npc.h"
+#include "packet_handler.h"
 #include "packet_manager.h"
 #include "player.h"
 #include "skill.h"
@@ -566,6 +567,8 @@ EntityManager_DeletePlayer(CPlayer *player)
 		return;
 	if (CPlayer_IsCounselor(player))
 		CHelpQueue_DecrCounselors(&g_HelpQueue, player);
+	if (g_gcmTarget == item)
+		g_gcmTarget = NULL;
 	g_WorldActive = 0;
 	g_WorldActive2 = 0;
 	g_SuppressRespawn = 1;
