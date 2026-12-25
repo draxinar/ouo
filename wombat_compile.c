@@ -1293,25 +1293,38 @@ logBadScript(const char *name, const char *why)
  * Custom - hasParents
  *
  * Loads the scripts that the whole script name at bytecode inherits. Tells
- * whether all of them do load, and logs the one that does not.
+ * whether all of them do load, and logs the one that does not. A script cannot
+ * inherit one that waits for it.
  */
 static int
 hasParents(CScriptManager *mgr, const char *bytecode, const char *name)
 {
+	static struct heir {
+		const char *name;
+		struct heir *next;
+	} *heirs; // the scripts that wait for their parents
+	struct heir self = { name, heirs }, *h;
 	char parent[128], why[192];
-	const char *p;
+	const char *p, *fault = NULL;
 
-	for (p = bytecode; *p != '\0'; p = skipToken(p)) {
+	heirs = &self;
+	for (p = bytecode; fault == NULL && *p != '\0'; p = skipToken(p)) {
 		if (!ScriptTokenizer_MatchToken(p, TK_INHERITS))
 			continue;
 		ScriptTokenizer_ReadToken(p + 2, parent);
-		if (CScriptManager_FindOrLoad(mgr, parent) == NULL) {
-			snprintf(why, sizeof(why), "inherits scripts/%s.m, which is missing or damaged", parent);
-			logBadScript(name, why);
-			return 0;
-		}
+		for (h = heirs; h != NULL && strcmp(h->name, parent) != 0; h = h->next)
+			;
+		if (h != NULL)
+			fault = "in a circle";
+		else if (CScriptManager_FindOrLoad(mgr, parent) == NULL)
+			fault = "which is missing or damaged";
 	}
-	return 1;
+	heirs = self.next;
+	if (fault == NULL)
+		return 1;
+	snprintf(why, sizeof(why), "inherits scripts/%s.m, %s", parent, fault);
+	logBadScript(name, why);
+	return 0;
 }
 
 /*
