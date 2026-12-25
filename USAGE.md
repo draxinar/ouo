@@ -91,6 +91,8 @@ Before you go back to an older version of the server, stop this one and check th
 
 The server does not start without one of its game files, and logs `the server cannot start` with the name of the file. It does not start on a damaged world either, such as an index (`dynidx0.mul`) and data (`dynamic0.mul`) of two saves, and logs `the world cannot be loaded`. Go back to an archive then, or to the save before the last one, which lies beside the files: copy `dynidx0.bkp`, `dynamic0.bkp` and `resbank.bkp`, where there is one, over their `.mul` files.
 
+Nor does it start when `access.list` is empty or gone and the world has characters, whose players would get new accounts without them. Put the file back from an archive. To give such a world new accounts, write a line into the file that starts with `#`.
+
 For a new world, without characters, stop the server, remove `resbank.mul` and take the world of the repository again:
 
 ```

@@ -9,7 +9,9 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <strings.h>
+#include <sysexits.h>
 
 #include "dat.h"
 #include "account.h"
@@ -516,13 +518,15 @@ EntityManager_ShutdownArchive(void)
 }
 
 /*
- * Custom - EntityManager_LogOrphans
+ * Custom - EntityManager_CheckAccounts
  *
  * Logs each archived character whose account access.list does not have. Its
- * player cannot reach it until an administrator sees to that.
+ * player cannot reach it until an administrator sees to that. Ends the server
+ * when the file is empty or gone: each player would get a new account, and the
+ * next save would write a file with these alone.
  */
 void
-EntityManager_LogOrphans(void)
+EntityManager_CheckAccounts(void)
 {
 	int i;
 	CItem *entity;
@@ -533,6 +537,10 @@ EntityManager_LogOrphans(void)
 		for (entity = g_ArchiveHash[i]; entity != NULL; entity = entity->hashNext) {
 			if (!VT_IsPlayer(entity))
 				continue;
+			if (Account_IsEmpty()) {
+				EventLogger_Log(&g_EventLogger, 0, 0, 0, "", "load", "error", "the server cannot start: access.list has no accounts, and the world has characters");
+				exit(EX_CONFIG);
+			}
 			player = (CPlayer *)entity;
 			if (Account_FindByNum(player->accountNum) != NULL)
 				continue;

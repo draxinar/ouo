@@ -1266,6 +1266,18 @@ Account_FindOrCreate(const char *login, const char *password)
 }
 
 /*
+ * Custom - Account_IsEmpty
+ *
+ * Reports whether access.list has nothing in it, not even a line that the
+ * server does not use.
+ */
+int
+Account_IsEmpty(void)
+{
+	return Account_Count() == 0 && keptLines == NULL;
+}
+
+/*
  * Custom - Account_Count
  *
  * Returns the total number of registered accounts.

@@ -64,6 +64,7 @@ CAccount *Account_Authenticate(const char *login, const char *password);
 CAccount *Account_Create(const char *login, const char *password);
 CAccount *Account_FindOrCreate(const char *login, const char *password);
 int Account_Count(void);
+int Account_IsEmpty(void);
 void Log_Auth(uint32_t addr, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 void Log_Game(uint32_t addr, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 

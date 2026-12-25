@@ -853,7 +853,7 @@ CBlockManager_LoadAll(CBlockManager *this)
 	Account_Init();
 	LoadDynamicPhase();
 	Account_LoadAll();
-	EntityManager_LogOrphans();
+	EntityManager_CheckAccounts();
 
 	ProgressBar_Update(80);
 	LoadAll_LoginScriptEntries();
