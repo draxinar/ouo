@@ -1729,10 +1729,10 @@ needSkill(int id)
 static void
 missScript(uint32_t serial, const char *line)
 {
-	char name[64], file[80], buf[256];
+	char name[128], file[144], buf[384];
 	FILE *fp;
 
-	if (sscanf(line, "%63s", name) != 1)
+	if (sscanf(line, "%127s", name) != 1)
 		return;
 	snprintf(file, sizeof(file), "%s.m", name);
 	fp = FileManager_OpenByType(0x31, file, "rb");

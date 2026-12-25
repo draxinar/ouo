@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 
 #include "dat.h"
 
@@ -22,6 +23,7 @@
 #include "io.h"
 #include "multi.h"
 #include "nodepool.h"
+#include "player.h"
 #include "region.h"
 #include "stddeque.h"
 #include "stl.h"
@@ -32,12 +34,17 @@
 // 0x0063E124 - g_ScriptParserState (only written, never read by binary)
 static int g_ScriptParserState;
 
+// Custom: the token that was read last, and the first one where the script does
+// something else than it says
+static const char *g_lastToken, *g_oddToken;
+
 enum {
 	TOKEN_SIZE = 128, // of the buffers for a token outside an expression
 	NAMES_SIZE = 132, // of the buffer for the names of the parameters
 	SIG_SIZE = 256, // of the buffers for the types of arguments
 	OPEN_COUNT = 130, // of the nodes that StoreHandlerResult finds open
 	LABEL_COUNT = 128, // of the labels and gotos in a block
+	DEFAULT_LABEL = -666, // of the default in a switch
 };
 
 // Custom: parser-allocated CString / CUString tracking. StoreIdResult /
@@ -163,6 +170,17 @@ static void ResultNode_Clear(ResultNode *node); // 0x0042B30C
 static int ExtractEventParams(int eventType, va_list ap, EventParam *params); // 0x0042B951
 static int DispatchEvent(CItem *entity, int eventType, va_list ap); // 0x0042B951
 static const char *readToken(const char *stream, char *outBuf, size_t size);
+static void appendEnd(ResultNode **chain);
+static int isNext(const char *stream, const int *types, size_t count);
+static void logScript(const char *name, const char *kind, const char *what);
+static void markOdd(void);
+static int isNumber(int typeId);
+static int isAlike(int typeId, int other);
+static int fitValues(const char *sig, ResultNode **chain);
+static void fitCall(const BuiltinHandlerEntry *handler, ResultNode **chain);
+static ResultNode **lastValue(ResultNode **chain);
+static void keepLast(ResultNode **chain);
+static ResultNode *takeOthers(ResultNode **chain);
 static int CoerceCheckVarRef(ResultNode **chainPtr, int targetType);
 static int CoerceCheckHandler(ResultNode **chainPtr, int targetType, const char *oprlistSig, const char *getObjVarSig);
 static int CoerceCheckFunc(ResultNode **chainPtr, int targetType);
@@ -222,6 +240,51 @@ StoreSemiResult(ResultNode **chain)
 	n->extra = 0;
 }
 
+// Custom: ends the script. It stands for a number, since a handler whose
+// arguments have no size runs without them.
+static const BuiltinHandlerEntry g_endOfScript = { .name = "", .handler = (uintptr_t)ExecAbortCurrent, .opcode = 0, .typeSig = "i" };
+
+// Custom: stand for a keyword within parentheses, which has no value. A return
+// ends the script there, and any other keyword is opcode 22, which does nothing.
+static const BuiltinHandlerEntry g_returnInside = { .name = "", .handler = (uintptr_t)ExecAbortCurrent, .opcode = 0, .typeSig = "v" };
+static const BuiltinHandlerEntry g_keywordInside = { .name = "", .handler = 0, .opcode = 22, .typeSig = "v" };
+
+/*
+ * Custom - makeList
+ *
+ * Returns a new empty list.
+ */
+static uintptr_t
+makeList(void)
+{
+	return (uintptr_t)CList_Constructor(OperatorNew(sizeof(CList)));
+}
+
+// Custom: take a value, and stand for an empty one of the type of this index, or
+// for none. DispatchHandler makes the strings, and opcode 1 has it take the list.
+static const BuiltinHandlerEntry g_emptyValues[] = {
+	{ .name = "", .handler = 0, .opcode = 22, .typeSig = "iu" },
+	{ .name = "", .handler = 0, .opcode = 22, .typeSig = "su" },
+	{ .name = "", .handler = 0, .opcode = 22, .typeSig = "qu" },
+	{ .name = "", .handler = 0, .opcode = 22, .typeSig = "cu" },
+	{ .name = "", .handler = 0, .opcode = 22, .typeSig = "ou" },
+	{ .name = "", .handler = (uintptr_t)makeList, .opcode = 1, .typeSig = "lu" },
+	{ .name = "", .handler = 0, .opcode = 22, .typeSig = "vu" },
+};
+
+/*
+ * Custom - appendNodes
+ *
+ * Puts nodes at the end of chain.
+ */
+static void
+appendNodes(ResultNode **chain, ResultNode *nodes)
+{
+	while (*chain != NULL)
+		chain = &(*chain)->next;
+	*chain = nodes;
+}
+
 /*
  * Helper - AppendResultNode
  *
@@ -238,6 +301,36 @@ AppendResultNode(ResultNode **chain)
 	*cur = AllocResultNode();
 	(*cur)->next = NULL;
 	return *cur;
+}
+
+/*
+ * Custom - appendEnd
+ *
+ * Puts a call at the end of chain that ends the script. It stands for a value
+ * that is missing or fits no place, where the binary crashes.
+ */
+static void
+appendEnd(ResultNode **chain)
+{
+	markOdd();
+	StoreHandlerResult(chain, &g_endOfScript, NULL);
+}
+
+/*
+ * Custom - noteOf
+ *
+ * Returns the argument of node, which starts a block, that tells where the
+ * block ends. It is the last one. The binary takes the second one, since it
+ * counts on a condition that is a single value.
+ */
+static ResultNode *
+noteOf(const ResultNode *node)
+{
+	ResultNode *arg = (ResultNode *)node->extra;
+
+	while (arg->next != NULL)
+		arg = arg->next;
+	return arg;
 }
 
 /*
@@ -420,9 +513,10 @@ StoreMemberResult(ResultNode **chain, const char *tokenBuf)
  * script leaks 24 bytes. We register each malloc with
  * Parser_TrackHandlerTriplet so Wombat_FreeHandlerTriplets can
  * release them for valgrind. It also returns 0 for blocks that do not
- * fit together, as an end without its start or a continue outside a
- * loop, where the binary reads in front of its table, and for more
- * open nodes than the table holds.
+ * fit together, as an end without its start, where the binary reads in
+ * front of its table, and for more open nodes than the table holds. A
+ * continue in a switch belongs to the loop around it. The binary goes
+ * back to the switch, again and again for ever.
  */
 int
 StoreHandlerResult(ResultNode **chain, const BuiltinHandlerEntry *handler, ResultNode *argChain)
@@ -480,9 +574,9 @@ StoreHandlerResult(ResultNode **chain, const BuiltinHandlerEntry *handler, Resul
 		Parser_TrackHandlerTriplet(tmpNode);
 		tmpNode[0] = argChain->value;
 		tmpNode[1] = (uintptr_t)*tailPtr;
-		tmpNode[2] = ((ResultNode *)(uintptr_t)matches[matchCount - 1]->extra)->next->value;
+		tmpNode[2] = noteOf(matches[matchCount - 1])->value;
 
-		((ResultNode *)(uintptr_t)matches[matchCount - 1]->extra)->next->value = (uintptr_t)tmpNode;
+		noteOf(matches[matchCount - 1])->value = (uintptr_t)tmpNode;
 
 		FreeResultNode(argChain);
 		(*tailPtr)->extra = 0;
@@ -594,7 +688,7 @@ check_endwhile_continue:
 			StoreIntLiteral(&argChain, 0);
 			argChain->value = (uintptr_t)matches[idx];
 
-			((ResultNode *)(uintptr_t)matches[idx]->extra)->next->value = (uintptr_t)*tailPtr;
+			noteOf(matches[idx])->value = (uintptr_t)*tailPtr;
 
 			idx++;
 			while (idx < matchCount - 1) {
@@ -603,10 +697,13 @@ check_endwhile_continue:
 			}
 		} else {
 			// TK_CONTINUE post-processing
-			if (matchCount < 2)
+			idx = matchCount - 2;
+			while (idx >= 0 && ((const BuiltinHandlerEntry *)(uintptr_t)matches[idx]->value)->handler == (uintptr_t)Handler_CASE)
+				idx--;
+			if (idx < 0)
 				return 0;
 			StoreIntLiteral(&argChain, 0);
-			argChain->value = (uintptr_t)matches[matchCount - 2];
+			argChain->value = (uintptr_t)matches[idx];
 		}
 		goto epilogue;
 	}
@@ -650,7 +747,7 @@ check_endwhile_continue:
 			return 0;
 
 		// Get saved chain pointer
-		savedNode = ((ResultNode *)(uintptr_t)matches[matchCount - loopVar]->extra)->next->value;
+		savedNode = noteOf(matches[matchCount - loopVar])->value;
 		walkNode = (uintptr_t *)savedNode;
 
 		// Walk sentinel chain looking for -666 marker
@@ -667,7 +764,7 @@ check_endwhile_continue:
 			walkNode[2] = savedNode;
 			walkNode[0] = 0xFFFFFD66;
 			walkNode[1] = (uintptr_t)matches[matchCount - 1];
-			((ResultNode *)(uintptr_t)matches[matchCount - loopVar]->extra)->next->value = (uintptr_t)walkNode;
+			noteOf(matches[matchCount - loopVar])->value = (uintptr_t)walkNode;
 		}
 
 		goto epilogue;
@@ -708,13 +805,13 @@ check_endwhile_continue:
 			if (nodeHandler->handler != (uintptr_t)Handler_IF)
 				return 0;
 			StoreIntLiteral(&argChain, 0);
-			((ResultNode *)(uintptr_t)matches[matchCount - 2]->extra)->next->value = (uintptr_t)*tailPtr;
+			noteOf(matches[matchCount - 2])->value = (uintptr_t)*tailPtr;
 		} else {
 			// TK_ENDIF
 			if (nodeHandler->handler == (uintptr_t)Handler_ELSE) {
 				((ResultNode *)(uintptr_t)matches[matchCount - 2]->extra)->value = (uintptr_t)*tailPtr;
 			} else {
-				((ResultNode *)(uintptr_t)matches[matchCount - 2]->extra)->next->value = (uintptr_t)*tailPtr;
+				noteOf(matches[matchCount - 2])->value = (uintptr_t)*tailPtr;
 			}
 		}
 		goto epilogue;
@@ -882,6 +979,54 @@ CoerceCheckVarRef(ResultNode **chainPtr, int targetType)
 }
 
 /*
+ * Custom - isInParens
+ *
+ * Tells whether node stands for one value in parentheses.
+ */
+static int
+isInParens(const ResultNode *node)
+{
+	return node->type == 0 && ((const BuiltinHandlerEntry *)node->value)->handler == (uintptr_t)Opr_null && ((const ResultNode *)node->extra)->next == NULL;
+}
+
+/*
+ * Custom - typeOf
+ *
+ * Returns the type of the value that node stands for. One in parentheses has
+ * the type that it has without them.
+ */
+static int
+typeOf(ResultNode *node)
+{
+	int flag;
+
+	while (isInParens(node))
+		node = (ResultNode *)node->extra;
+	return ResolveResultType(g_ScriptCompiler->script, node, &flag);
+}
+
+/*
+ * Custom - openParens
+ *
+ * Takes the parentheses off a value that is no number, which node would be with
+ * them.
+ */
+static void
+openParens(ResultNode *node)
+{
+	ResultNode *next = node->next, *value;
+
+	if (typeOf(node) == WTYPE_INT)
+		return;
+	while (isInParens(node)) {
+		value = (ResultNode *)node->extra;
+		*node = *value;
+		node->next = next;
+		FreeResultNode(value);
+	}
+}
+
+/*
  * Helper - CoerceCheckHandler
  *
  * Check handler result type (case 0) with oprlist/getObjVar
@@ -890,7 +1035,8 @@ CoerceCheckVarRef(ResultNode **chainPtr, int targetType)
  * Returns 0 when the handler's return type matches targetType.
  * For WTYPE_UNKNOWN handlers, rebinds Opr_listuni and
  * Script_getObjVar to the typed variants matching the requested
- * sigs and treats them as a match. Returns 1 on a real mismatch.
+ * sigs and treats them as a match. A getObjVar without such a variant
+ * ends the script. Returns 1 on a real mismatch.
  */
 static int
 CoerceCheckHandler(ResultNode **chainPtr, int targetType, const char *oprlistSig, const char *getObjVarSig)
@@ -899,17 +1045,23 @@ CoerceCheckHandler(ResultNode **chainPtr, int targetType, const char *oprlistSig
 	int typeId;
 
 	handler = (const BuiltinHandlerEntry *)(uintptr_t)(*chainPtr)->value;
-	typeId = GetVarType(handler);
+	typeId = typeOf(*chainPtr);
 
 	if (typeId == targetType) {
+		openParens(*chainPtr);
 		*chainPtr = (*chainPtr)->next;
 		return 0;
 	}
 	if (typeId == WTYPE_UNKNOWN) {
 		if (handler->handler == (uintptr_t)Opr_listuni) {
 			(*chainPtr)->value = (uintptr_t)LookupHandler("oprlist", oprlistSig);
-		} else if (getObjVarSig != NULL && handler->handler == (uintptr_t)Script_getObjVar) {
-			(*chainPtr)->value = (uintptr_t)LookupHandler("getObjVar", getObjVarSig);
+		} else if (handler->handler == (uintptr_t)Script_getObjVar) {
+			handler = getObjVarSig != NULL ? LookupHandler("getObjVar", getObjVarSig) : NULL;
+			if (handler == NULL) {
+				markOdd();
+				handler = &g_endOfScript;
+			}
+			(*chainPtr)->value = (uintptr_t)handler;
 		}
 		*chainPtr = (*chainPtr)->next;
 		return 0;
@@ -1235,8 +1387,7 @@ ScriptStringDB_InitWrapper(void)
 /*
  * Custom - isToken
  *
- * Tells whether the code at p is that of a token. What ends a block is no
- * token of a script: the compiler makes it from a brace.
+ * Tells whether the code at p is that of a token.
  */
 static int
 isToken(const char *p)
@@ -1249,7 +1400,7 @@ isToken(const char *p)
 		return 0;
 	for (i = 0; i < TOKEN_TYPE_COUNT * 5; i++) {
 		if (g_TokenVariants[i / 5][i % 5] == code)
-			return i / 5 != TK_ENDIF && i / 5 != TK_ENDWHILE && i / 5 != TK_ENDFOR && i / 5 != TK_ENDSWITCH;
+			return 1;
 	}
 	return 0;
 }
@@ -1285,16 +1436,15 @@ skipToken(const char *p)
 /*
  * Custom - isWholeScript
  *
- * Tells whether the size bytes at bytecode are a whole script, which has tokens
- * alone, closes each brace that it opens and ends with a brace or a semicolon,
- * and whether sdb.txt has a string for each text and a name for each name.
+ * Tells whether the size bytes at bytecode are whole tokens alone, and whether
+ * sdb.txt has a string for each text and a line for each name. A text with the
+ * token of a name counts as a text, and one that begins with L as Unicode.
  */
 static int
 isWholeScript(const char *bytecode, long size)
 {
 	const char *p, *text, *end = bytecode + size;
 	uint16_t number;
-	int isText, depth = 0, ended = 1;
 
 	for (p = bytecode; p < end; p = skipToken(p)) {
 		if (!isToken(p))
@@ -1306,111 +1456,193 @@ isWholeScript(const char *bytecode, long size)
 			if (number >= CVector_GetCount16((CVector *)&g_ScriptStringDB))
 				return 0;
 			text = CScriptStringDB_Get(&g_ScriptStringDB, number);
-			isText = strchr(text, '"') != NULL;
-			if (*text == '\0' || isText != ScriptTokenizer_MatchToken(p, T_STR) || (isText && ended))
+			if (*text == '\0' || (strchr(text, '"') == NULL && ScriptTokenizer_MatchToken(p, T_STR)))
 				return 0;
 		}
-		ended = ScriptTokenizer_MatchToken(p, SM_SEMI) || ScriptTokenizer_MatchToken(p, SM_RBRACE);
-		if (ScriptTokenizer_MatchToken(p, SM_LBRACE))
-			depth++;
-		else if (ScriptTokenizer_MatchToken(p, SM_RBRACE) && --depth < 0)
-			return 0;
 	}
-	return p == end && depth == 0 && ended;
+	return p == end;
 }
 
-// Custom: the scripts that were refused, and when their files had changed
+/*
+ * Custom - dropBlockEnds
+ *
+ * Takes the words that end a block out of the script at bytecode, since a brace
+ * does that, and returns the place of the first one or NULL. The binary passes
+ * over one between two declarations, and does not come back from one in a
+ * function. It takes any token for the semicolon behind a declaration or the
+ * comma behind a parameter, so a word where one of them is missing turns into
+ * it.
+ */
+static const char *
+dropBlockEnds(char *bytecode)
+{
+	static const int words[] = { TK_ENDIF, TK_ENDWHILE, TK_ENDFOR, TK_ENDSWITCH };
+	static const int ends[] = { SM_RPAREN, T_STR, T_BYTE, T_WORD, T_DWORD, T_ID };
+	static const int starts[] = { TK_INT, TK_STRING, TK_USTRING, TK_LOC, TK_OBJ, TK_LIST, TK_VOID, TK_FUNCTION, TK_TRIGGER, TK_MEMBER, TK_INHERITS, TK_FORWARD };
+	const char *p, *next, *first = NULL, *before = NULL;
+	char *to = bytecode;
+	int braces = 0, parens = 0;
+
+	for (p = bytecode; *p != '\0'; p = next) {
+		next = skipToken(p);
+		if (!isNext(p, words, sizeof(words) / sizeof(words[0]))) {
+			if (ScriptTokenizer_MatchToken(p, SM_LBRACE))
+				braces++;
+			else if (ScriptTokenizer_MatchToken(p, SM_RBRACE) && braces > 0)
+				braces--;
+			else if (ScriptTokenizer_MatchToken(p, SM_LPAREN))
+				parens++;
+			else if (ScriptTokenizer_MatchToken(p, SM_RPAREN) || ScriptTokenizer_MatchToken(p, SM_SEMI))
+				parens = 0;
+			before = to;
+			memmove(to, p, next - p);
+			to += next - p;
+			continue;
+		}
+		if (first == NULL)
+			first = to;
+		if (braces == 0 && before != NULL && isNext(before, ends, sizeof(ends) / sizeof(ends[0])) &&
+		        (*next == '\0' || isNext(next, starts, sizeof(starts) / sizeof(starts[0])))) {
+			before = to;
+			memcpy(to, &g_TokenVariants[parens > 0 ? SM_COMMA : SM_SEMI][0], 2);
+			to += 2;
+		}
+	}
+	*to = '\0';
+	return first;
+}
+
+/*
+ * Custom - markOdd
+ *
+ * Notes that the script does something else than it says at the last token.
+ */
+static void
+markOdd(void)
+{
+	if (g_oddToken == NULL)
+		g_oddToken = g_lastToken;
+}
+
+/*
+ * Custom - placeOf
+ *
+ * Returns what and where: the declaration in the script at bytecode that has
+ * token or comes next, and the last name up to there. A declaration may lack
+ * its name.
+ */
+static const char *
+placeOf(const char *bytecode, const char *token, const char *what)
+{
+	static const struct {
+		int token;
+		const char *name;
+	} kinds[] = {
+		{ TK_FUNCTION, "function" },
+		{ TK_TRIGGER, "trigger" },
+		{ TK_MEMBER, "member" },
+		{ TK_FORWARD, "forward" },
+		{ TK_INHERITS, "inherits" },
+	};
+	static char place[320];
+	const char *p, *name, *kind = "", *declared = "", *last = "";
+	uint16_t number;
+	size_t i;
+	int depth = 0;
+
+	for (p = bytecode; *p != '\0' && (p <= token || *declared == '\0'); p = skipToken(p)) {
+		for (i = 0; i < sizeof(kinds) / sizeof(kinds[0]); i++) {
+			if (depth == 0 && ScriptTokenizer_MatchToken(p, kinds[i].token))
+				break;
+		}
+		if (i < sizeof(kinds) / sizeof(kinds[0])) {
+			if (p > token && *kind != '\0')
+				break;
+			kind = kinds[i].name;
+			declared = "";
+		}
+		if (ScriptTokenizer_MatchToken(p, T_ID)) {
+			memcpy(&number, p + 2, sizeof(number));
+			name = CScriptStringDB_Get(&g_ScriptStringDB, number);
+			if (p <= token || *last == '\0')
+				last = name;
+			if (*kind != '\0' && *declared == '\0')
+				declared = name;
+		}
+		if (ScriptTokenizer_MatchToken(p, SM_LBRACE))
+			depth++;
+		else if (ScriptTokenizer_MatchToken(p, SM_RBRACE))
+			depth--;
+	}
+	snprintf(place, sizeof(place), "%s: %s%s%s%s%s", what, kind, *declared != '\0' ? " " : "", declared, *last != '\0' ? ", near " : "", last);
+	return place;
+}
+
+// Custom: the scripts that were refused, and when their files had changed. An
+// heir was refused for a script that it inherits.
 static struct refusal {
 	struct refusal *next;
 	struct timespec changed;
+	int isHeir;
 	char name[];
 } *g_refusals;
+
+// Custom: why the script that compiles cannot inherit another one, or empty
+static char g_parentFault[192];
+
+/*
+ * Custom - logScript
+ *
+ * Logs what the matter is with the script name.
+ */
+static void
+logScript(const char *name, const char *kind, const char *what)
+{
+	char msg[384];
+
+	snprintf(msg, sizeof(msg), "scripts/%s.m %s", name, what);
+	EventLogger_Log(&g_EventLogger, 0, 0, 0, "", "script", kind, msg);
+}
 
 /*
  * Custom - isRefused
  *
- * Tells whether the script name was refused when its file had changed at this
- * time.
+ * Tells whether the script name was refused, as an heir or for itself, when its
+ * file had changed at this time.
  */
 static int
-isRefused(const char *name, const struct timespec *changed)
+isRefused(const char *name, const struct timespec *changed, int isHeir)
 {
 	const struct refusal *r;
 
 	for (r = g_refusals; r != NULL; r = r->next) {
-		if (strcmp(r->name, name) == 0 && r->changed.tv_sec == changed->tv_sec && r->changed.tv_nsec == changed->tv_nsec)
+		if (r->isHeir == isHeir && strcmp(r->name, name) == 0 && r->changed.tv_sec == changed->tv_sec && r->changed.tv_nsec == changed->tv_nsec)
 			return 1;
 	}
 	return 0;
 }
 
 /*
- * Custom - logBadScript
- *
- * Logs why the script name cannot be used.
- */
-static void
-logBadScript(const char *name, const char *why)
-{
-	char msg[384];
-
-	snprintf(msg, sizeof(msg), "scripts/%s.m %s", name, why);
-	EventLogger_Log(&g_EventLogger, 0, 0, 0, "", "script", "error", msg);
-}
-
-/*
  * Custom - refuseScript
  *
- * Refuses the script name until its file changes, and logs why.
+ * Refuses the script name, and logs why unless it did so since the last change
+ * of its file. The loader reads an heir again all the same, since the file of
+ * the other script may have changed.
  */
 static void
-refuseScript(const char *name, const struct timespec *changed, const char *why)
+refuseScript(const char *name, const struct timespec *changed, int isHeir, const char *why)
 {
-	struct refusal *r = (struct refusal *)OperatorNew(sizeof(*r) + strlen(name) + 1);
+	struct refusal *r;
 
+	if (isRefused(name, changed, isHeir))
+		return;
+	r = (struct refusal *)OperatorNew(sizeof(*r) + strlen(name) + 1);
 	strcpy(r->name, name);
 	r->changed = *changed;
+	r->isHeir = isHeir;
 	r->next = g_refusals;
 	g_refusals = r;
-	logBadScript(name, why);
-}
-
-/*
- * Custom - hasParents
- *
- * Loads the scripts that the whole script name at bytecode inherits. Tells
- * whether all of them do load, and logs the one that does not. A script cannot
- * inherit one that waits for it.
- */
-static int
-hasParents(CScriptManager *mgr, const char *bytecode, const char *name)
-{
-	static struct heir {
-		const char *name;
-		struct heir *next;
-	} *heirs; // the scripts that wait for their parents
-	struct heir self = { name, heirs }, *h;
-	char parent[128], why[192];
-	const char *p, *fault = NULL;
-
-	heirs = &self;
-	for (p = bytecode; fault == NULL && *p != '\0'; p = skipToken(p)) {
-		if (!ScriptTokenizer_MatchToken(p, TK_INHERITS))
-			continue;
-		ScriptTokenizer_ReadToken(p + 2, parent);
-		for (h = heirs; h != NULL && strcmp(h->name, parent) != 0; h = h->next)
-			;
-		if (h != NULL)
-			fault = "in a circle";
-		else if (CScriptManager_FindOrLoad(mgr, parent) == NULL)
-			fault = "which is missing or damaged";
-	}
-	heirs = self.next;
-	if (fault == NULL)
-		return 1;
-	snprintf(why, sizeof(why), "inherits scripts/%s.m, %s", parent, fault);
-	logBadScript(name, why);
-	return 0;
+	logScript(name, "error", why);
 }
 
 /*
@@ -1422,11 +1654,12 @@ hasParents(CScriptManager *mgr, const char *bytecode, const char *name)
  * Returns NULL on read or parse failure.
  *
  * FIXED: returns NULL for a script that is cut short or has a hole, that is
- * newer than sdb.txt, or that does not compile, and logs its name. Its file is
- * read again once it has changed. The binary goes round for ever at the end of
- * such a script, and reads past the end of the string table for one that is
- * newer. A script whose parent does not load gives NULL too, where the binary
- * crashes.
+ * newer than sdb.txt, that does not compile, or whose parent does not load, and
+ * logs the reason. Its file is read again once it has changed. The binary goes
+ * round for ever at the end of such a script, reads past the end of the string
+ * table for one that is newer, and crashes for one without its parent or with a
+ * longer name than its buffers hold. The log also names the first place where a
+ * script does something else than it says.
  */
 CScript *
 CScriptManager_LoadScript(CScriptManager *mgr, const char *name)
@@ -1436,6 +1669,7 @@ CScriptManager_LoadScript(CScriptManager *mgr, const char *name)
 	struct stat st;
 	long fileSize;
 	char *bytecode;
+	const char *dropped;
 	CScript *script;
 
 	int oldSdbLoaded = g_SdbLoaded;
@@ -1444,12 +1678,14 @@ CScriptManager_LoadScript(CScriptManager *mgr, const char *name)
 		CScriptStringDB_Load(&g_ScriptStringDB, "../.rundir/scripts/sdb.txt");
 	}
 
+	if (strlen(name) >= TOKEN_SIZE)
+		return NULL;
 	sprintf(filename, "%s.m", name);
 	fp = FileManager_OpenByType(0x31, filename, "rb");
 	if (fp == NULL)
 		return NULL;
 
-	if (fstat(fileno(fp), &st) != 0 || isRefused(name, &st.st_ctim)) {
+	if (fstat(fileno(fp), &st) != 0 || isRefused(name, &st.st_ctim, 0)) {
 		fclose_ServerSide(fp);
 		return NULL;
 	}
@@ -1470,11 +1706,20 @@ CScriptManager_LoadScript(CScriptManager *mgr, const char *name)
 
 	script = NULL;
 	if (!isWholeScript(bytecode, fileSize)) {
-		refuseScript(name, &st.st_ctim, "is damaged, or newer than scripts/sdb.txt");
-	} else if (hasParents(mgr, bytecode, name)) {
+		refuseScript(name, &st.st_ctim, 0, "is damaged, or newer than scripts/sdb.txt");
+	} else {
+		g_oddToken = NULL;
+		g_parentFault[0] = '\0';
+		dropped = dropBlockEnds(bytecode);
 		script = ParseScriptOuter(bytecode, name);
-		if (script == NULL)
-			refuseScript(name, &st.st_ctim, "does not compile");
+		if (dropped != NULL && (g_oddToken == NULL || dropped < g_oddToken))
+			g_oddToken = dropped;
+		if (g_oddToken != NULL && !isRefused(name, &st.st_ctim, 1))
+			logScript(name, "misc", placeOf(bytecode, g_oddToken, "does something else than it says"));
+		if (script == NULL && g_parentFault[0] != '\0')
+			refuseScript(name, &st.st_ctim, 1, g_parentFault);
+		else if (script == NULL)
+			refuseScript(name, &st.st_ctim, 0, placeOf(bytecode, g_lastToken, *g_lastToken == '\0' ? "ends too early" : "does not compile"));
 	}
 
 	OperatorDelete(bytecode);
@@ -1602,18 +1847,19 @@ ParseScriptOuter(const char *bytecode, const char *name)
  * member, inherits, forward) until the tokenizer drains. Pushes a
  * CScriptCompiler onto the global compiler stack for the duration.
  *
- * FIXED: returns NULL for a script with a declaration that does not compile,
- * or with a longer text between two of them than tokenBuf holds. The binary
+ * FIXED: returns NULL for a script with a declaration that does not compile, or
+ * with a longer text between two of them than tokenBuf holds. The binary
  * compiles that declaration for ever, and takes memory each time. It writes the
- * text past the end of tokenBuf.
+ * text past the end of tokenBuf, and a name of more than 63 letters past the
+ * end of the compiler's.
  */
 CScript *
 ParseScriptInner(const char *bytecode, const char *name)
 {
 	CScriptCompiler *compiler;
 	CScript *script;
-	const char *token;
 	char tokenBuf[384];
+	int hasOwn = 0; // functions, triggers or members
 
 	compiler = (CScriptCompiler *)OperatorNew(sizeof(CScriptCompiler));
 	if (compiler != NULL)
@@ -1621,7 +1867,7 @@ ParseScriptInner(const char *bytecode, const char *name)
 
 	g_ScriptCompiler->flags = 1;
 	g_ScriptCompiler->bytecode = (char *)bytecode;
-	strcpy(g_ScriptCompiler->name, name);
+	sprintf(g_ScriptCompiler->name, "%.63s", name);
 
 	script = (CScript *)OperatorNew(sizeof(CScript));
 	if (script != NULL)
@@ -1632,24 +1878,30 @@ ParseScriptInner(const char *bytecode, const char *name)
 	CScript_AddVar(script, "this", WTYPE_OBJ);
 
 	for (;;) {
-		token = bytecode;
-		bytecode = readToken(token, tokenBuf, sizeof(tokenBuf));
+		bytecode = readToken(bytecode, tokenBuf, sizeof(tokenBuf));
 
 		if (CompareTokenType(tokenBuf, TK_FUNCTION)) {
 			bytecode = ParseFunction(bytecode);
+			hasOwn = 1;
 		} else if (CompareTokenType(tokenBuf, TK_TRIGGER)) {
 			bytecode = ParseTrigger(bytecode);
+			hasOwn = 1;
 		} else if (CompareTokenType(tokenBuf, TK_MEMBER)) {
 			bytecode = ParseMember(bytecode, 0);
+			hasOwn = 1;
 		} else if (CompareTokenType(tokenBuf, TK_INHERITS)) {
+			if (hasOwn)
+				markOdd(); // What stands in front of it is lost.
 			bytecode = ParseInherits(bytecode);
 		} else if (CompareTokenType(tokenBuf, TK_FORWARD)) {
 			bytecode = ParseForward(bytecode);
-		} else if (*token == '\0') {
+		} else if (*g_lastToken == '\0') {
 			script = g_ScriptCompiler->script;
 			if (g_ScriptCompiler != NULL)
 				CScriptCompiler_ScalarDelete(g_ScriptCompiler, 1);
 			return script;
+		} else if (!CompareTokenType(tokenBuf, SM_SEMI)) {
+			markOdd(); // It belongs to no declaration.
 		}
 
 		if (bytecode == NULL) {
@@ -1661,28 +1913,276 @@ ParseScriptInner(const char *bytecode, const char *name)
 }
 
 /*
- * Custom - addReturn
+ * Custom - isNext
  *
- * Ends a function whose last statement is no return with one, for a function
- * with a value of a variable that nobody sets. Returns 0 when it cannot.
+ * Tells whether the token at stream is one of the count types.
  */
 static int
-addReturn(CFuncScope *scope, int typeId)
+isNext(const char *stream, const int *types, size_t count)
+{
+	size_t i;
+
+	if (*stream == '\0')
+		return 0;
+	for (i = 0; i < count; i++) {
+		if (ScriptTokenizer_MatchToken(stream, types[i]))
+			return 1;
+	}
+	return 0;
+}
+
+/*
+ * Custom - skipSemi
+ *
+ * Returns what follows the token that has to be a semicolon.
+ */
+static const char *
+skipSemi(const char *stream)
+{
+	const int semi = SM_SEMI;
+
+	if (stream == NULL)
+		return NULL;
+	if (!isNext(stream, &semi, 1))
+		markOdd();
+	return *stream == '\0' ? stream : skipToken(stream);
+}
+
+/*
+ * Custom - readDeclared
+ *
+ * Reads a type and a name, and returns what follows them. A name without a type
+ * is a number, and the last one of several. The name is empty where there is
+ * none.
+ */
+static const char *
+readDeclared(const char *stream, int *typeId, char *name)
+{
+	static const int ends[] = { SM_LPAREN, SM_RPAREN, SM_COMMA, SM_SEMI, SM_LBRACE, SM_RBRACE, OP_ASSIGN };
+	char tokenBuf[TOKEN_SIZE];
+	const char *next;
+	int type, isName;
+
+	*typeId = WTYPE_COUNT;
+	name[0] = '\0';
+	while (stream != NULL && *stream != '\0' && !isNext(stream, ends, sizeof(ends) / sizeof(ends[0]))) {
+		isName = ScriptTokenizer_MatchToken(stream, T_ID);
+		next = ScriptTokenizer_ReadToken(stream, tokenBuf);
+		type = GetTypeId(tokenBuf);
+		if (type != WTYPE_COUNT) {
+			if (*typeId != WTYPE_COUNT || name[0] != '\0')
+				markOdd();
+			*typeId = type;
+			name[0] = '\0';
+		} else if (isName) {
+			strcpy(name, tokenBuf);
+			if (*typeId != WTYPE_COUNT)
+				return next;
+		} else {
+			markOdd();
+		}
+		stream = next;
+	}
+	if (*typeId == WTYPE_COUNT) {
+		markOdd();
+		*typeId = WTYPE_INT;
+	}
+	return stream;
+}
+
+/*
+ * Custom - readName
+ *
+ * Reads the name of a variable and returns what follows it. The number is the
+ * name of one that has none.
+ */
+static const char *
+readName(const char *stream, int number, char *name)
+{
+	const int id = T_ID;
+	int isName = stream != NULL && isNext(stream, &id, 1);
+
+	stream = ScriptTokenizer_ReadToken(stream, name);
+	if (!isName) {
+		markOdd();
+		sprintf(name, "%d", number);
+	}
+	return stream;
+}
+
+/*
+ * Custom - readParam
+ *
+ * Reads the parameter with this number and what stands behind it, up to the
+ * next one or the end of the list. The number is the name of one that has none.
+ * A void without a name stands for no parameter.
+ */
+static const char *
+readParam(const char *stream, int number, int *typeId, char *name)
+{
+	static const int ends[] = { SM_COMMA, SM_RPAREN, SM_LBRACE, SM_SEMI, TK_INT, TK_STRING, TK_USTRING, TK_LOC, TK_OBJ, TK_LIST, TK_VOID };
+	char tokenBuf[TOKEN_SIZE];
+
+	stream = readDeclared(stream, typeId, name);
+	while (stream != NULL && !isNext(stream, ends, sizeof(ends) / sizeof(ends[0]))) {
+		stream = ScriptTokenizer_ReadToken(stream, tokenBuf);
+		markOdd();
+	}
+	if (stream == NULL)
+		return NULL;
+	if (name[0] == '\0') {
+		sprintf(name, "%d", number);
+	} else if (*typeId == WTYPE_VOID) {
+		markOdd();
+		*typeId = WTYPE_INT;
+	}
+	if (isNext(stream, ends, 1))
+		return stream + 2;
+	if (!isNext(stream, ends + 1, 1))
+		markOdd();
+	return stream;
+}
+
+/*
+ * Custom - openParams
+ *
+ * Returns what follows the parenthesis in front of the parameters. Another
+ * token may stand in front or in place of it. It is missing where a type, a
+ * brace or the other parenthesis stands.
+ */
+static const char *
+openParams(const char *stream)
+{
+	static const int firsts[] = { SM_LBRACE, SM_RPAREN, TK_INT, TK_STRING, TK_USTRING, TK_LOC, TK_OBJ, TK_LIST, TK_VOID };
+	const int lparen = SM_LPAREN;
+
+	if (stream == NULL)
+		return NULL;
+	if (!isNext(stream, &lparen, 1)) {
+		markOdd();
+		if (*stream != '\0' && !isNext(stream, firsts, sizeof(firsts) / sizeof(firsts[0])))
+			stream = skipToken(stream);
+	}
+	return isNext(stream, &lparen, 1) ? stream + 2 : stream;
+}
+
+/*
+ * Custom - isEndOfParams
+ *
+ * Tells whether the list of parameters ends at stream, and moves it behind the
+ * parenthesis. Where that is missing the list ends with the declaration.
+ */
+static int
+isEndOfParams(const char **stream)
+{
+	static const int ends[] = { SM_RPAREN, SM_LBRACE, SM_SEMI };
+
+	if (!isNext(*stream, ends, sizeof(ends) / sizeof(ends[0])))
+		return 0;
+	if (isNext(*stream, ends, 1))
+		*stream += 2;
+	return 1;
+}
+
+/*
+ * Custom - returnOf
+ *
+ * Returns the handler of a return with a value of this type. There is none for
+ * a list and a Unicode string, and the script ends there.
+ */
+static const BuiltinHandlerEntry *
+returnOf(int typeId)
 {
 	const char sig[] = { 'v', g_WombatTypeCodes[typeId], '\0' };
 	const BuiltinHandlerEntry *handler = LookupHandler("TK_RETURN", sig);
-	ResultNode *node, *value = NULL;
 
-	for (node = (ResultNode *)(uintptr_t)scope->bodyStream; node != NULL && node->next != NULL; node = node->next)
-		;
-	if (node != NULL && node->type == 0 && node->value == (uintptr_t)handler)
-		return 1;
-	if (typeId != WTYPE_VOID) {
-		AddVarToScope(scope, typeId, "");
-		StoreTriggerVarResult(&value, (uintptr_t)ResolveVarValue(scope, ""));
+	if (handler != NULL)
+		return handler;
+	markOdd();
+	return &g_endOfScript;
+}
+
+// Custom: how many braces that open a block are still to come, where the parser
+// took another token for them
+static int g_lateBraces;
+
+/*
+ * Custom - readBrace
+ *
+ * Returns what follows the token that has to open a block.
+ */
+static const char *
+readBrace(const char *stream)
+{
+	char tokenBuf[TOKEN_SIZE];
+
+	stream = ScriptTokenizer_ReadToken(stream, tokenBuf);
+	if (!CompareTokenType(tokenBuf, SM_LBRACE)) {
+		g_lateBraces++;
+		if (!CompareTokenType(tokenBuf, SM_RPAREN))
+			markOdd();
 	}
-	StoreHandlerArgNodes(handler, value);
-	return StoreHandlerResult((ResultNode **)&scope->bodyStream, handler, value);
+	return stream;
+}
+
+/*
+ * Custom - isEmptyReturn
+ *
+ * Tells whether node is a return that lacks its value.
+ */
+static int
+isEmptyReturn(const ResultNode *node)
+{
+	const BuiltinHandlerEntry *handler = (const BuiltinHandlerEntry *)node->value;
+
+	return node->type == 0 && node->extra == 0 && strcmp(handler->name, "TK_RETURN") == 0 && handler->typeSig[1] != '\0';
+}
+
+/*
+ * Custom - lastLocal
+ *
+ * Returns the last of the locals, which begin behind the first params variables
+ * of scope, or a variable that nobody sets when that has another type.
+ */
+static const CNamedScopeEntry *
+lastLocal(CFuncScope *scope, int typeId, int params)
+{
+	const CNamedScopeEntry *vars = scope->namedScope.entries;
+	int count = scope->namedScope.count;
+
+	if (count > params && isAlike(vars[count - 1].typeId, typeId))
+		return &vars[count - 1];
+	AddVarToScope(scope, typeId, "");
+	vars = scope->namedScope.entries;
+	return &vars[count];
+}
+
+/*
+ * Custom - endFunction
+ *
+ * Ends a function whose last statement is no return with one, and makes one of
+ * each break outside a loop. A return that lacks its value gives the last
+ * local, as the binary does by chance.
+ */
+static void
+endFunction(CFuncScope *scope, int typeId, int params)
+{
+	const BuiltinHandlerEntry *handler = returnOf(typeId);
+	ResultNode **body = (ResultNode **)&scope->bodyStream;
+	ResultNode *node;
+
+	for (node = *body; node != NULL && node->next != NULL; node = node->next)
+		;
+	if (node == NULL || node->type != 0 || node->value != (uintptr_t)handler)
+		StoreHandlerResult(body, handler, NULL);
+	for (node = *body; node != NULL; node = node->next) {
+		if (node->type == 0 && ((const BuiltinHandlerEntry *)node->value)->handler == (uintptr_t)Handler_FOR_BODY && ((const ResultNode *)node->extra)->value == 0) {
+			node->value = (uintptr_t)handler;
+			node->extra = 0;
+		}
+		if (isEmptyReturn(node))
+			StoreTriggerVarResult((ResultNode **)&node->extra, (uintptr_t)lastLocal(scope, typeId, params));
+	}
 }
 
 /*
@@ -1694,20 +2194,18 @@ addReturn(CFuncScope *scope, int typeId)
  * computes (and discards) a needNewScope flag that the binary
  * never reads.
  *
- * FIXED: returns NULL for a function without a type, as radiusdamage.m has one.
- * The binary reads past the end of its type table for it, and crashes. A
- * function returns at its end. The binary calls one that has no return and no
- * variables again and again for ever, and takes what lies on the stack for the
- * value of another.
+ * FIXED: a function without a type returns a number, as the one in
+ * radiusdamage.m. The binary reads past the end of its type table for it, and
+ * crashes. A function also returns at its end. The binary calls one that has
+ * neither a return nor a variable again and again for ever. For one that has
+ * variables it takes the last one for the value, and so does ours.
  */
 static const char *
 ParseFunction(const char *stream)
 {
-	char typeBuf[128];
 	char nameBuf[128];
 	char sigBuf[128];
 	char paramNamesBuf[NAMES_SIZE];
-	char lbraceBuf[128];
 	char paramName[128];
 	CFunction *func;
 	CFuncScope *scope;
@@ -1719,16 +2217,15 @@ ParseFunction(const char *stream)
 	int paramTypeId;
 	int needNewScope;
 
-	stream = ScriptTokenizer_ReadToken(stream, typeBuf);
-	typeId = GetTypeId(typeBuf);
-	if (typeId == WTYPE_COUNT)
-		return NULL;
+	stream = readDeclared(stream, &typeId, nameBuf);
 	sigBuf[0] = g_WombatTypeCodes[typeId];
-	stream = ScriptTokenizer_ReadToken(stream, nameBuf);
 	stream = ParseFunctionParams(stream, sigBuf, paramNamesBuf);
 	if (stream == NULL)
 		return NULL;
-	stream = ScriptTokenizer_ReadToken(stream, lbraceBuf);
+	g_lateBraces = 0;
+	stream = readBrace(stream);
+	if (stream == NULL)
+		return NULL;
 
 	func = CScript_AddFunction(g_ScriptCompiler->script, nameBuf, sigBuf);
 	if (func == NULL)
@@ -1772,8 +2269,8 @@ ParseFunction(const char *stream)
 	}
 
 	stream = ParseStatementBlock(stream, func->scope, GetFuncRetType(func));
-	if (stream != NULL && !addReturn(func->scope, GetFuncRetType(func)))
-		return NULL;
+	if (stream != NULL)
+		endFunction(func->scope, GetFuncRetType(func), strlen(func->sig) - 1);
 	return stream;
 }
 
@@ -1786,8 +2283,10 @@ ParseFunction(const char *stream)
  * g_TriggerParamTable, which mirrors the binary's switch payloads)
  * in a fresh CFuncScope and parses the statement block.
  *
- * FIXED: returns NULL for an event that does not exist. The binary stores its
- * trigger past the end of the table of the script.
+ * FIXED: compiles the trigger of an event that does not exist, and drops it.
+ * The binary stores it past the end of the table of the script. Of several
+ * values in a filter the first counts, where the binary loses a part of the
+ * body. A return without a value ends the script, where the binary crashes.
  */
 static const char *
 ParseTrigger(const char *stream)
@@ -1800,6 +2299,7 @@ ParseTrigger(const char *stream)
 	int flags;
 	CTrigger *trig;
 	CFuncScope *scope;
+	ResultNode *node;
 	int i;
 	int val;
 	size_t len;
@@ -1819,8 +2319,6 @@ ParseTrigger(const char *stream)
 			break;
 	}
 	eventIndex = i;
-	if (eventIndex == TRIGGER_EVENT_COUNT)
-		return NULL;
 
 	stream = ScriptTokenizer_ReadToken(stream, tokenBuf);
 
@@ -1832,10 +2330,36 @@ ParseTrigger(const char *stream)
 			sprintf(filterStr, "%d", val);
 		}
 
-		stream = ScriptTokenizer_ReadToken(stream, tokenBuf);
-		stream = ScriptTokenizer_ReadToken(stream, tokenBuf);
+		if (CompareTokenType(filterStr, SM_RPAREN)) {
+			filterStr[0] = '\0';
+		} else {
+			stream = ScriptTokenizer_ReadToken(stream, tokenBuf);
+			while (stream != NULL && !CompareTokenType(tokenBuf, SM_RPAREN) && !CompareTokenType(tokenBuf, SM_LBRACE)) {
+				markOdd(); // Only the first value of a filter counts.
+				stream = ScriptTokenizer_ReadToken(stream, tokenBuf);
+			}
+		}
+		if (!CompareTokenType(tokenBuf, SM_LBRACE))
+			stream = ScriptTokenizer_ReadToken(stream, tokenBuf);
 	} else {
 		filterStr[0] = '\0';
+	}
+	g_lateBraces = 0;
+	if (!CompareTokenType(tokenBuf, SM_LBRACE)) {
+		g_lateBraces++;
+		if (!CompareTokenType(tokenBuf, SM_RPAREN))
+			markOdd();
+	}
+
+	if (eventIndex == TRIGGER_EVENT_COUNT) {
+		// Nothing calls a trigger for an event that does not exist.
+		markOdd();
+		scope = (CFuncScope *)OperatorNew(sizeof(CFuncScope));
+		CFuncScope_Constructor(scope);
+		stream = ParseStatementBlock(stream, scope, 0);
+		CFuncScope_Destructor(scope);
+		OperatorDelete(scope);
+		return stream;
 	}
 
 	if (filterStr[0] != '\0' && filterStr[0] == '"') {
@@ -1865,6 +2389,10 @@ ParseTrigger(const char *stream)
 	}
 
 	stream = ParseStatementBlock(stream, trig->scope, 0);
+	for (node = (ResultNode *)trig->scope->bodyStream; node != NULL; node = node->next) {
+		if (isEmptyReturn(node))
+			node->value = (uintptr_t)&g_endOfScript;
+	}
 
 	return stream;
 }
@@ -1876,33 +2404,50 @@ ParseTrigger(const char *stream)
  * isForwardDecl is zero, registers the variable on the current
  * compile script; otherwise just consumes the tokens.
  *
- * FIXED: returns NULL for a member without a type, where the binary reads past
- * the end of its table of sizes.
+ * FIXED: a member without a type is a number, where the binary reads past the
+ * end of its table of sizes.
  */
 static const char *
 ParseMember(const char *stream, int isForwardDecl)
 {
-	char typeBuf[128];
 	char nameBuf[128];
-	char semiBuf[128];
 	int typeId;
 
-	stream = ScriptTokenizer_ReadToken(stream, typeBuf);
+	stream = skipSemi(readDeclared(stream, &typeId, nameBuf));
 
-	for (typeId = 0; typeId < 7; typeId++) {
-		if (CompareTokenType(typeBuf, g_TypeTokenIds[typeId]))
-			break;
-	}
-	if (typeId == WTYPE_COUNT)
-		return NULL;
-
-	stream = ScriptTokenizer_ReadToken(stream, nameBuf);
-	stream = ScriptTokenizer_ReadToken(stream, semiBuf);
-
-	if (isForwardDecl == 0)
+	if (nameBuf[0] == '\0')
+		markOdd();
+	else if (isForwardDecl == 0)
 		CScript_AddVar(g_ScriptCompiler->script, nameBuf, typeId);
 
 	return stream;
+}
+
+/*
+ * Custom - loadParent
+ *
+ * Returns the script name, which the one that compiles inherits, or NULL with
+ * the reason in g_parentFault. A script cannot inherit one that waits for it.
+ */
+static CScript *
+loadParent(const char *name)
+{
+	const char *lastToken = g_lastToken, *oddToken = g_oddToken;
+	const char *fault = "in a circle";
+	const CScriptCompiler *heir;
+	CScript *parent = NULL;
+
+	for (heir = g_ScriptCompiler; heir != NULL && strcmp(heir->script->name, name) != 0; heir = heir->next)
+		;
+	if (heir == NULL) {
+		fault = "which is missing or damaged";
+		parent = CScriptManager_FindOrLoad(&g_ScriptManager, name);
+	}
+	g_lastToken = lastToken;
+	g_oddToken = oddToken;
+	if (parent == NULL)
+		snprintf(g_parentFault, sizeof(g_parentFault), "inherits scripts/%s.m, %s", name, fault);
+	return parent;
 }
 
 /*
@@ -1915,22 +2460,24 @@ ParseMember(const char *stream, int isForwardDecl)
  * FIXED: the original dereferences the parent pointer
  * without checking whether CScriptManager_FindOrLoad returned NULL,
  * crashing in CFuncList_Copy when the parent script is missing or
- * fails to parse. Bail out of the inherits clause when that happens.
+ * fails to parse. Returns NULL when that happens, since the script would lose
+ * what the parent has, and for a script that inherits itself.
  */
 static const char *
 ParseInherits(const char *stream)
 {
+	const int id = T_ID;
 	char parentName[128];
-	char semiBuf[128];
 	CScript *parent;
 	CScript *current;
 	int i;
 
-	stream = ScriptTokenizer_ReadToken(stream, parentName);
-	stream = ScriptTokenizer_ReadToken(stream, semiBuf);
-	parent = CScriptManager_FindOrLoad(&g_ScriptManager, parentName);
+	if (!isNext(stream, &id, 1))
+		return NULL;
+	stream = skipSemi(ScriptTokenizer_ReadToken(stream, parentName));
+	parent = loadParent(parentName);
 	if (parent == NULL)
-		return stream;
+		return NULL;
 
 	current = g_ScriptCompiler->script;
 
@@ -1951,30 +2498,24 @@ ParseInherits(const char *stream)
  * Parses a forward declaration "type name(params);" and registers
  * the function prototype on the current compile script.
  *
- * FIXED: returns NULL for one without a type, where the binary reads past the
- * end of its type table, and for one with more parameters than sigBuf holds.
+ * FIXED: a function without a type returns a number, where the binary reads
+ * past the end of its type table. Returns NULL for more parameters than sigBuf
+ * holds.
  */
 static const char *
 ParseForward(const char *stream)
 {
-	char typeBuf[128];
 	char nameBuf[128];
 	char sigBuf[TOKEN_SIZE];
-	char semiBuf[128];
 	int typeId;
 
-	stream = ScriptTokenizer_ReadToken(stream, typeBuf);
-	typeId = GetTypeId(typeBuf);
-	if (typeId == WTYPE_COUNT)
-		return NULL;
+	stream = readDeclared(stream, &typeId, nameBuf);
 	sigBuf[0] = g_WombatTypeCodes[typeId];
-	stream = ScriptTokenizer_ReadToken(stream, nameBuf);
 	stream = ParseParamSignature(stream, sigBuf);
 	if (stream == NULL)
 		return NULL;
-	stream = ScriptTokenizer_ReadToken(stream, semiBuf);
 	CScript_AddFunction(g_ScriptCompiler->script, nameBuf, sigBuf);
-	return stream;
+	return skipSemi(stream);
 }
 
 /*
@@ -1988,69 +2529,40 @@ ParseForward(const char *stream)
  *   sigBuf   = "iis"  (return 'i', param 'i', param 's')
  *   namesBuf = "x|y|"
  *
- * FIXED: returns NULL for a parameter without a type, whose place in sigBuf
- * the binary leaves as it is, and for names that paramNamesBuf cannot hold,
- * where the binary writes past its end.
+ * FIXED: a parameter without a type is a number, where the binary leaves its
+ * place in sigBuf as it is. Returns NULL for names that paramNamesBuf cannot
+ * hold, where the binary writes past its end.
  */
 const char *
 ParseFunctionParams(const char *stream, char *sigBuf, char *paramNamesBuf)
 {
-	char lparenBuf[128];
-	char typeBuf[128];
 	char paramNameBuf[128];
-	char delimBuf[128];
 	int paramIndex = 0;
 	int typeId;
-	int deadSlot;
 
 	// Initialize names buffer to empty
 	*paramNamesBuf = '\0';
 
-	// Read SM_LPAREN '('
-	stream = ScriptTokenizer_ReadToken(stream, lparenBuf);
+	stream = openParams(stream);
+	if (stream == NULL)
+		return NULL;
 
-	while (stream != NULL && *stream != '\0') {
-		// Read type keyword token
-		stream = ScriptTokenizer_ReadToken(stream, typeBuf);
-
-		// Check for SM_RPAREN - no params or end
-		if (CompareTokenType(typeBuf, SM_RPAREN)) {
-			sigBuf[paramIndex + 1] = '\0';
-			return stream;
-		}
-
-		deadSlot = 0;
-		USED(deadSlot);
-
-		// Read parameter name
-		stream = ScriptTokenizer_ReadToken(stream, paramNameBuf);
-
-		// Read delimiter (SM_COMMA or SM_RPAREN)
-		stream = ScriptTokenizer_ReadToken(stream, delimBuf);
-
-		// Convert type keyword to sig char
-		typeId = GetTypeId(typeBuf);
-		if (typeId == WTYPE_COUNT)
+	while (!isEndOfParams(&stream)) {
+		stream = readParam(stream, paramIndex, &typeId, paramNameBuf);
+		if (stream == NULL)
 			return NULL;
-		if (typeId < 7) /* binary uses < 7, not < WTYPE_COUNT */
-			sigBuf[paramIndex + 1] = g_WombatTypeCodes[typeId];
+		if (typeId == WTYPE_VOID)
+			continue;
 
 		// Append name + "|" to paramNamesBuf
 		if (strlen(paramNamesBuf) + strlen(paramNameBuf) + 2 > NAMES_SIZE)
 			return NULL;
 		strcat(paramNamesBuf, paramNameBuf);
 		strcat(paramNamesBuf, "|");
-		paramIndex++;
-
-		// Check if delimiter was SM_RPAREN - end of params
-		if (CompareTokenType(delimBuf, SM_RPAREN)) {
-			sigBuf[paramIndex + 1] = '\0';
-			return stream;
-		}
-		// Otherwise SM_COMMA - continue
+		sigBuf[++paramIndex] = g_WombatTypeCodes[typeId];
 	}
-
-	return NULL;
+	sigBuf[paramIndex + 1] = '\0';
+	return stream;
 }
 
 /*
@@ -2066,63 +2578,30 @@ ParseFunctionParams(const char *stream, char *sigBuf, char *paramNamesBuf)
  *
  * Returns updated stream pointer, or NULL on error.
  *
- * FIXED: returns NULL for a parameter without a type, where the binary reads
- * past the end of its type table, and for more parameters than the TOKEN_SIZE
- * bytes of sigBuf hold, where it writes past their end.
+ * FIXED: a parameter without a type is a number, where the binary reads past
+ * the end of its type table. Returns NULL for more parameters than the
+ * TOKEN_SIZE bytes of sigBuf hold, where the binary writes past their end.
  */
 const char *
 ParseParamSignature(const char *stream, char *sigBuf)
 {
-	char lparenBuf[128];
-	char typeBuf[128];
 	char paramBuf[128];
 	int paramIndex = 0;
 	int typeId;
-	int deadSlot;
 
-	// Read SM_LPAREN '('
-	stream = ScriptTokenizer_ReadToken(stream, lparenBuf);
+	stream = openParams(stream);
+	if (stream == NULL)
+		return NULL;
 
-	// Main loop: read type, optional name, until SM_RPAREN
-	while (stream != NULL && *stream != '\0') {
-		// Read type keyword token
-		stream = ScriptTokenizer_ReadToken(stream, typeBuf);
-
-		// Check for SM_RPAREN - end of params
-		if (CompareTokenType(typeBuf, SM_RPAREN)) {
-			sigBuf[paramIndex + 1] = '\0';
-			return stream;
-		}
-
-		deadSlot = 0;
-		USED(deadSlot);
-
-		// Read next token (could be var name or comma/rparen)
-		stream = ScriptTokenizer_ReadToken(stream, paramBuf);
-
-		/*
-		 * If it's not SM_COMMA(4) or SM_RPAREN(3), it's a var name.
-		 * Skip it and read the actual delimiter. */
-		if (!CompareTokenType(paramBuf, SM_COMMA) && !CompareTokenType(paramBuf, SM_RPAREN)) {
-			stream = ScriptTokenizer_ReadToken(stream, paramBuf);
-		}
-
-		// Convert type keyword to sig char
-		typeId = GetTypeId(typeBuf);
-		if (typeId == WTYPE_COUNT || paramIndex + 2 == TOKEN_SIZE)
+	while (!isEndOfParams(&stream)) {
+		stream = readParam(stream, paramIndex, &typeId, paramBuf);
+		if (stream == NULL || paramIndex + 2 == TOKEN_SIZE)
 			return NULL;
-		sigBuf[paramIndex + 1] = g_WombatTypeCodes[typeId];
-		paramIndex++;
-
-		// Check if delimiter was SM_RPAREN - end of params
-		if (CompareTokenType(paramBuf, SM_RPAREN)) {
-			sigBuf[paramIndex + 1] = '\0';
-			return stream;
-		}
-		// Otherwise was SM_COMMA - continue
+		if (typeId != WTYPE_VOID)
+			sigBuf[++paramIndex] = g_WombatTypeCodes[typeId];
 	}
-
-	return NULL;
+	sigBuf[paramIndex + 1] = '\0';
+	return stream;
 }
 
 /*
@@ -2149,7 +2628,8 @@ ParseParamSignature(const char *stream, char *sigBuf)
  * of an expression waits for ever. It also writes a text that is longer than
  * outBuf past its end. Ours takes one of up to TOKEN_SIZE bytes, and
  * EvaluateExpression longer ones. Zeros follow what is copied inline, where
- * the binary leaves the end of an older token.
+ * the binary leaves the end of an older token. Behind a text at the end of the
+ * script the binary reads on for another one.
  */
 const char *
 ScriptTokenizer_ReadToken(const char *stream, char *outBuf)
@@ -2172,7 +2652,10 @@ readToken(const char *stream, char *outBuf, size_t size)
 	int len;
 
 	memset(outBuf, 0, 8);
-	if (stream == NULL || *stream == '\0')
+	if (stream == NULL)
+		return NULL;
+	g_lastToken = stream;
+	if (*stream == '\0')
 		return NULL;
 
 	// T_STR (0x3A): string literal reference - chainable
@@ -2195,7 +2678,7 @@ readToken(const char *stream, char *outBuf, size_t size)
 				return NULL;
 			}
 			strcpy(writePos, str + 1);
-			if (!ScriptTokenizer_MatchToken(stream, T_STR))
+			if (*stream == '\0' || !ScriptTokenizer_MatchToken(stream, T_STR))
 				break;
 			len = strlen(writePos);
 			writePos = writePos + len - 1;
@@ -2244,6 +2727,9 @@ readToken(const char *stream, char *outBuf, size_t size)
  * Coerces the current ResultNode to WTYPE_INT. Int literals (type 6)
  * always pass; handler/func/var nodes pass when their declared type
  * matches; other literals fail.
+ *
+ * FIXED: a value in parentheses goes by the type that it has without them. The
+ * binary takes it for a number.
  */
 static int
 CoerceToInt(ResultNode **chainPtr)
@@ -2349,6 +2835,9 @@ CoerceVarRefToUString(ResultNode **chainPtr)
  * Coerces the current ResultNode to WTYPE_STRING. String literals
  * (type 7) always pass; handler/func/var nodes pass when their
  * declared type matches; int literals and other types fail.
+ *
+ * FIXED: a value in parentheses goes by the type that it has without them. The
+ * binary takes it for a number.
  */
 static int
 CoerceToStr(ResultNode **chainPtr)
@@ -2381,6 +2870,9 @@ CoerceToStr(ResultNode **chainPtr)
  * Coerces the current ResultNode to WTYPE_USTRING. Type-8 unicode
  * literals always pass; handler/func/var nodes pass when their
  * declared type matches; literal types and unknown types fail.
+ *
+ * FIXED: a value in parentheses goes by the type that it has without them. The
+ * binary takes it for a number.
  */
 static int
 CoerceToUStr(ResultNode **chainPtr)
@@ -2413,6 +2905,9 @@ CoerceToUStr(ResultNode **chainPtr)
  * Coerces the current ResultNode to WTYPE_LOC. Handler/func/var
  * nodes pass when their declared type is location; literal types
  * fail.
+ *
+ * FIXED: a value in parentheses goes by the type that it has without them. The
+ * binary takes it for a number.
  */
 static int
 CoerceToLoc(ResultNode **chainPtr)
@@ -2442,6 +2937,9 @@ CoerceToLoc(ResultNode **chainPtr)
  * Coerces the current ResultNode to WTYPE_OBJ. Handler/func/var
  * nodes pass when their declared type is object; literal types
  * fail.
+ *
+ * FIXED: a value in parentheses goes by the type that it has without them. The
+ * binary takes it for a number.
  */
 static int
 CoerceToObj(ResultNode **chainPtr)
@@ -2472,6 +2970,9 @@ CoerceToObj(ResultNode **chainPtr)
  * nodes pass when their declared type is list; literal types fail.
  * Unknown handlers can be specialised to oprlist but not to
  * getObjVar (no list-typed getObjVar variant exists).
+ *
+ * FIXED: a value in parentheses goes by the type that it has without them. The
+ * binary takes it for a number.
  */
 static int
 CoerceToList(ResultNode **chainPtr)
@@ -2501,6 +3002,10 @@ CoerceToList(ResultNode **chainPtr)
  * Accepts any concrete-type ResultNode (1-8). Handler results
  * (type 0) are accepted only when their return type is concrete
  * (not WTYPE_UNKNOWN). Out-of-range types fail.
+ *
+ * FIXED: a value in parentheses goes by the type that it has without them. The
+ * binary takes it for a number, and so does this for a thing, whose number says
+ * which one it is.
  */
 static int
 CoerceToUnknown(ResultNode **chainPtr)
@@ -2516,6 +3021,10 @@ CoerceToUnknown(ResultNode **chainPtr)
 		handler = (const BuiltinHandlerEntry *)(uintptr_t)node->value;
 		if (GetVarType(handler) == WTYPE_UNKNOWN)
 			return 1;
+		if (isInParens(node) && typeOf(node) == WTYPE_OBJ)
+			markOdd();
+		else
+			openParens(node);
 		*chainPtr = (*chainPtr)->next;
 		return 0;
 	}
@@ -2626,11 +3135,208 @@ StoreTypesFromSig_Inner(const char *sig, ResultNode **chainPtr)
  *
  * Coerces the argument chain against funcEntry's signature. Used
  * for script-defined function calls to annotate argument nodes.
+ *
+ * FIXED: an argument of another type, such as a number for a string, becomes an
+ * empty one. The binary passes it as it is, and crashes when the function uses
+ * it. A string for a number is the number of its address, as in the binary.
  */
 void
 StoreTypesFromSig(CFunction *funcEntry, ResultNode *chain)
 {
-	StoreTypesFromSig_Inner(funcEntry->sig, &chain);
+	if (fitValues(funcEntry->sig, &chain) > 0)
+		markOdd(); // HandleFuncReturn drops what is too much.
+}
+
+/*
+ * Custom - isNumber
+ *
+ * Tells whether the interpreter holds a value of this type as a number.
+ */
+static int
+isNumber(int typeId)
+{
+	return typeId == WTYPE_INT || typeId == WTYPE_OBJ;
+}
+
+/*
+ * Custom - isAlike
+ *
+ * Tells whether a value of the one type can stand for one of the other.
+ */
+static int
+isAlike(int typeId, int other)
+{
+	return typeId == other || (isNumber(typeId) && isNumber(other));
+}
+
+/*
+ * Custom - slotSize
+ *
+ * Returns the size of a value of this type on the stack of the interpreter.
+ */
+static int
+slotSize(int typeId)
+{
+	return (g_WombatTypeSizes[typeId] + 3) & ~3;
+}
+
+/*
+ * Custom - emptyValue
+ *
+ * Has node take its value and stand for an empty one of another type, or for
+ * none with WTYPE_VOID.
+ */
+static void
+emptyValue(ResultNode *node, int typeId)
+{
+	ResultNode *value = AllocResultNode();
+
+	*value = *node;
+	value->next = NULL;
+	node->type = 0;
+	node->value = (uintptr_t)&g_emptyValues[typeId];
+	node->extra = (uintptr_t)value;
+}
+
+/*
+ * Custom - fitValues
+ *
+ * Fits the values of chain to the types that sig has behind the first. A number
+ * and an object stand for each other. Any other value in the place of one, or
+ * of a location, is an odd one as long as it has the same size. Where the
+ * interpreter would take it for a pointer, or take more or less than it, an
+ * empty value of the right type stands in its place. The script ends behind the
+ * values where the type of one shows only as it runs, and where a builtin would
+ * write to one. A call without a value is none. Returns 1 when there are more
+ * values than types, and -1 when there are fewer.
+ */
+static int
+fitValues(const char *sig, ResultNode **chain)
+{
+	ResultNode *node, *next, *value;
+	int from, to, isWrong = 0, more = 0;
+
+	sig++;
+	for (node = *chain; node != NULL; node = next) {
+		next = node->next;
+		from = typeOf(node);
+		if (from == WTYPE_VOID) {
+			markOdd();
+			continue;
+		}
+		if (*sig == '\0' || *sig == '|') {
+			more = 1;
+			break;
+		}
+		to = SigCharToTypeId(tolower((unsigned char)*sig));
+		value = node;
+		if (TypeDispatch(*sig, &value) != 0) {
+			if (isupper((unsigned char)*sig) || from == WTYPE_UNKNOWN) {
+				isWrong = 1;
+			} else if (!isAlike(from, to)) {
+				markOdd();
+				if ((!isNumber(to) && to != WTYPE_LOC) || slotSize(from) != slotSize(to))
+					emptyValue(node, to);
+			}
+		}
+		sig++;
+	}
+	if (isWrong)
+		appendEnd(chain);
+	if (more)
+		return 1;
+	return *sig == '\0' || *sig == '|' ? 0 : -1;
+}
+
+/*
+ * Custom - fitCall
+ *
+ * Fits the values of chain to handler. A number that is missing is 0. The
+ * script ends where anything else is missing, and where there is a value too
+ * many, which LookupHandler lets pass behind a call without a value.
+ */
+static void
+fitCall(const BuiltinHandlerEntry *handler, ResultNode **chain)
+{
+	int more = fitValues(handler->typeSig, chain);
+
+	if (more == 0)
+		return;
+	if (more < 0 && lastValue(chain) == NULL && handler->typeSig[1] == 'i') {
+		markOdd();
+		StoreIntLiteral(chain, 0);
+	} else {
+		appendEnd(chain);
+	}
+}
+
+/*
+ * Custom - lastValue
+ *
+ * Returns the link in chain to its last value, or NULL for none.
+ */
+static ResultNode **
+lastValue(ResultNode **chain)
+{
+	ResultNode **last = NULL;
+	int flag;
+
+	for (; *chain != NULL; chain = &(*chain)->next) {
+		if (ResolveResultType(g_ScriptCompiler->script, *chain, &flag) != WTYPE_VOID)
+			last = chain;
+	}
+	return last;
+}
+
+/*
+ * Custom - keepLast
+ *
+ * Drops all values but the last of chain, whose handler takes one, as they are
+ * worked out. The binary leaves them on the stack, and takes one for the place
+ * where the function was called.
+ */
+static void
+keepLast(ResultNode **chain)
+{
+	ResultNode **link = lastValue(chain);
+	const ResultNode *last = link != NULL ? *link : NULL;
+	int typeId, flag;
+
+	while (last != NULL && *chain != last) {
+		openParens(*chain);
+		typeId = ResolveResultType(g_ScriptCompiler->script, *chain, &flag);
+		if (typeId != WTYPE_VOID)
+			markOdd();
+		if (typeId == WTYPE_UNKNOWN) {
+			*chain = (*chain)->next;
+			continue;
+		}
+		if (typeId != WTYPE_VOID)
+			emptyValue(*chain, WTYPE_VOID);
+		chain = &(*chain)->next;
+	}
+}
+
+/*
+ * Custom - takeOthers
+ *
+ * Takes what stands in front of the last value out of chain and returns it, with
+ * its values dropped.
+ */
+static ResultNode *
+takeOthers(ResultNode **chain)
+{
+	ResultNode *others;
+	ResultNode **link;
+
+	keepLast(chain);
+	others = *chain;
+	link = lastValue(chain);
+	if (link == NULL || link == chain)
+		return NULL;
+	*chain = *link;
+	*link = NULL;
+	return others;
 }
 
 /*
@@ -2659,14 +3365,13 @@ char *
 BuildSignature(char *sigBuf, ResultNode *chain)
 {
 	int pos = 1;
-	int flag;
 
 	sigBuf[0] = 'u';
 
 	while (chain != NULL) {
 		if (pos == SIG_SIZE - 1)
 			return NULL;
-		int typeIdx = ResolveResultType(g_ScriptCompiler->script, chain, &flag);
+		int typeIdx = typeOf(chain);
 		sigBuf[pos] = g_WombatTypeCodes[typeIdx];
 		chain = chain->next;
 		pos++;
@@ -2674,6 +3379,32 @@ BuildSignature(char *sigBuf, ResultNode *chain)
 
 	sigBuf[pos] = '\0';
 	return sigBuf;
+}
+
+/*
+ * Custom - findHandler
+ *
+ * Returns the handler name for the values of chain, or NULL. Where none takes a
+ * value in parentheses as what it is, one may take it as a number, as the
+ * binary always does.
+ */
+static const BuiltinHandlerEntry *
+findHandler(const char *name, ResultNode *chain)
+{
+	const BuiltinHandlerEntry *handler;
+	char sigBuf[SIG_SIZE];
+	int i;
+
+	if (BuildSignature(sigBuf, chain) == NULL)
+		return NULL;
+	handler = LookupHandler(name, sigBuf);
+	if (handler != NULL)
+		return handler;
+	for (i = 1; chain != NULL; chain = chain->next, i++) {
+		if (isInParens(chain))
+			sigBuf[i] = g_WombatTypeCodes[WTYPE_INT];
+	}
+	return LookupHandler(name, sigBuf);
 }
 
 /*
@@ -2689,45 +3420,144 @@ StoreHandlerArgNodes(const BuiltinHandlerEntry *handler, ResultNode *nodes)
 }
 
 /*
- * Custom - hasHandlers
+ * Custom - isInLoop
  *
- * Tells whether each node of chain that stands for a handler has one, and each
- * node of its arguments.
+ * Tells whether one of the open blocks is a loop.
  */
 static int
-hasHandlers(const ResultNode *chain)
+isInLoop(const CNodeList *blocks)
 {
-	for (; chain != NULL; chain = chain->next) {
-		if (chain->type > 1) // neither a handler nor a function
-			continue;
-		if ((chain->type == 0 && chain->value == 0) || !hasHandlers((const ResultNode *)chain->extra))
-			return 0;
+	const BuiltinHandlerEntry *handler;
+	int i;
+
+	for (i = 0; i < blocks->count; i++) {
+		handler = (const BuiltinHandlerEntry *)blocks->arr[i];
+		if (handler != NULL && (handler->handler == (uintptr_t)Handler_WHILE || handler->handler == (uintptr_t)Handler_FOR))
+			return 1;
 	}
-	return 1;
+	return 0;
+}
+
+/*
+ * Custom - isInt
+ *
+ * Tells whether the token at stream is a number.
+ */
+static int
+isInt(const char *stream)
+{
+	static const int numbers[] = { T_BYTE, T_WORD, T_DWORD };
+
+	return isNext(stream, numbers, sizeof(numbers) / sizeof(numbers[0]));
 }
 
 /*
  * Custom - readLabel
  *
- * Reads the label of a case, which is one number. Returns what follows it, or
- * NULL for anything else.
+ * Reads the label of a case and returns what follows it. Only the first of
+ * several numbers counts. Anything else counts as -1, and so does the number
+ * that stands for default.
  */
 static const char *
-readLabel(CFuncScope *scope, const char *stream, int *label)
+readLabel(const char *stream, int *label)
 {
+	const int comma = SM_COMMA;
 	char tokenBuf[TOKEN_SIZE];
-	int sign = 1;
 
 	stream = ScriptTokenizer_ReadToken(stream, tokenBuf);
-	if (CompareTokenType(tokenBuf, OP_SUB)) {
-		sign = -1;
-		stream = ScriptTokenizer_ReadToken(stream, tokenBuf);
-	}
-	if (ClassifyStatement(tokenBuf, scope) != STMT_INT_LITERAL)
+	if (stream == NULL)
 		return NULL;
-	*label = sign * GetInlineInt(tokenBuf);
-	ScriptTokenizer_ReadToken(stream, tokenBuf);
-	return CompareTokenType(tokenBuf, SM_COMMA) ? NULL : stream;
+	if (CompareTokenType(tokenBuf, OP_SUB) && isInt(stream)) {
+		stream = ScriptTokenizer_ReadToken(stream, tokenBuf);
+		*label = -GetInlineInt(tokenBuf);
+	} else {
+		*label = GetInlineInt(tokenBuf);
+		if (!isInt(g_lastToken))
+			markOdd();
+	}
+	if (isNext(stream, &comma, 1))
+		markOdd();
+	if (*label == DEFAULT_LABEL) {
+		*label = -1;
+		markOdd();
+	}
+	return stream;
+}
+
+/*
+ * Custom - endPart
+ *
+ * Returns the end of a part of the head of a for loop, whose expression ends in
+ * front of stream. A keyword, where EvaluateExpression ends one, means nothing
+ * there.
+ */
+static const char *
+endPart(CFuncScope *scope, const char *stream)
+{
+	ResultNode *chain = NULL;
+
+	while (stream != NULL && stream == g_lastToken)
+		stream = EvaluateExpression(scope, skipToken(stream), &chain, SM_SEMI);
+	return stream;
+}
+
+/*
+ * Custom - parseStep
+ *
+ * Compiles the step of a for loop, which begins with the token tokenBuf at step
+ * and goes on at stream. Returns what follows its parenthesis, or NULL for one
+ * that counts something else than a variable, as in ++i. Any other step that
+ * begins with neither a variable nor a call does nothing.
+ */
+static const char *
+parseStep(CFuncScope *scope, const char *step, const char *stream, char *tokenBuf)
+{
+	static const int counts[] = { OP_INC, OP_DEC };
+	static const int ends[] = { SM_RPAREN, SM_SEMI };
+	ResultNode *chain = NULL;
+	int stmtType = ClassifyStatement(tokenBuf, scope);
+	int i;
+
+	if (stmtType == STMT_LOCAL_VAR || stmtType == STMT_TRIGGER_VAR)
+		return endPart(scope, ProcessAssignment(scope, stream, tokenBuf));
+	for (i = TK_IF; i <= TK_RETURN; i++) {
+		if (CompareTokenType(tokenBuf, i))
+			stmtType = STMT_UNKNOWN;
+	}
+	if (stmtType == STMT_BUILTIN_CALL || stmtType == STMT_MEMBER_VAR) {
+		stream = EvaluateExpression(scope, step, &chain, -1);
+		if (stream == NULL)
+			return NULL;
+		appendNodes((ResultNode **)&scope->bodyStream, chain);
+		chain = NULL;
+	} else if (isNext(stream, counts, sizeof(counts) / sizeof(counts[0])) || (stmtType == STMT_OPERATOR && !isNext(stream, ends, sizeof(ends) / sizeof(ends[0])))) {
+		return NULL;
+	} else {
+		markOdd();
+	}
+	stream = EvaluateExpression(scope, stream, &chain, SM_SEMI);
+	if (chain != NULL)
+		markOdd();
+	return endPart(scope, stream);
+}
+
+/*
+ * Custom - isShut
+ *
+ * Tells whether this function shuts all depth braces that are open at stream.
+ */
+static int
+isShut(const char *stream, int depth)
+{
+	static const int starts[] = { TK_FUNCTION, TK_TRIGGER };
+
+	for (; *stream != '\0' && !isNext(stream, starts, sizeof(starts) / sizeof(starts[0])); stream = skipToken(stream)) {
+		if (ScriptTokenizer_MatchToken(stream, SM_LBRACE))
+			depth++;
+		else if (ScriptTokenizer_MatchToken(stream, SM_RBRACE) && --depth == 0)
+			return 1;
+	}
+	return 0;
 }
 
 /*
@@ -2741,21 +3571,21 @@ readLabel(CFuncScope *scope, const char *stream, int *label)
  * StoreGotoResult. After the loop, ResolveGotoLabels patches up
  * label references. Returns the cursor past the block.
  *
- * FIXED: returns NULL for what no handler fits: an if on a string, a
- * return in a function that returns a list or a Unicode string, or a
- * getObjVar for a Unicode string. The binary crashes there, or when the
- * script runs.
+ * FIXED: leaves out a builtin that takes no such arguments, as an if on a
+ * string, whose block always runs then. The binary crashes there. So it does at
+ * the return of a list, of a Unicode string or of a value that does not fit the
+ * function. Here such a return ends the script.
  *
- * FIXED: returns NULL for what the binary runs in another way than it is
- * written: a goto without its label, a case whose label is not one number, and
- * a statement that begins with an unknown name or with an operator. A block may
- * stand on its own, where the binary takes its end for that of the function. A
- * parenthesis, a comma or a number that a statement leaves over means nothing,
- * as in the binary.
+ * FIXED: the function ends at a break or a continue outside a loop, and at an
+ * else without an if, where the binary goes on for ever. A block may stand on
+ * its own. The binary takes its end for that of the function, as ours does with
+ * a brace that the function never shuts. A goto to a number ends the
+ * function, where the binary goes on at that address.
  *
  * FIXED: a for loop without a step is a while loop. The binary moves the
  * first statement of its body to the end, as if it were the step, and
- * crashes when the body is empty.
+ * crashes when the body is empty. A call can be the step, which the binary
+ * passes over.
  */
 const char *
 ParseStatementBlock(const char *stream, CFuncScope *scope, int retTypeId)
@@ -2767,11 +3597,11 @@ ParseStatementBlock(const char *stream, CFuncScope *scope, int retTypeId)
 	int stmtType;
 	const BuiltinHandlerEntry *closingHandler;
 	ResultNode *resultChain;
+	ResultNode **last;
 	ResultNode *loop;
-	char sigBuf[SIG_SIZE];
+	const char *step;
 	int typeLoop;
 	const BuiltinHandlerEntry *poppedHandler;
-	char returnSig[4];
 	int subStmtType;
 	CFunction *findResult;
 	int funcIdx;
@@ -2800,10 +3630,12 @@ ParseStatementBlock(const char *stream, CFuncScope *scope, int retTypeId)
 				if (CompareTokenType(tokenBuf, g_TypeTokenIds[typeLoop]))
 					break;
 			}
-			if (typeLoop >= 7)
+			if (typeLoop >= 7) {
+				markOdd();
 				goto loop_restart;
+			}
 
-			stream = ScriptTokenizer_ReadToken(stream, tokenBuf);
+			stream = readName(stream, scope->namedScope.count, tokenBuf);
 
 			if (isMember == 0) {
 				CScript_AddVar(g_ScriptCompiler->script, tokenBuf, typeLoop);
@@ -2835,20 +3667,21 @@ ParseStatementBlock(const char *stream, CFuncScope *scope, int retTypeId)
 						if (CompareTokenType(tokenBuf2, g_TypeTokenIds[typeLoop]))
 							break;
 					}
-					stream = ScriptTokenizer_ReadToken(stream, tokenBuf2);
+					stream = readName(stream, scope->namedScope.count, tokenBuf2);
 					AddVarToScope(scope, typeLoop, tokenBuf2);
-				} else if (subStmtType != STMT_LOCAL_VAR) {
-					// The binary jumps past ProcessAssignment here.
+				} else if (subStmtType != STMT_LOCAL_VAR && subStmtType != STMT_TRIGGER_VAR) {
+					if (!CompareTokenType(tokenBuf2, SM_SEMI))
+						markOdd();
 					goto for_condition;
 				}
 
-				stream = ProcessAssignment(scope, stream, tokenBuf2);
+				stream = endPart(scope, ProcessAssignment(scope, stream, tokenBuf2));
 				if (stream == NULL)
 					goto cleanup;
 
 for_condition:
 				resultChain = NULL;
-				stream = EvaluateExpression(scope, stream, &resultChain, SM_SEMI);
+				stream = endPart(scope, EvaluateExpression(scope, stream, &resultChain, SM_SEMI));
 				if (stream == NULL)
 					goto cleanup;
 
@@ -2859,22 +3692,25 @@ for_condition:
 					resultChain->extra = 0;
 					resultChain->value = 1;
 				}
+				keepLast(&resultChain);
+				fitCall(LookupHandler("TK_WHILE", "vi"), &resultChain);
 
 				if (!StoreHandlerResult((ResultNode **)&scope->bodyStream, LookupHandler("TK_WHILE", "vi"), resultChain))
 					goto cleanup;
 				for (loop = (ResultNode *)(uintptr_t)scope->bodyStream; loop->next != NULL; loop = loop->next)
 					;
 
+				step = stream;
 				stream = ScriptTokenizer_ReadToken(stream, tokenBuf2);
 
-				if (!CompareTokenType(tokenBuf2, SM_RPAREN)) {
-					ClassifyStatement(tokenBuf2, scope);
-					stream = ProcessAssignment(scope, stream, tokenBuf2);
-					if (stream == NULL)
-						goto cleanup;
-				}
+				if (stream != NULL && !CompareTokenType(tokenBuf2, SM_RPAREN))
+					stream = parseStep(scope, step, stream, tokenBuf2);
+				if (stream == NULL)
+					goto cleanup;
 
-				stream = ScriptTokenizer_ReadToken(stream, tokenBuf2);
+				stream = readBrace(stream);
+				if (stream == NULL)
+					goto cleanup;
 
 				// With TK_FOR, the node behind loop goes to the end of the body.
 				if (loop->next != NULL)
@@ -2885,16 +3721,22 @@ for_condition:
 			}
 
 			if (CompareTokenType(tokenBuf, TK_RETURN)) {
-				// build return type signature "v" + typeCode
-				returnSig[0] = 'v';
-				returnSig[1] = g_WombatTypeCodes[retTypeId];
-				returnSig[2] = '\0';
-				closingHandler = LookupHandler(tokenBuf, returnSig);
+				closingHandler = returnOf(retTypeId);
 				goto generic_handler;
 			}
 
+			if (CompareTokenType(tokenBuf, TK_ELSE)) {
+				// It has no if, and the function ends here.
+				markOdd();
+				if (!StoreHandlerResult((ResultNode **)&scope->bodyStream, returnOf(retTypeId), NULL))
+					goto cleanup;
+				stream = readBrace(stream);
+				CNodeList_Push(&handlerStack, 0);
+				goto loop_restart;
+			}
+
 			if (CompareTokenType(tokenBuf, TK_CASE)) {
-				stream = readLabel(scope, stream, &label);
+				stream = readLabel(stream, &label);
 				if (stream == NULL)
 					goto cleanup;
 				resultChain = AllocResultNode();
@@ -2912,7 +3754,7 @@ for_condition:
 				resultChain->extra = 0;
 				resultChain->next = NULL;
 				resultChain->type = 6;
-				resultChain->value = 0xFFFFFD66;
+				resultChain->value = (uint32_t)DEFAULT_LABEL;
 				if (!StoreHandlerResult((ResultNode **)&scope->bodyStream, LookupHandler("TK_CASE", "v"), resultChain))
 					goto cleanup;
 				goto loop_restart;
@@ -2963,11 +3805,46 @@ generic_handler:
 			if (stream == NULL)
 				goto cleanup;
 
-			if (closingHandler == NULL && BuildSignature(sigBuf, resultChain) != NULL)
-				closingHandler = LookupHandler(tokenBuf, sigBuf);
-			if (closingHandler == NULL)
-				goto cleanup;
-			StoreHandlerArgNodes(closingHandler, resultChain);
+			if (closingHandler == NULL) {
+				closingHandler = findHandler(tokenBuf, resultChain);
+				if (closingHandler == NULL) {
+					// No builtin takes these arguments.
+					markOdd();
+					if (CompareTokenType(tokenBuf, TK_IF) || CompareTokenType(tokenBuf, TK_WHILE) || CompareTokenType(tokenBuf, TK_SWITCH))
+						g_lateBraces++;
+					goto loop_restart;
+				}
+				if (CompareTokenType(tokenBuf, TK_GOTO)) {
+					// It has no label, and the function ends here.
+					markOdd();
+					appendNodes((ResultNode **)&scope->bodyStream, resultChain);
+					if (!StoreHandlerResult((ResultNode **)&scope->bodyStream, returnOf(retTypeId), NULL))
+						goto cleanup;
+					goto loop_restart;
+				}
+				if (CompareTokenType(tokenBuf, TK_CONTINUE) && !isInLoop(&handlerStack)) {
+					markOdd();
+					closingHandler = LookupHandler("TK_BREAK", "v");
+				}
+				fitCall(closingHandler, &resultChain);
+			} else if (CompareTokenType(tokenBuf, TK_RETURN)) {
+				last = lastValue(&resultChain);
+				if (last != NULL && retTypeId != WTYPE_VOID) {
+					if (last != &resultChain)
+						markOdd();
+					fitValues(closingHandler->typeSig, last);
+				} else {
+					// In a function without a value, a call behind the return
+					// is lost, and a value ends the script.
+					if (last != NULL || retTypeId != WTYPE_VOID)
+						appendNodes((ResultNode **)&scope->bodyStream, resultChain);
+					if (last != NULL)
+						appendEnd((ResultNode **)&scope->bodyStream);
+					else if (resultChain != NULL || retTypeId != WTYPE_VOID)
+						markOdd();
+					resultChain = NULL;
+				}
+			}
 
 			if (stream != NULL) {
 				if (!StoreHandlerResult((ResultNode **)&scope->bodyStream, closingHandler, resultChain))
@@ -2976,7 +3853,9 @@ generic_handler:
 
 			if (closingHandler->handler == (uintptr_t)Handler_WHILE || closingHandler->handler == (uintptr_t)Handler_IF ||
 			        closingHandler->handler == (uintptr_t)Handler_ELSE || closingHandler->handler == (uintptr_t)Handler_CASE) {
-				stream = ScriptTokenizer_ReadToken(stream, tokenBuf2);
+				stream = readBrace(stream);
+				if (stream == NULL)
+					goto cleanup;
 				CNodeList_Push(&handlerStack, (uintptr_t)closingHandler);
 			}
 			goto loop_restart;
@@ -3013,11 +3892,16 @@ generic_handler:
 			goto loop_restart;
 
 		default:
-			// A block of its own has no node that ends it.
-			if (CompareTokenType(tokenBuf, SM_LBRACE))
-				CNodeList_Push(&handlerStack, 0);
-			else if (!CompareTokenType(tokenBuf, SM_LPAREN) && !CompareTokenType(tokenBuf, SM_RPAREN) && !CompareTokenType(tokenBuf, SM_COMMA))
-				goto cleanup;
+			if (CompareTokenType(tokenBuf, SM_LBRACE)) {
+				if (g_lateBraces > 0)
+					g_lateBraces--;
+				else if (isShut(stream, handlerStack.count + 1))
+					CNodeList_Push(&handlerStack, 0); // A block of its own has no node that ends it.
+				else
+					markOdd();
+			} else if (!CompareTokenType(tokenBuf, SM_LPAREN) && !CompareTokenType(tokenBuf, SM_RPAREN) && !CompareTokenType(tokenBuf, SM_COMMA)) {
+				markOdd();
+			}
 			goto loop_restart;
 		}
 
@@ -3026,24 +3910,17 @@ loop_restart:
 		continue;
 	}
 
-	if (!ResolveGotoLabels((ResultNode *)(uintptr_t)scope->bodyStream) || !hasHandlers((ResultNode *)(uintptr_t)scope->bodyStream))
+	if (stream == NULL || !ResolveGotoLabels((ResultNode *)(uintptr_t)scope->bodyStream))
 		goto cleanup;
 
 	// Return type handler scan
 	{
 		int ifDepth = 0;
-		char epilogSig[4];
 		const BuiltinHandlerEntry *returnHandler;
 		ResultNode *node;
 		BuiltinHandlerEntry *nodeHandler;
 
-		epilogSig[0] = 'v';
-		epilogSig[1] = g_WombatTypeCodes[retTypeId];
-		epilogSig[2] = '\0';
-		returnHandler = LookupHandler("TK_RETURN", epilogSig);
-		if (returnHandler == NULL)
-			goto cleanup;
-
+		returnHandler = returnOf(retTypeId);
 		node = (ResultNode *)(uintptr_t)scope->bodyStream;
 		while (node != NULL) {
 			if (node->type != 0) {
@@ -3071,6 +3948,25 @@ cleanup:
 }
 
 /*
+ * Custom - evaluatePart
+ *
+ * EvaluateExpression for an expression within another. Returns NULL for one
+ * that lies too deep for the stack.
+ */
+static const char *
+evaluatePart(CFuncScope *scope, const char *stream, ResultNode **chain, int endToken)
+{
+	static int depth;
+
+	if (depth == 500)
+		return NULL;
+	depth++;
+	stream = EvaluateExpression(scope, stream, chain, endToken);
+	depth--;
+	return stream;
+}
+
+/*
  * 0x00429F46 - EvaluateExpression
  *
  * Compile-time expression evaluator. Reads tokens up to endToken,
@@ -3083,19 +3979,21 @@ cleanup:
  *
  * FIXED: on a binary operator the binary detaches the last node by
  * reading (*chain)->next without testing *chain, so an operator with
- * no left-hand operand faults. It also takes the value in front of a comma
- * for that operand. Here a minus sign without one takes its value from 0, and
- * any other such operator gives NULL.
+ * no left-hand operand faults. Here a minus sign without one takes its
+ * value from 0. Any other such operator is passed over, or takes the value
+ * in front of the comma as in the binary.
  *
  * FIXED: the binary passes LookupHandler's result straight into
  * StoreHandlerArgNodes at 0x0042A505 with no NULL test, so an operator
- * whose handler is missing from the table faults inside it. Here the
- * expression is abandoned and the caller reports a parse failure. So it
- * is for an unknown name, which the binary passes over.
+ * whose handler is missing from the table faults inside it. Here the script
+ * ends there when it runs, and at a call that no builtin takes. Of several
+ * values in parentheses the last counts, where the binary leaves the others
+ * on the stack.
  */
 const char *
 EvaluateExpression(CFuncScope *scope, const char *stream, ResultNode **chain, int endToken)
 {
+	static const int ends[] = { SM_SEMI, SM_COMMA, SM_RPAREN, SM_RBRACKET };
 	char tokenBuf[2048]; // var_91ch
 	int stmtType; // var_92ch
 	int typeIdx; // var_928h
@@ -3107,17 +4005,23 @@ EvaluateExpression(CFuncScope *scope, const char *stream, ResultNode **chain, in
 	ResultNode *tmpNode; // var_110h
 	CFunction *findResult; // var_10ch
 	const BuiltinHandlerEntry *handler; // var_108h
-	char sigBuf[SIG_SIZE]; // var_104h
 	ResultNode *tmpPrev; // var_4h
+	const char *right; // what the operator has behind it
 	int isFirst = 1; // whether a value begins at tokenBuf
+	int isValue; // whether tokenBuf is one
+	int isName;
+	int isKeyword; // such as if or return
 
 	stream = readToken(stream, tokenBuf, sizeof(tokenBuf));
 
 	if (CompareTokenType(tokenBuf, SM_SEMI))
 		return stream;
 
-	if (endToken == SM_RPAREN)
+	if (endToken == SM_RPAREN) {
+		if (!CompareTokenType(tokenBuf, SM_LPAREN))
+			markOdd();
 		stream = readToken(stream, tokenBuf, sizeof(tokenBuf));
+	}
 
 	for (;;) {
 		if (stream == NULL)
@@ -3130,6 +4034,8 @@ EvaluateExpression(CFuncScope *scope, const char *stream, ResultNode **chain, in
 			break;
 
 		stmtType = ClassifyStatement(tokenBuf, scope);
+		isName = ScriptTokenizer_MatchToken(g_lastToken, T_ID);
+		isValue = 1;
 
 		switch (stmtType - 1) {
 		case 0: // stmtType=1 (STMT_LOCAL_VAR) → type=2 node
@@ -3153,18 +4059,31 @@ EvaluateExpression(CFuncScope *scope, const char *stream, ResultNode **chain, in
 			break;
 
 		case 5: // stmtType=6 (STMT_BUILTIN_CALL)
+			isKeyword = !isName && !CompareTokenType(tokenBuf, SM_RBRACE);
+			if (isKeyword && endToken == SM_SEMI) {
+				markOdd();
+				return g_lastToken; // the next statement, as if a semicolon stood in front
+			}
+
 			tmpNode = NULL;
-			stream = EvaluateExpression(scope, stream, &tmpNode, SM_RPAREN);
+			stream = evaluatePart(scope, stream, &tmpNode, SM_RPAREN);
 			if (stream == NULL)
 				return NULL;
 
-			if (BuildSignature(sigBuf, tmpNode) == NULL)
-				return NULL;
-			handler = LookupHandler(tokenBuf, sigBuf);
+			if (isKeyword) {
+				markOdd();
+				StoreHandlerResult(chain, CompareTokenType(tokenBuf, TK_RETURN) ? &g_returnInside : &g_keywordInside, NULL);
+				break;
+			}
+			handler = findHandler(tokenBuf, tmpNode);
+			if (handler == NULL && isName) {
+				appendEnd(chain);
+				break;
+			}
 			if (handler == NULL)
 				return NULL;
 
-			StoreHandlerArgNodes(handler, tmpNode);
+			fitCall(handler, &tmpNode);
 			if (stream != NULL) {
 				if (!StoreHandlerResult(chain, handler, tmpNode))
 					return NULL;
@@ -3173,7 +4092,7 @@ EvaluateExpression(CFuncScope *scope, const char *stream, ResultNode **chain, in
 
 		case 6: // stmtType=7 (STMT_MEMBER_VAR / script func call)
 			tmpNode = NULL;
-			stream = EvaluateExpression(scope, stream, &tmpNode, SM_RPAREN);
+			stream = evaluatePart(scope, stream, &tmpNode, SM_RPAREN);
 			if (stream == NULL)
 				return NULL;
 
@@ -3191,12 +4110,12 @@ EvaluateExpression(CFuncScope *scope, const char *stream, ResultNode **chain, in
 
 			if (CompareTokenType(tokenBuf, OP_NOT)) {
 				tmpNode = NULL;
-				stream = EvaluateExpression(scope, stream, &tmpNode, -1);
+				stream = evaluatePart(scope, stream, &tmpNode, -1);
 				if (stream == NULL)
 					return NULL;
 
 				handler = LookupHandler("oprnot", "ii");
-				StoreHandlerArgNodes(handler, tmpNode);
+				fitCall(handler, &tmpNode);
 				if (stream != NULL) {
 					if (!StoreHandlerResult(chain, LookupHandler("oprnot", "ii"), tmpNode))
 						return NULL;
@@ -3214,12 +4133,18 @@ EvaluateExpression(CFuncScope *scope, const char *stream, ResultNode **chain, in
 					stream--;
 
 				tmpNode = NULL;
-				stream = EvaluateExpression(scope, stream, &tmpNode, SM_RPAREN);
+				stream = evaluatePart(scope, stream, &tmpNode, SM_RPAREN);
 				if (stream == NULL)
 					return NULL;
 
+				keepLast(&tmpNode);
+				if (tmpNode == NULL || tmpNode->next != NULL)
+					markOdd();
+				if (lastValue(&tmpNode) == NULL)
+					StoreIntLiteral(&tmpNode, 0);
+
 				handler = LookupHandler("oprnull", "ii");
-				StoreHandlerArgNodes(handler, tmpNode);
+				StoreHandlerArgNodes(handler, *lastValue(&tmpNode));
 				if (stream != NULL) {
 					if (!StoreHandlerResult(chain, handler, tmpNode))
 						return NULL;
@@ -3227,10 +4152,14 @@ EvaluateExpression(CFuncScope *scope, const char *stream, ResultNode **chain, in
 				break;
 			}
 
-			if (isFirst) {
-				if (!CompareTokenType(tokenBuf, OP_SUB))
-					return NULL;
+			if (isFirst && CompareTokenType(tokenBuf, OP_SUB)) {
 				StoreIntLiteral(chain, 0);
+			} else if (isFirst) {
+				markOdd(); // It takes the value in front of the comma, if any.
+				if (*chain == NULL) {
+					stream = readToken(stream, tokenBuf, sizeof(tokenBuf));
+					continue;
+				}
 			}
 
 			// Binary operator - detach last node
@@ -3251,7 +4180,8 @@ EvaluateExpression(CFuncScope *scope, const char *stream, ResultNode **chain, in
 				}
 			}
 
-			stream = EvaluateExpression(scope, stream, &tmpNode, prevEndToken);
+			right = stream;
+			stream = evaluatePart(scope, stream, &tmpNode, prevEndToken);
 			if (stream == NULL)
 				return NULL;
 
@@ -3267,25 +4197,26 @@ EvaluateExpression(CFuncScope *scope, const char *stream, ResultNode **chain, in
 			typeIdx = ResolveResultType(g_ScriptCompiler->script, tmpNode, &rtFlag);
 			USED(typeIdx);
 
-			if (BuildSignature(sigBuf, tmpNode) == NULL)
-				return NULL;
-			binOpHandler = LookupHandler(g_OperatorTable[oprIndex].name, sigBuf);
+			binOpHandler = findHandler(g_OperatorTable[oprIndex].name, tmpNode);
 
-			if (binOpHandler == NULL)
-				return NULL;
+			if (binOpHandler == NULL) {
+				appendEnd(chain);
+				if (isNext(right, ends, sizeof(ends) / sizeof(ends[0])))
+					stream = right;
+				break;
+			}
 
-			StoreHandlerArgNodes(binOpHandler, tmpNode);
+			fitCall(binOpHandler, &tmpNode);
 			if (!StoreHandlerResult(chain, binOpHandler, tmpNode))
 				return NULL;
 			break;
 
 		default:
-			// Ours: a type in front of a value and one comma more mean nothing.
-			if (endToken == -1 || (GetTypeId(tokenBuf) == WTYPE_COUNT && !CompareTokenType(tokenBuf, SM_COMMA)))
-				return NULL;
-			stream = readToken(stream, tokenBuf, sizeof(tokenBuf));
-			isFirst = 1;
-			continue;
+			// A type in front of a value and one comma more mean nothing.
+			if (GetTypeId(tokenBuf) == WTYPE_COUNT && !CompareTokenType(tokenBuf, SM_COMMA))
+				markOdd();
+			isValue = 0;
+			break;
 		}
 
 		if (endToken == -1)
@@ -3295,9 +4226,12 @@ EvaluateExpression(CFuncScope *scope, const char *stream, ResultNode **chain, in
 		if (stream == NULL)
 			break;
 
-		isFirst = CompareTokenType(tokenBuf, SM_COMMA);
-		if (isFirst)
+		if (isValue)
+			isFirst = 0;
+		if (CompareTokenType(tokenBuf, SM_COMMA)) {
+			isFirst = 1;
 			stream = readToken(stream, tokenBuf, sizeof(tokenBuf));
+		}
 	}
 
 	if (CompareTokenType(tokenBuf, endToken))
@@ -3419,16 +4353,18 @@ ClassifyStatement(const char *tokenBuf, CFuncScope *scope)
  * fall through to a clearlist/append sequence when the RHS is not
  * itself a list.
  *
- * FIXED: in the step of a for loop the binary takes any name for a
- * variable, and reads the type of an uninitialized pointer when nobody
- * declared it. Ours skips such an assignment. It also returns NULL for one
- * without a value, where the binary crashes.
+ * FIXED: ends the script at an assignment without a value, where the binary
+ * crashes. Of several values for one variable the last counts, where the binary
+ * leaves the others on the stack. As in the binary, a value of a type that the
+ * variable cannot take changes nothing, and any token behind the variable
+ * stands for the equals sign, as == in human.m and - in statue_spikes_one.m.
  */
 const char *
 ProcessAssignment(CFuncScope *scope, const char *stream, char *varTokenBuf)
 {
 	char tokenBuf[128];
 	ResultNode *lhsChain;
+	ResultNode *others = NULL;
 	void *varPtr;
 	const BuiltinHandlerEntry *handler;
 	int stmtType;
@@ -3454,13 +4390,14 @@ do_assign:
 	} else if (stmtType == 2) {
 		varPtr = ResolveVarValue(scope, varTokenBuf);
 		StoreTVarRef(&lhsChain, (uintptr_t)varPtr);
+	} else {
+		return NULL;
 	}
 
 	if (CompareTokenType(tokenBuf, 0x1b)) {
 		handler = LookupHandler("oprinc", "vI");
+		fitCall(handler, &lhsChain);
 		if (!StoreHandlerResult((ResultNode **)&scope->bodyStream, handler, lhsChain))
-			return NULL;
-		if (StoreHandlerArgNodes(handler, lhsChain) != 0)
 			return NULL;
 		stream = ScriptTokenizer_ReadToken(stream, varTokenBuf);
 		return stream;
@@ -3468,35 +4405,41 @@ do_assign:
 
 	if (CompareTokenType(tokenBuf, 0x1c)) {
 		handler = LookupHandler("oprdec", "vI");
+		fitCall(handler, &lhsChain);
 		if (!StoreHandlerResult((ResultNode **)&scope->bodyStream, handler, lhsChain))
-			return NULL;
-		if (StoreHandlerArgNodes(handler, lhsChain) != 0)
 			return NULL;
 		stream = ScriptTokenizer_ReadToken(stream, varTokenBuf);
 		return stream;
 	}
 
+	if (!CompareTokenType(tokenBuf, OP_ASSIGN) && !CompareTokenType(tokenBuf, OP_ISEQ))
+		markOdd();
+
 	stream = EvaluateExpression(scope, stream, &lhsChain, SM_SEMI);
 	if (stream == NULL)
 		return NULL;
 
+	handler = NULL;
 	if (stream == NULL || varPtr == NULL)
 		goto done;
-	if (lhsChain->next == NULL)
-		return NULL;
 	rhsType = ((CNamedScopeEntry *)varPtr)->typeId;
 	if ((unsigned int)rhsType > 5)
 		goto done;
+	if (lhsChain->next == NULL) {
+		appendEnd((ResultNode **)&scope->bodyStream);
+		return stream;
+	}
+	if (rhsType != WTYPE_LOC && rhsType != WTYPE_LIST && typeOf(lhsChain->next) != WTYPE_VOID)
+		others = takeOthers(&lhsChain->next);
 
 	switch (rhsType) {
 	case 0: // INT
-		rhsType = ResolveResultType(g_ScriptCompiler->script, lhsChain->next, &outFlag);
-		if (rhsType == 0 || rhsType == 7) {
+		rhsType = typeOf(lhsChain->next);
+		if (isNumber(rhsType) || rhsType == 7 || (rhsType != 1 && isInParens(lhsChain->next))) {
 			handler = LookupHandler("assignint", "vIi");
 			if (!StoreHandlerResult((ResultNode **)&scope->bodyStream, handler, lhsChain))
 				return NULL;
-			if (StoreHandlerArgNodes(handler, lhsChain) != 0)
-				return NULL;
+			fitValues(handler->typeSig, &lhsChain);
 		} else if (rhsType == 1) {
 			handler = LookupHandler("assignintstr", "vIs");
 			if (!StoreHandlerResult((ResultNode **)&scope->bodyStream, handler, lhsChain))
@@ -3507,42 +4450,40 @@ do_assign:
 		goto done;
 
 	case 1: // STRING
-		rhsType = ResolveResultType(g_ScriptCompiler->script, lhsChain->next, &outFlag);
+		rhsType = typeOf(lhsChain->next);
 		if (rhsType == 1 || rhsType == 7) {
 			handler = LookupHandler("assignstr", "vSs");
 			if (!StoreHandlerResult((ResultNode **)&scope->bodyStream, handler, lhsChain))
 				return NULL;
 			if (StoreHandlerArgNodes(handler, lhsChain) != 0)
 				return NULL;
-		} else if (rhsType == 0) {
+		} else if (rhsType == 0 || isInParens(lhsChain->next)) {
 			handler = LookupHandler("assignstrint", "vSi");
 			if (!StoreHandlerResult((ResultNode **)&scope->bodyStream, handler, lhsChain))
 				return NULL;
-			if (StoreHandlerArgNodes(handler, lhsChain) != 0)
-				return NULL;
+			fitCall(handler, &lhsChain);
 		}
 		goto done;
 
 	case 2: // USTRING
-		rhsType = ResolveResultType(g_ScriptCompiler->script, lhsChain->next, &outFlag);
+		rhsType = typeOf(lhsChain->next);
 		if (rhsType == 2 || rhsType == 7) {
 			handler = LookupHandler("assignust", "vQq");
 			if (!StoreHandlerResult((ResultNode **)&scope->bodyStream, handler, lhsChain))
 				return NULL;
 			if (StoreHandlerArgNodes(handler, lhsChain) != 0)
 				return NULL;
-		} else if (rhsType == 0) {
+		} else if (rhsType == 0 || isInParens(lhsChain->next)) {
 			handler = LookupHandler("assignustint", "vQi");
 			if (!StoreHandlerResult((ResultNode **)&scope->bodyStream, handler, lhsChain))
 				return NULL;
-			if (StoreHandlerArgNodes(handler, lhsChain) != 0)
-				return NULL;
+			fitCall(handler, &lhsChain);
 		}
 		goto done;
 
 	case 3: // LOC
 		if (lhsChain->next->next == NULL) {
-			rhsType = ResolveResultType(g_ScriptCompiler->script, lhsChain->next, &outFlag);
+			rhsType = typeOf(lhsChain->next);
 			if (rhsType == 3 || rhsType == 7) {
 				handler = LookupHandler("assignloc", "vCc");
 				if (!StoreHandlerResult((ResultNode **)&scope->bodyStream, handler, lhsChain))
@@ -3556,7 +4497,7 @@ do_assign:
 			goto list_case;
 		if (lhsChain->next->next->next->next != NULL)
 			goto list_case;
-		// exactly 3 components - check all are INT
+		// exactly 3 components - check all are INT, as anything in parentheses is
 		rhsType = ResolveResultType(g_ScriptCompiler->script, lhsChain->next, &outFlag);
 		if (rhsType != 0)
 			goto list_case;
@@ -3570,25 +4511,23 @@ do_assign:
 		handler = LookupHandler("assignlocint", "vCiii");
 		if (!StoreHandlerResult((ResultNode **)&scope->bodyStream, handler, lhsChain))
 			return NULL;
-		if (StoreHandlerArgNodes(handler, lhsChain) != 0)
-			return NULL;
+		fitCall(handler, &lhsChain);
 		goto done;
 
 	case 4: // OBJ
-		rhsType = ResolveResultType(g_ScriptCompiler->script, lhsChain->next, &outFlag);
-		if (rhsType == 4 || rhsType == 7) {
+		rhsType = typeOf(lhsChain->next);
+		if (isNumber(rhsType) || rhsType == 7) {
 			handler = LookupHandler("assignobj", "vOo");
 			if (!StoreHandlerResult((ResultNode **)&scope->bodyStream, handler, lhsChain))
 				return NULL;
-			if (StoreHandlerArgNodes(handler, lhsChain) != 0)
-				return NULL;
+			fitValues(handler->typeSig, &lhsChain);
 		}
 		goto done;
 
 	case 5: // LIST
 list_case:
 		if (lhsChain->next->next == NULL) {
-			rhsType = ResolveResultType(g_ScriptCompiler->script, lhsChain->next, &outFlag);
+			rhsType = typeOf(lhsChain->next);
 			if (rhsType == 5) {
 				handler = LookupHandler("assignlist", "vll");
 				if (!StoreHandlerResult((ResultNode **)&scope->bodyStream, handler, lhsChain))
@@ -3607,8 +4546,7 @@ list_case:
 		handler = LookupHandler("clearlist", "vl");
 		if (!StoreHandlerResult((ResultNode **)&scope->bodyStream, handler, lhsCopy))
 			return NULL;
-		if (StoreHandlerArgNodes(handler, lhsCopy) != 0)
-			return NULL;
+		fitCall(handler, &lhsCopy);
 		// append loop
 		handler = LookupHandler("append", "vlu");
 		for (;;) {
@@ -3626,18 +4564,22 @@ list_case:
 			lhsCopy->next->next = NULL;
 			if (!StoreHandlerResult((ResultNode **)&scope->bodyStream, handler, lhsCopy))
 				return NULL;
-			if (StoreHandlerArgNodes(handler, lhsCopy) != 0)
-				return NULL;
+			fitCall(handler, &lhsCopy);
 		}
 		// final element: store lhsChain directly
 		if (!StoreHandlerResult((ResultNode **)&scope->bodyStream, handler, lhsChain))
 			return NULL;
-		if (StoreHandlerArgNodes(handler, lhsChain) != 0)
-			return NULL;
+		fitCall(handler, &lhsChain);
 		goto done;
 	}
 
 done:
+	if (handler == NULL)
+		markOdd(); // The variable cannot take the value.
+	if (others != NULL) {
+		appendNodes(&others, lhsChain->next);
+		lhsChain->next = others;
+	}
 	return stream;
 }
 

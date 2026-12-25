@@ -1061,6 +1061,9 @@ advance:
  * pushes default values for any parameters the caller did not
  * supply, saves the current stream onto the scope, and jumps to the
  * function's bytecode entry point.
+ *
+ * FIXED: takes the arguments off the scope that the function has no parameter
+ * for. In the binary they stand for its first variables.
  */
 void
 HandleFuncReturn(CExecThread *thread, int savedUsedBytes, int expectedSize)
@@ -1068,6 +1071,8 @@ HandleFuncReturn(CExecThread *thread, int savedUsedBytes, int expectedSize)
 	CScript *script;
 	int funcIndex;
 	CFuncScope *funcScope;
+	int params;
+	int size;
 
 	CNodeList_Push(&thread->hstack, (uint32_t)savedUsedBytes);
 
@@ -1078,6 +1083,15 @@ HandleFuncReturn(CExecThread *thread, int savedUsedBytes, int expectedSize)
 	if (funcScope == NULL) {
 		ThreadList_FinishThread(&g_activeThreadList, thread, 0);
 		return;
+	}
+
+	// The locals begin where the parameters end.
+	params = strlen(((CFunction *)script->funcList.array)[funcIndex].sig) - 1;
+	size = params < funcScope->namedScope.count ? ((CNamedScopeEntry *)funcScope->namedScope.entries)[params].offset : funcScope->namedScope.totalSize;
+	if (expectedSize > size) {
+		CScope_SetUsedBytes(&thread->scope, savedUsedBytes + size);
+		thread->rstack.arr[thread->rstack.count - 1] = size;
+		expectedSize = size;
 	}
 
 	// Initialize defaults for unprovided parameters
