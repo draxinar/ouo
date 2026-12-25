@@ -69,7 +69,7 @@ void CScriptInstance_Constructor(ScriptAttachNode *inst, CScript *scriptClass); 
 void CScriptInstance_Clear(ScriptAttachNode *node); // 0x00424818
 void ScriptAttachNode_UnlinkFromGlobal(ScriptAttachNode *node); // 0x00424A68
 void CScriptInstance_AttachToEntity(ScriptAttachNode *inst, CItem *entity); // 0x00424AFD
-void WomScr_LoadFromLine(uint32_t serial, const char *val); // 0x004CC33B
+int WomScr_LoadFromLine(uint32_t serial, const char *val); // 0x004CC33B
 CTagListManager *TagListManager_New(void); // 0x004CDA50
 int CWombatManager_GetScriptsForObj(CItem *entity, CVector *scriptVec, CVector *trigVec, int eventType); // 0x004CDBFF
 TagNode *CEntity_SetObjVar(CItem *entity, const char *name, int type, uintptr_t value); // 0x004CDEEA

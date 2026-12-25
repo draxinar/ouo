@@ -1194,12 +1194,54 @@ ScriptStringDB_InitWrapper(void)
 }
 
 /*
+ * Custom - isWholeScript
+ *
+ * Tells whether the size bytes at bytecode are a whole script, which closes each
+ * brace that it opens, and whether sdb.txt has all of its strings.
+ */
+static int
+isWholeScript(const char *bytecode, long size)
+{
+	const char *p = bytecode, *end = bytecode + size;
+	uint16_t string;
+	int depth = 0;
+
+	while (p < end) {
+		if (ScriptTokenizer_MatchToken(p, T_STR) || ScriptTokenizer_MatchToken(p, T_ID)) {
+			if (end - p < 4)
+				return 0;
+			memcpy(&string, p + 2, sizeof(string));
+			if (string >= CVector_GetCount16((CVector *)&g_ScriptStringDB))
+				return 0;
+			p += 4;
+		} else if (ScriptTokenizer_MatchToken(p, T_BYTE)) {
+			p += 3;
+		} else if (ScriptTokenizer_MatchToken(p, T_WORD)) {
+			p += 4;
+		} else if (ScriptTokenizer_MatchToken(p, T_DWORD)) {
+			p += 6;
+		} else {
+			if (ScriptTokenizer_MatchToken(p, SM_LBRACE))
+				depth++;
+			else if (ScriptTokenizer_MatchToken(p, SM_RBRACE) && --depth < 0)
+				return 0;
+			p += 2;
+		}
+	}
+	return p == end && depth == 0;
+}
+
+/*
  * 0x004261BB - CScriptManager::LoadScript
  *
  * Reads "<name>.m" from the script directory, parses it via
  * ParseScriptOuter, and registers the result with the manager. On
  * the first load it also primes the SDB by reading sdb.txt.
  * Returns NULL on read or parse failure.
+ *
+ * FIXED: returns NULL for a script that is cut short, or newer than sdb.txt,
+ * and logs its name. The binary goes round for ever at the end of the one, and
+ * reads past the end of the string table for the other.
  */
 CScript *
 CScriptManager_LoadScript(CScriptManager *mgr, const char *name)
@@ -1235,7 +1277,14 @@ CScriptManager_LoadScript(CScriptManager *mgr, const char *name)
 	bytecode[fileSize] = '\0';
 	fclose_ServerSide(fp);
 
-	script = ParseScriptOuter(bytecode, name);
+	if (isWholeScript(bytecode, fileSize)) {
+		script = ParseScriptOuter(bytecode, name);
+	} else {
+		char msg[128];
+		snprintf(msg, sizeof(msg), "scripts/%s.m is damaged, or newer than scripts/sdb.txt", name);
+		EventLogger_Log(&g_EventLogger, 0, 0, 0, "", "script", "error", msg);
+		script = NULL;
+	}
 
 	OperatorDelete(bytecode);
 

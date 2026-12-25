@@ -825,12 +825,32 @@ staticsSize(void)
 }
 
 /*
+ * Custom - hasFile
+ *
+ * Reports whether .rundir has a file of that name.
+ */
+static int
+hasFile(const char *name)
+{
+	char path[256];
+	FILE *fp;
+
+	snprintf(path, sizeof(path), "../.rundir/%s", name);
+	fp = fopen_ServerSide(path, "rb");
+	if (fp == NULL)
+		return 0;
+	fclose_ServerSide(fp);
+	return 1;
+}
+
+/*
  * Custom - CheckGameFiles
  *
  * Ends the server when a file that every start reads is missing or empty, or
  * when one of the map is cut short. Some loaders crash on such a file. Others
  * leave their part of the world empty, and the server would drop what stands
- * there and save the rest.
+ * there and save the rest. LoadGumpDimTable makes a missing artdim.dat from the
+ * art.
  */
 void
 CheckGameFiles(void)
@@ -843,10 +863,10 @@ CheckGameFiles(void)
 		"hues.mul",
 		"time.mul",
 		"animdata.mul",
-		"tiledata.mul",
 		"multi.txt",
 		"classifier/start.cls",
 		"scripts/sdb.txt",
+		"scripts/human.m",
 		"restypes.mul",
 		"itemres.mul",
 		"convo/define.lst",
@@ -855,13 +875,14 @@ CheckGameFiles(void)
 		"bank/defines",
 		"bank/templatestable.dat",
 		"loginscr.txt",
-		"artdim.dat",
 	};
 	static const char *const own[] = {
 		"server.txt",
 		"regions.txt",
 		"resregions.txt",
 	};
+	const long tiles = LAND_TILE_COUNT * 26L + ITEM_TILE_COUNT * 37L;
+	const long groups = (LAND_TILE_COUNT + ITEM_TILE_COUNT) / 32;
 	const long blocks = g_SpatialGrid.totalBlocks;
 	char path[256];
 	size_t i;
@@ -870,6 +891,9 @@ CheckGameFiles(void)
 		snprintf(path, sizeof(path), "../.rundir/%s", files[i]);
 		checkFile(path, 1);
 	}
+	if (hasFile("artdim.dat") || !hasFile("artidx.mul") || !hasFile("art.mul"))
+		checkFile("../.rundir/artdim.dat", sizeof(g_GumpDimTable));
+	checkFile("../.rundir/tiledata.mul", tiles + groups * 4);
 	checkFile(GLOBAL_file_map0_mul, blocks * (4 + 64 * 3)); // a header and 64 cells
 	checkFile(GLOBAL_file_staidx0_mul, blocks * 12);
 	checkFile(GLOBAL_file_statics0_mul, staticsSize());

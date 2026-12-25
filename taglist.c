@@ -244,9 +244,10 @@ static CTagListManager *g_tagListMgrFreeList;
  * Parses "scriptName numVars [typeName varName value]..." from a
  * wom_scr= line, attaches the script to the entity, and writes each
  * parsed variable value into the instance's member scope at the
- * varName's offset in the script class's namedScope.
+ * varName's offset in the script class's namedScope. Returns whether the
+ * entity has the script.
  */
-void
+int
 WomScr_LoadFromLine(uint32_t serial, const char *val)
 {
 	char scriptName[128];
@@ -264,9 +265,9 @@ WomScr_LoadFromLine(uint32_t serial, const char *val)
 
 	numVars = 0;
 	if (sscanf(val, "%127s %d", scriptName, &numVars) < 1)
-		return;
+		return 0;
 	if (scriptName[0] == '\0')
-		return;
+		return 0;
 
 	p = val;
 	while (*p != ' ')
@@ -280,11 +281,11 @@ WomScr_LoadFromLine(uint32_t serial, const char *val)
 
 	item = CWorld_FindBySerial(g_World, serial);
 	if (item == NULL)
-		return;
+		return 0;
 	Entity_AttachScript(item, scriptName, 0);
 
 	if (item->tagList == NULL || !CTagListManager_HasScripts(item->tagList))
-		return;
+		return 0;
 
 	CVector_Constructor(&scriptVec, &vecType);
 	CItem_GetScriptListRaw(item, &scriptVec);
@@ -304,7 +305,7 @@ WomScr_LoadFromLine(uint32_t serial, const char *val)
 
 	if (foundScript == NULL) {
 		CVector_Destructor(&scriptVec);
-		return;
+		return 0;
 	}
 
 	scriptDef = (CScript *)foundScript->scriptClassPtr;
@@ -442,6 +443,7 @@ WomScr_LoadFromLine(uint32_t serial, const char *val)
 	}
 
 	CVector_Destructor(&scriptVec);
+	return 1;
 }
 
 /*

@@ -26,6 +26,7 @@
 #include "egg.h"
 #include "entitymanager.h"
 #include "feature.h"
+#include "filemanager.h"
 #include "fns.h"
 #include "io.h"
 #include "log.h"
@@ -38,6 +39,7 @@
 #include "resbank.h"
 #include "shopkeeper.h"
 #include "signpost.h"
+#include "skill.h"
 #include "taglist.h"
 #include "timer.h"
 #include "utils.h"
@@ -1669,6 +1671,81 @@ Dynamic_ClearPendingAndFireEvents(void)
 }
 
 /*
+ * Custom - refuseWorld
+ *
+ * Ends the server because of a world that it cannot load whole. The next save
+ * would lack the rest.
+ */
+static void
+refuseWorld(const char *why)
+{
+	char buf[320];
+
+	snprintf(buf, sizeof(buf), "the world cannot be loaded: %s", why);
+	EventLogger_Log(&g_EventLogger, 0, 0, 0, "", "load", "error", buf);
+	exit(EX_CONFIG);
+}
+
+/*
+ * Custom - needWeapon
+ *
+ * Ends the server when weapons/ lacks the definition of a saved weapon or piece
+ * of armour. The loader would delete the thing.
+ */
+static void
+needWeapon(int id)
+{
+	char why[128];
+
+	if (!CWeaponManager_IsValidId(&g_WeaponManager, id) || CWeaponManager_WeaponDefExists(&g_WeaponManager, id))
+		return;
+	snprintf(why, sizeof(why), "a weapon or a piece of armour needs weapons/weapon.%d, which is missing", id);
+	refuseWorld(why);
+}
+
+/*
+ * Custom - needSkill
+ *
+ * Ends the server when skills.txt lacks a skill that a saved creature has.
+ */
+static void
+needSkill(int id)
+{
+	char why[128];
+
+	if (id < 0 || id >= MAX_SKILLS || CSkillManager_HasSkill(&g_SkillManager, id))
+		return;
+	snprintf(why, sizeof(why), "a creature has the skill %d, and skills.txt has the skills 0 to %d", id, g_SkillManager.numSkills - 1);
+	refuseWorld(why);
+}
+
+/*
+ * Custom - missScript
+ *
+ * Logs that a saved thing goes on without the script of line. After a way back
+ * to older data, that is one which newer data brought. Ends the server when
+ * the script is there and damaged.
+ */
+static void
+missScript(uint32_t serial, const char *line)
+{
+	char name[64], file[80], buf[256];
+	FILE *fp;
+
+	if (sscanf(line, "%63s", name) != 1)
+		return;
+	snprintf(file, sizeof(file), "%s.m", name);
+	fp = FileManager_OpenByType(0x31, file, "rb");
+	if (fp != NULL) {
+		fclose_ServerSide(fp);
+		snprintf(buf, sizeof(buf), "scripts/%s or scripts/sdb.txt is damaged", file);
+		refuseWorld(buf);
+	}
+	snprintf(buf, sizeof(buf), "0x%08X loses the script %s: there is no scripts/%s", serial, name, file);
+	EventLogger_Log(&g_EventLogger, 0, 0, 0, "", "load", "error", buf);
+}
+
+/*
  * Custom - Dynamic_LoadQueuedWomScripts
  *
  * Attaches a run of saved wom_scr lines in reverse. Script attachment
@@ -1692,7 +1769,8 @@ Dynamic_LoadQueuedWomScripts(CItem *obj, CVector *womScrLines)
 			iter = (uintptr_t *)womScrLines->end;
 			while (iter != (uintptr_t *)womScrLines->begin) {
 				iter--;
-				WomScr_LoadFromLine(serial, (const char *)*iter);
+				if (!WomScr_LoadFromLine(serial, (const char *)*iter))
+					missScript(serial, (const char *)*iter);
 			}
 		}
 	}
@@ -1750,6 +1828,9 @@ bringBackToMap(CPlayer *player)
  *
  * CUSTOM: acct also reserves the account number, so that no account made
  * later gets the character.
+ *
+ * CUSTOM: a weapon or a skill that the game files lack ends the server
+ * (needWeapon, needSkill). The binary deletes the one and drops the other.
  *
  * FIXED: the binary tests the return of 3 of its 45 sscanf calls and
  * writes the parsed locals regardless, so a short or malformed line
@@ -2246,8 +2327,10 @@ LoadDynamic0_ParseBlock(int blockIdx, char *data, int dataLen, CItem *recursiveP
 				if (VT_IsMobile(obj)) {
 					CMobile *mob = (CMobile *)obj;
 					int idx, value;
-					if (sscanf(val, "%d %d", &idx, &value) == 2)
+					if (sscanf(val, "%d %d", &idx, &value) == 2) {
+						needSkill(idx);
 						CMobile_SetSkill(mob, (int8_t)idx, (uint16_t)value);
+					}
 				}
 			} else if (strcmp(keybuf, "skillmod") == 0) {
 
@@ -2485,6 +2568,7 @@ LoadDynamic0_ParseBlock(int blockIdx, char *data, int dataLen, CItem *recursiveP
 				if (VT_IsWeapon(obj)) {
 					int templateId = 0xFF;
 					sscanf(val, "%d", &templateId);
+					needWeapon(templateId);
 					if (!CWeapon_SetWeaponDef(obj, (uint8_t)templateId))
 						inHash = 1;
 				}
@@ -2712,6 +2796,7 @@ LoadDynamic0_ParseBlock(int blockIdx, char *data, int dataLen, CItem *recursiveP
 		}
 
 		if (VT_IsWeapon(obj)) {
+			needWeapon(CItem_GetWordProp(obj) & 0xFFFF);
 			if (weaponTemplate >= 0) {
 				if (!CItem_LoadWeaponDef(obj, weaponTemplate))
 					inHash = 1;
@@ -3024,21 +3109,70 @@ CommitSaveFiles(SaveFile *files, int n)
 }
 
 /*
+ * Custom - readSave
+ *
+ * Returns the contents of a data file, which the caller frees, and their size.
+ * Returns NULL with errno set when it cannot read them.
+ */
+static char *
+readSave(const char *path, long *size)
+{
+	FILE *fp;
+	char *data = NULL;
+
+	fp = fopen(path, "rb");
+	if (fp == NULL)
+		return NULL;
+	if (fseek(fp, 0, SEEK_END) == 0 && (*size = ftell(fp)) >= 0 && fseek(fp, 0, SEEK_SET) == 0)
+		data = malloc(*size + 1);
+	if (data != NULL && fread(data, 1, *size, fp) != (size_t)*size) {
+		free(data);
+		data = NULL;
+		errno = EIO;
+	}
+	fclose(fp);
+	return data;
+}
+
+/*
+ * Custom - isBlock
+ *
+ * Tells whether the size bytes at block are a whole block of a save. A zero
+ * byte ends each line, an empty line each thing, and the line "end" the block.
+ * Two empty lines in a row are a hole, which a broken file system leaves.
+ */
+static int
+isBlock(const char *block, long size)
+{
+	const char *line, *end = block + size;
+	int empty = 0;
+
+	if (size < 4 || memcmp(end - 4, "end", 4) != 0)
+		return 0;
+	for (line = block; line < end; line += strlen(line) + 1) {
+		empty = *line == '\0' ? empty + 1 : 0;
+		if (empty == 2)
+			return 0;
+	}
+	return 1;
+}
+
+/*
  * Custom - checkSave
  *
- * Tells whether an index and a data file are of one save: each block that the
- * index lists ends in the data as a block does, and the last one at the end
- * of the data. Up to 7 bytes may follow, since the data in .rundir ended in
- * their own length until 2026. Otherwise why gets what is wrong, up to size
- * bytes.
+ * Tells whether an index and a data file are of one save: the data have each
+ * block that the index lists, whole, and the last one at their end. Up to 7
+ * bytes may follow, since the data in .rundir ended in their own length until
+ * 2026. The map has to have all the blocks of the index, or the next save would
+ * lack the others. Otherwise why gets what is wrong, up to size bytes.
  */
 static int
 checkSave(const char *indexPath, const char *dataPath, char *why, size_t size)
 {
-	FILE *index, *data;
+	FILE *index;
+	char *data;
 	int32_t entry[3];
-	char end[4];
-	long blockEnd, dataEnd = 0;
+	long blockEnd, dataSize, dataEnd = 0;
 	int entries = 0;
 	int ok = 1;
 
@@ -3047,7 +3181,7 @@ checkSave(const char *indexPath, const char *dataPath, char *why, size_t size)
 		snprintf(why, size, "%s: %s", indexPath, strerror(errno));
 		return 0;
 	}
-	data = fopen(dataPath, "rb");
+	data = readSave(dataPath, &dataSize);
 	if (data == NULL) {
 		snprintf(why, size, "%s: %s", dataPath, strerror(errno));
 		fclose(index);
@@ -3060,15 +3194,19 @@ checkSave(const char *indexPath, const char *dataPath, char *why, size_t size)
 		blockEnd = (long)entry[0] + entry[1];
 		if (blockEnd > dataEnd)
 			dataEnd = blockEnd;
-		ok = fseek(data, blockEnd - 4, SEEK_SET) == 0 && fread(end, sizeof(end), 1, data) == 1 && memcmp(end, "end", sizeof(end)) == 0;
+		ok = entry[0] >= 0 && blockEnd <= dataSize && isBlock(data + entry[0], entry[1]);
 	}
-	ok = ok && entries > 0 && fseek(data, 0, SEEK_END) == 0 && ftell(data) - dataEnd < 8;
-	fclose(data);
+	ok = ok && entries > 0 && dataSize - dataEnd < 8;
+	free(data);
 	fclose(index);
-	if (entries == 0)
+	if (entries == 0) {
 		snprintf(why, size, "%s is empty", indexPath);
-	else if (!ok)
-		snprintf(why, size, "%s and %s are not of one save", indexPath, dataPath);
+	} else if (entries > g_SpatialGrid.totalBlocks) {
+		snprintf(why, size, "%s has %d blocks, and the map of server.txt %d", indexPath, entries, g_SpatialGrid.totalBlocks);
+		ok = 0;
+	} else if (!ok) {
+		snprintf(why, size, "%s and %s are not of one save, or one is damaged", indexPath, dataPath);
+	}
 	return ok;
 }
 
@@ -3110,24 +3248,23 @@ void
 CheckWorldFiles(void)
 {
 	SaveFile files[3];
-	char why[256], buf[320];
+	char why[256];
 	int n, finished;
 
 	n = listSaveFiles(files);
 	finished = finishSave(files, n);
 	if (finished < 0) {
-		snprintf(buf, sizeof(buf), "the last save cannot be finished: %s", strerror(errno));
-	} else if (n == 3 && access(files[1].path, R_OK) != 0 && errno != ENOENT) {
-		snprintf(buf, sizeof(buf), "the world cannot be loaded: resbank.mul: %s", strerror(errno));
-	} else if (!checkSave(files[0].path, files[n - 1].path, why, sizeof(why))) {
-		snprintf(buf, sizeof(buf), "the world cannot be loaded: %s", why);
-	} else {
-		if (finished)
-			EventLogger_Log(&g_EventLogger, 0, 0, 0, "", "load", "misc", "finished the last save");
-		return;
+		snprintf(why, sizeof(why), "the last save cannot be finished: %s", strerror(errno));
+		refuseWorld(why);
 	}
-	EventLogger_Log(&g_EventLogger, 0, 0, 0, "", "load", "error", buf);
-	exit(EX_CONFIG);
+	if (n == 3 && access(files[1].path, R_OK) != 0 && errno != ENOENT) {
+		snprintf(why, sizeof(why), "resbank.mul: %s", strerror(errno));
+		refuseWorld(why);
+	}
+	if (!checkSave(files[0].path, files[n - 1].path, why, sizeof(why)))
+		refuseWorld(why);
+	if (finished)
+		EventLogger_Log(&g_EventLogger, 0, 0, 0, "", "load", "misc", "finished the last save");
 }
 
 /*
