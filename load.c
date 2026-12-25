@@ -17,6 +17,7 @@
 #include "dat.h"
 #include "fns.h"
 
+#include "book.h"
 #include "config.h"
 #include "container.h"
 #include "dynamic.h"
@@ -801,18 +802,18 @@ checkFile(const char *path, long size)
 }
 
 /*
- * Custom - staticsSize
+ * Custom - indexedSize
  *
- * Returns where the last block of statics0.mul ends by its index.
+ * Returns where the data that the index at path lists end in their file.
  */
 static long
-staticsSize(void)
+indexedSize(const char *path)
 {
 	int32_t entry[3];
 	long blockEnd, end = 1;
 	FILE *index;
 
-	index = fopen_ServerSide(GLOBAL_file_staidx0_mul, "rb");
+	index = fopen_ServerSide(path, "rb");
 	if (index == NULL)
 		return end;
 	while (fread_ServerSide(entry, sizeof(entry), 1, index) == 1) {
@@ -847,18 +848,16 @@ hasFile(const char *name)
  * Custom - CheckGameFiles
  *
  * Ends the server when a file that every start reads is missing or empty, or
- * when one of the map is cut short. Some loaders crash on such a file. Others
- * leave their part of the world empty, and the server would drop what stands
- * there and save the rest. LoadGumpDimTable makes a missing artdim.dat from the
- * art.
+ * when one of the map or of the books is cut short. Some loaders crash on such
+ * a file. Others leave their part of the world empty, and the server would drop
+ * what stands there and save the rest. LoadGumpDimTable makes a missing
+ * artdim.dat from the art.
  */
 void
 CheckGameFiles(void)
 {
 	static const char *const files[] = {
 		"skills.txt",
-		"books.idx",
-		"books.mul",
 		"weather.txt",
 		"hues.mul",
 		"time.mul",
@@ -896,7 +895,9 @@ CheckGameFiles(void)
 	checkFile("../.rundir/tiledata.mul", tiles + groups * 4);
 	checkFile(GLOBAL_file_map0_mul, blocks * (4 + 64 * 3)); // a header and 64 cells
 	checkFile(GLOBAL_file_staidx0_mul, blocks * 12);
-	checkFile(GLOBAL_file_statics0_mul, staticsSize());
+	checkFile(GLOBAL_file_statics0_mul, indexedSize(GLOBAL_file_staidx0_mul));
+	checkFile("../.rundir/books.idx", BOOK_TABLE_SIZE * 12);
+	checkFile("../.rundir/books.mul", indexedSize("../.rundir/books.idx"));
 	for (i = 0; i < nelem(own); i++) {
 		snprintf(path, sizeof(path), "../.rundir/%s/%s", g_Config.serverName, own[i]);
 		checkFile(path, 1);
