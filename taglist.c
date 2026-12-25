@@ -246,6 +246,9 @@ static CTagListManager *g_tagListMgrFreeList;
  * parsed variable value into the instance's member scope at the
  * varName's offset in the script class's namedScope. Returns whether the
  * entity has the script.
+ *
+ * MODIFIED: logs that the entity loses the values of members that the script
+ * lacks, as one does whose file is empty. The binary drops them without a word.
  */
 int
 WomScr_LoadFromLine(uint32_t serial, const char *val)
@@ -262,6 +265,8 @@ WomScr_LoadFromLine(uint32_t serial, const char *val)
 	static const char vecType = 0;
 	uintptr_t *iter, *end;
 	int varIdx;
+	int lost = 0;
+	char msg[256];
 
 	numVars = 0;
 	if (sscanf(val, "%127s %d", scriptName, &numVars) < 1)
@@ -340,6 +345,8 @@ WomScr_LoadFromLine(uint32_t serial, const char *val)
 		entry = (CNamedScopeEntry *)CNamedScope_FindVar(&scriptDef->namedScope, varName);
 		if (entry != NULL)
 			dataOffset = entry->offset;
+		else
+			lost++;
 
 		CLocation_Init(&loc);
 
@@ -440,6 +447,11 @@ WomScr_LoadFromLine(uint32_t serial, const char *val)
 			break;
 		}
 		}
+	}
+
+	if (lost > 0) {
+		snprintf(msg, sizeof(msg), "0x%08X loses the values of %d members that scripts/%s.m lacks", serial, lost, scriptName);
+		EventLogger_Log(&g_EventLogger, 0, 0, 0, "", "load", "error", msg);
 	}
 
 	CVector_Destructor(&scriptVec);
