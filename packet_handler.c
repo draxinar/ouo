@@ -6162,7 +6162,7 @@ HandlePacket_BRITANNIA_SELECT(CUserSock *this, uint8_t *buf)
 			// sorts it out.
 			if (g_AutoDetect && info->clientEnum == CLIENT_200)
 				gc = GAME_BF_TF;
-			if (gc == GAME_NONE)
+			if (gc == GAME_NONE && info->cipherType != CIPHER_NONE)
 				xorVer = info->clientEnum;
 			pktTable = Version_GetPacketTable(info->protocol);
 		}
