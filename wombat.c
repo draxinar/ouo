@@ -867,9 +867,9 @@ CScript_Destructor(CScript *script)
 
 	// Step 0: Walk g_scriptInstanceListHead (empty traversal)
 	{
-		void *inst = g_scriptInstanceListHead;
+		ScriptAttachNode *inst = g_scriptInstanceListHead;
 		while (inst != NULL)
-			inst = *(void **)((char *)inst + 0x14);
+			inst = inst->globalNext;
 	}
 
 	// Step 1: Free name string
