@@ -4728,6 +4728,10 @@ SendEntityResourceNodes(CItem *entity, CItem *player, uint32_t unused, uint32_t 
  * single skill (0x06), or resource nodes (0xFD). Requires the sentinel
  * serial 0xEDEDEDED.
  *
+ * FIXED: takes the slot of a region query from the 16 bits that
+ * CWorld_LookupItemResource checks. The binary takes it from all 32, so
+ * a query for region 0x10000 reads far behind the slots.
+ *
  * MODIFIED: 1.26.2+ clients get the extended skill formats, 7 bytes
  * per entry against the binary's 6. Both skill buffers keep the
  * binary's 0x404 bytes, which the extended full list fills to
@@ -4761,7 +4765,7 @@ HandlePacket_CLIENTQUERY(CPlayer *this, uint8_t *buf)
 			break;
 		if (!CWorld_LookupItemResource((uint16_t)param))
 			break;
-		CResourceEntity_SendMusicToPlayer((CItem *)&g_ResEntitySlots[param], this, (uint16_t)param);
+		CResourceEntity_SendMusicToPlayer((CItem *)&g_ResEntitySlots[(uint16_t)param], this, (uint16_t)param);
 		break;
 	}
 	case 0x03:
