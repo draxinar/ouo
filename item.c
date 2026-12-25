@@ -6541,35 +6541,6 @@ CItem_WeightRelated_VT(CItem *self)
 }
 
 /*
- * Custom - EntityManager_EraseEntity
- *
- * Removes a disconnected entity from g_entityMgrList and g_ArchiveHash
- * during character deletion, which the binary never implemented.
- */
-void
-EntityManager_EraseEntity(CItem *entity)
-{
-	StdPtrList *list;
-	StdPtrNode *iter, *beginTemp, *endTemp, *endCopy, *postIncTemp;
-	StdPtrNode *eraseResult;
-
-	ArchiveHash_Remove(entity);
-
-	list = &g_entityMgrList;
-	StdPtrIter_CopyConstructor(&iter, StdPtrList_Begin(list, &beginTemp));
-	for (;;) {
-		StdPtrIter_CopyConstructor(&endCopy, StdPtrList_End(list, &endTemp));
-		if (!(StdPtrIter_Neq(&iter, &endCopy) & 0xFF))
-			break;
-		if (*(CItem **)StdPtrIter_Deref(&iter) == entity) {
-			StdPtrList_Erase(list, &eraseResult, iter);
-			return;
-		}
-		StdPtrIter_PostInc(&iter, &postIncTemp, 0);
-	}
-}
-
-/*
  * Helper - CItem_DeleteContents_Nop
  *
  * vtable[0x1AC] no-op for CItem; real cleanup happens in the destructor

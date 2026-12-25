@@ -17,6 +17,7 @@
 #include "account.h"
 #include "egg.h"
 #include "entitymanager.h"
+#include "help_queue.h"
 #include "item.h"
 #include "log.h"
 #include "npc.h"
@@ -548,4 +549,31 @@ EntityManager_CheckAccounts(void)
 			EventLogger_Log(&g_EventLogger, 0, 0, 0, "", "account", "misc", buf);
 		}
 	}
+}
+
+/*
+ * Custom - EntityManager_DeletePlayer
+ *
+ * Deletes a disconnected player with everything that they carry, in the steps of
+ * EntityManager_DeleteArchivedEntity.
+ */
+void
+EntityManager_DeletePlayer(CPlayer *player)
+{
+	CItem *item = (CItem *)player;
+
+	if (EntityManager_RestoreFromArchive(item->serial) != item)
+		return;
+	if (CPlayer_IsCounselor(player))
+		CHelpQueue_DecrCounselors(&g_HelpQueue, player);
+	g_WorldActive = 0;
+	g_WorldActive2 = 0;
+	g_SuppressRespawn = 1;
+	g_DeleteAllowed = 1;
+	CDataManager_SetLockdown(item, 1);
+	((void (*)(void *))VT_FN(item, VT_DELETE))(item);
+	g_DeleteAllowed = 0;
+	g_SuppressRespawn = 0;
+	g_WorldActive2 = 1;
+	g_WorldActive = 1;
 }

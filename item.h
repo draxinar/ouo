@@ -414,7 +414,6 @@ void CItem_AddScript(CItem *this, ScriptAttachNode *script); // 0x004CDE73
 int CItem_HasScriptByName(CItem *item, const char *name); // 0x004CDF22
 int CItem_CompareScriptClasses(CItem *this, CItem *other); // 0x004CDF74
 void CItem_WeightRelated_VT(CItem *self); // 0x004E110F
-void EntityManager_EraseEntity(CItem *entity);
 void CItem_DeleteContents_Nop(CItem *item);
 int CItem_IsContainer(CItem *item);
 void CTemplateManager_SpawnVendorStock_DebugBreak(void);

@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 __extension__ typedef struct CItem CItem;
+__extension__ typedef struct CPlayer CPlayer;
 __extension__ typedef struct CVector CVector;
 __extension__ typedef struct StdPtrList StdPtrList;
 
@@ -34,5 +35,6 @@ void CEntityManager_Destructor(CEntityManager *this); // 0x00492C87
 
 void EntityManager_ShutdownArchive(void); // Custom
 void EntityManager_CheckAccounts(void); // Custom
+void EntityManager_DeletePlayer(CPlayer *player); // Custom
 
 #endif /* ENTITYMANAGER_H_ */

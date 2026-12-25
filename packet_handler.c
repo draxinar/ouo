@@ -1880,8 +1880,8 @@ HandlePacket_ACCT_LOGIN_REQ(CUserSock *this, uint8_t *buf)
  *
  * MODIFIED: actually deletes the character. Finds the player by slot
  * index in the global player list, verifies not logged in and not still
- * in the world during delayed logout, removes from the list, deletes the
- * entity via vtable, and sends the updated character list
+ * in the world during delayed logout, deletes the entity with everything
+ * that it carries, and sends the updated character list
  * (CITIES_AND_CHARS) back to the client. The slot is compared unsigned so
  * a large index cannot walk off the vector.
  */
@@ -1946,11 +1946,8 @@ HandlePacket_ACCT_DEL_CHAR(CUserSock *this, uint8_t *buf)
 		return;
 	}
 
-	// Remove from player list (if active) or entity manager (if disconnected)
 	Log_Game(this->addr, "'%s' deleted character '%s'", this->account->login, CMobile_GetName_VT((CItem *)target));
-	CPlayerList_RemovePlayer(target);
-	EntityManager_EraseEntity((CItem *)target);
-	((void (*)(void *))VT_FN((CItem *)target, VT_DELETE))((CItem *)target);
+	EntityManager_DeletePlayer(target);
 
 	// Custom: send updated account-scoped character list back to client
 	memset(characterNames, 0, sizeof(characterNames));
