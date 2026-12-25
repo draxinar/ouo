@@ -5639,7 +5639,7 @@ void
 CMobile_NotifyDamage(CMobile *target, CMobile *attacker, int flag)
 {
 	CItem *self = &target->container.item;
-	CItem *atk = &attacker->container.item;
+	CItem *atk;
 	AggroInfo info;
 	CLocation *loc;
 	CList localList;
@@ -5649,6 +5649,7 @@ CMobile_NotifyDamage(CMobile *target, CMobile *attacker, int flag)
 
 	if (attacker == NULL)
 		return;
+	atk = &attacker->container.item;
 
 	AggroInfo_Constructor(&info);
 
