@@ -3724,12 +3724,17 @@ Opr_mult(int a, int b)
  * 0x0040E3BC - oprdiv
  *
  * Returns a / b, or INT_MAX when b is zero.
+ *
+ * FIXED: the smallest number divided by -1 stays as it is. The binary ends with
+ * a division error.
  */
 int
 Opr_div(int a, int b)
 {
 	if (b == 0)
 		return 0x7FFFFFFF;
+	if (b == -1)
+		return (int)(0u - (uint32_t)a);
 	return a / b;
 }
 
@@ -3814,10 +3819,15 @@ Opr_lt(int a, int b)
  * 0x0040E481 - oprmod
  *
  * Returns a % b.
+ *
+ * FIXED: returns 0 when b is zero or -1. The binary ends with a division error
+ * when b is zero, and for the smallest number when b is -1.
  */
 int
 Opr_mod(int a, int b)
 {
+	if (b == 0 || b == -1)
+		return 0;
 	return a % b;
 }
 
