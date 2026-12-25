@@ -343,6 +343,9 @@ BookContent_saveOne(CItem *item, int bookIndex)
  *
  * MODIFIED: 1.26+ clients send a 99-byte packet with an extra flag byte
  * after the writable flag; skip it so remaining fields parse correctly.
+ *
+ * FIXED: ends the title and the author where their fields end. The binary
+ * reads each up to the next NUL.
  */
 void
 HandlePacket_BOOKHDR(CPlayer *this, uint8_t *buf)
@@ -351,8 +354,10 @@ HandlePacket_BOOKHDR(CPlayer *this, uint8_t *buf)
 	uint32_t serial;
 	uint8_t flag;
 	uint16_t pageCount;
+	char *field;
+	char titleBuf[60 + 1];
+	char author[30 + 1];
 	char *title;
-	char *author;
 	CItem *entity;
 
 	off = 0;
@@ -364,8 +369,11 @@ HandlePacket_BOOKHDR(CPlayer *this, uint8_t *buf)
 		GetByte(buf, &off, &flag2);
 	}
 	GetWord(buf, &off, &pageCount);
-	GetString(buf, &off, &title, 60);
-	GetString(buf, &off, &author, 30);
+	GetString(buf, &off, &field, 60);
+	snprintf(titleBuf, sizeof(titleBuf), "%.60s", field);
+	title = titleBuf;
+	GetString(buf, &off, &field, 30);
+	snprintf(author, sizeof(author), "%.30s", field);
 
 	entity = CWorld_FindEntityInRange(g_World, &this->mobile.container.item.resourceEntity.entity, serial, 0x12);
 	if (entity == NULL || !CItem_IsWritableBook(entity))
@@ -399,6 +407,10 @@ HandlePacket_BOOKHDR(CPlayer *this, uint8_t *buf)
  *
  * Dual-purpose. lineCount == 0xFFFF reads a page (server sends it back);
  * otherwise the client is submitting page content for a writable book.
+ *
+ * FIXED: takes the lines that end within the packet. The binary reads as many
+ * as the packet names, from whatever lies behind it, and the client gets them
+ * to see.
  */
 void
 HandlePacket_BOOKPAGE(CPlayer *this, uint8_t *buf)
@@ -410,6 +422,8 @@ HandlePacket_BOOKPAGE(CPlayer *this, uint8_t *buf)
 	uint16_t bookNum;
 	uint8_t buf_out[0x8000];
 	char *lines[128];
+	const uint8_t *next, *end;
+	uint16_t size;
 	int i;
 
 	off = 0;
@@ -417,6 +431,9 @@ HandlePacket_BOOKPAGE(CPlayer *this, uint8_t *buf)
 	GetWord(buf, &off, &pageCount);
 	GetWord(buf, &off, &pageNumber);
 	GetWord(buf, &off, &lineCount);
+	memcpy(&size, &buf[1], 2);
+	next = buf + GetSizeLength(buf) + off;
+	end = buf + size;
 
 	entity = CWorld_FindEntityInRange(g_World, &this->mobile.container.item.resourceEntity.entity, serial, 0x12);
 	if (entity == NULL)
@@ -439,10 +456,13 @@ HandlePacket_BOOKPAGE(CPlayer *this, uint8_t *buf)
 		return;
 
 	for (i = 0; i < (int)(lineCount & 0xFFFF); i++) {
+		if (next >= end || (next = memchr(next, '\0', end - next)) == NULL)
+			break;
+		next++;
 		GetNullTermString(buf, &off, &lines[i]);
 	}
 
-	SetBookPage(entity, pageNumber & 0xFFFF, lineCount & 0xFFFF, lines);
+	SetBookPage(entity, pageNumber & 0xFFFF, i, lines);
 
 	USED(pageCount);
 	USED(bookNum);
