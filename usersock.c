@@ -344,10 +344,16 @@ readSeed(CUserSock *this)
  * FIXED: a variable-length packet waits for the three bytes that hold its
  * type and length. The binary reads the length with one byte in, from what
  * an earlier packet left in the buffer.
+ *
+ * FIXED: a text without an end of its own ends with its packet. In the binary
+ * it goes on in the next packet, or in what an earlier one left.
  */
 uint16_t
 UserSock_DoHandlePacket(CUserSock *this)
 {
+	uint8_t behind[4]; // two characters of a Unicode text
+	uint8_t *end;
+	size_t room;
 	int result;
 	int i;
 	uint8_t *packetType;
@@ -407,6 +413,12 @@ loop:
 		if (this->curr < (int)(g_PacketSize & 0xFFFF))
 			return result;
 		PacketGetDynamicSize(buf);
+		end = &buf[g_PacketSize];
+		room = sizeof(this->buf) - g_PacketSize;
+		if (room > sizeof(behind))
+			room = sizeof(behind);
+		memcpy(behind, end, room);
+		memset(end, 0, room);
 		switch (*packetType) {
 		case 0x00: // PacketType_LOGIN
 			HandlePacket_LOGIN(this, buf);
@@ -445,6 +457,7 @@ loop:
 				DoHandlePacket_Player(this->player, *packetType, buf);
 			break;
 		}
+		memcpy(end, behind, room);
 		g_PacketSize = g_PacketSize & 0xFFFF;
 		goto loop;
 	}
