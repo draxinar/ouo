@@ -5749,13 +5749,16 @@ Script_removeCallbackAdvanced(uint32_t serial, int eventType, int callbackId)
  *
  * Entry layout: {uint16_t typeId (+0), uint16_t hue (+2), char *name (+4)}.
  * The list is consumed as: typeId node, [hue node if withHue], [name node
- * if string type]. Each entry consumes 1-3 list nodes. Max 256 entries.
+ * if string type]. Each entry consumes 1-3 list nodes. Max 255 entries.
+ *
+ * FIXED: the binary takes 256 entries, a number whose byte in the packet is 0,
+ * and has 0x2008 bytes for the packet, which 200 names of 40 letters exceed.
  */
 static void
 selectTypeImpl(uint32_t playerSerial, uint32_t serial, uint32_t dialogId, CString *title, CList *list, uint32_t withHue)
 {
-	ObjPickerEntry entries[256];
-	uint8_t buf[0x2008];     // packet buffer
+	ObjPickerEntry entries[255];
+	uint8_t buf[0xFFFF]; // packet buffer
 	CListNode *node;
 	CPlayer *player;
 	int nodeCount; // dead: tracks consumed list nodes (var_80ch)
@@ -5768,7 +5771,7 @@ selectTypeImpl(uint32_t playerSerial, uint32_t serial, uint32_t dialogId, CStrin
 	}
 
 	nodeCount = 0;
-	for (i = 0; i < 256; i++) {
+	for (i = 0; i < 255; i++) {
 		// Type ID node (must be INT type = 0)
 		if (node->typeTag != 0) {
 			ThreadList_FinishCurrent(&g_activeThreadList, 0);
@@ -5806,7 +5809,8 @@ selectTypeImpl(uint32_t playerSerial, uint32_t serial, uint32_t dialogId, CStrin
 		}
 	}
 
-	i++; // count = i + 1 (binary does this after loop)
+	if (i < 255)
+		i++; // the loop stopped at the last node
 
 	USED(nodeCount);
 	player = CPlayerList_FindBySerial(playerSerial);

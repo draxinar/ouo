@@ -87,20 +87,30 @@ PacketManager_MakePacket_GMSingle(uint8_t *buf, uint8_t type, uint32_t serial, u
  * 0x0049899F - PacketManager::MakePacket_STRING_QUERY
  *
  * Builds a STRING_QUERY (0xAB) packet (max size 0x213).
+ *
+ * FIXED: cuts the question and the title behind 510 letters, which fill the
+ * packet. The binary writes over what lies behind it.
  */
 void
 PacketManager_MakePacket_STRING_QUERY(uint8_t *buf, uint32_t serial, uint16_t type, char *question, uint8_t cancel, uint8_t style, uint32_t maxLen, char *title)
 {
+	int len, room = 510;
+
 	PutPacketType(buf, 0xAB, 0x213);
 	PutDWord(buf, serial);
 	PutWord(buf, type);
-	PutWord(buf, strlen(question) + 1);
-	PutString(buf, question, strlen(question) + 1);
+	len = strnlen(question, room);
+	room -= len;
+	PutWord(buf, len + 1);
+	PutString(buf, question, len);
+	PutByte(buf, 0);
 	PutByte(buf, cancel);
 	PutByte(buf, style);
 	PutDWord(buf, maxLen);
-	PutWord(buf, strlen(title) + 1);
-	PutString(buf, title, strlen(title) + 1);
+	len = strnlen(title, room);
+	PutWord(buf, len + 1);
+	PutString(buf, title, len);
+	PutByte(buf, 0);
 }
 
 /*
@@ -2017,11 +2027,15 @@ PacketManager_MakePacket_TARGET_MULTI(uint8_t *buf, uint8_t allowGround, uint32_
  * Like TARGET_MULTI but includes a list of allowed object type IDs
  * for the client to filter against. Each CList node's value
  * is a uint16_t type ID.
+ *
+ * FIXED: sends the first 0x1000 values, which fill the packet. The binary
+ * writes over what lies behind it.
  */
 uint16_t
 PacketManager_MakePacket_TARGET_OBJLIST(uint8_t *buf, uint8_t allowGround, uint32_t cursorId, uint16_t multiId, uint16_t xOff, uint16_t yOff, CList *list)
 {
 	CListNode *node;
+	int count, i;
 
 	PutPacketType(buf, PacketType_TARGET_OBJLIST, 0x2010);
 	PutByte(buf, allowGround);
@@ -2029,10 +2043,11 @@ PacketManager_MakePacket_TARGET_OBJLIST(uint8_t *buf, uint8_t allowGround, uint3
 	PutWord(buf, multiId);
 	PutWord(buf, xOff);
 	PutWord(buf, yOff);
-	PutWord(buf, (uint16_t)(list->count / 5));
+	count = list->count < 0x1000 ? list->count : 0x1000;
+	PutWord(buf, (uint16_t)(count / 5));
 
 	node = list->head;
-	while (node != NULL) {
+	for (i = 0; i < count; i++) {
 		PutWord(buf, (uint16_t)node->value);
 		node = node->next;
 	}
@@ -2274,20 +2289,28 @@ ObjPickerEntryTextLen(ObjPickerEntry *entry)
  *
  * Builds an OBJPICKER (0x7C) packet: a client dialog listing object
  * types (typeId, hue, optional label) for the player to pick from.
+ *
+ * FIXED: cuts the title at 255 letters, and leaves out the entries that no
+ * longer fit into 0xFFFF bytes, the longest packet there is.
  */
 void
 PacketManager_MakePacket_OBJPICKER(uint8_t *buf, uint32_t serial, uint16_t gumpId, char *title, uint8_t count, ObjPickerEntry *entries)
 {
-	int size;
+	int size, entrySize;
 	int titleLen;
 	uint8_t i;
 	int textLen;
 
 	// Compute total packet size
-	titleLen = strlen(title);
+	titleLen = strnlen(title, 255);
 	size = titleLen + 0x0B; // header: type(1) + size(2) + serial(4) + gumpId(2) + titleLen(1) + count(1)
-	for (i = 0; i < count; i++)
-		size += ObjPickerEntryTextLen(&entries[i]) + 5; // typeId(2) + hue(2) + textLen(1)
+	for (i = 0; i < count; i++) {
+		entrySize = ObjPickerEntryTextLen(&entries[i]) + 5; // typeId(2) + hue(2) + textLen(1)
+		if (size + entrySize > 0xFFFF)
+			break;
+		size += entrySize;
+	}
+	count = i;
 
 	PutPacketType(buf, 0x7C, size);
 	PutDWord(buf, serial);
@@ -2391,9 +2414,24 @@ PacketManager_MakePacket_MOBNAME(uint8_t *buf, CPlayer *viewer, uint32_t serial)
 }
 
 /*
+ * Custom - putLongText
+ *
+ * Appends text with its NUL to a packet of variable size, and cuts it where the
+ * packet has 0xFFFF bytes, the longest there is.
+ */
+static uint16_t
+putLongText(uint8_t *buf, char *text)
+{
+	PutString(buf, text, strnlen(text, 0xFFFE - GetPacketOffset(buf)));
+	return PutByte(buf, 0);
+}
+
+/*
  * 0x0049C749 - PacketManager::MakePacket_TEXT_ENTRY
  *
  * Builds a TEXT_ENTRY (0x9A) packet (max size 0x0001000E).
+ *
+ * FIXED: cuts the text where the packet has 0xFFFF bytes, the longest there is.
  */
 void
 PacketManager_MakePacket_TEXT_ENTRY(uint8_t *buf, uint32_t serial, uint32_t gumpId, uint32_t parentId, char *text)
@@ -2402,22 +2440,21 @@ PacketManager_MakePacket_TEXT_ENTRY(uint8_t *buf, uint32_t serial, uint32_t gump
 	PutDWord(buf, serial);
 	PutDWord(buf, gumpId);
 	PutDWord(buf, parentId);
-	PutString(buf, text, strlen(text) + 1);
+	putLongText(buf, text);
 }
 
 /*
  * 0x0049C7B4 - PacketManager::MakePacket_WEB_BROWSE
  *
  * Builds a WEB_BROWSE (0xA5) packet carrying a URL to open.
+ *
+ * FIXED: cuts the URL where the packet has 0xFFFF bytes, the longest there is.
  */
 uint16_t
 PacketManager_MakePacket_WEB_BROWSE(uint8_t *buf, char *url)
 {
-	int len;
-
 	PutPacketType(buf, PacketType_WEB_BROWSE, 0x10002);
-	len = strlen(url) + 1;
-	return PutString(buf, url, len);
+	return putLongText(buf, url);
 }
 
 /*
@@ -2568,6 +2605,10 @@ PacketManager_MakePacket_RequestAssistance(uint8_t *buf, int type, int subtype, 
  * Builds a generic gump packet (0xB0). Serializes entity serial, gump ID,
  * position, command layout strings, and text lines (as UTF-16BE).
  * cmdList and textList are CList linked lists.
+ *
+ * FIXED: leaves out the commands that no longer fit into 0x4000 bytes and the
+ * lines and letters that no longer fit into 0xFFFF, the longest packet there
+ * is. The binary writes over what lies behind its buffers.
  */
 void
 PacketManager_MakePacket_GUMP_GENERIC(uint8_t *buf, uint32_t serial, int gumpId, int x, int y, CList *cmdList, CList *textList)
@@ -2578,7 +2619,8 @@ PacketManager_MakePacket_GUMP_GENERIC(uint8_t *buf, uint32_t serial, int gumpId,
 	int cmdLen;
 	int charCount;
 	int j;
-	int textCount; // binary: dead code, counts textList iterations but never read
+	int room; // for letters
+	int textCount;
 
 	PutPacketType(buf, 0xB0, 0x10013);
 	PutDWord(buf, serial);
@@ -2590,8 +2632,11 @@ PacketManager_MakePacket_GUMP_GENERIC(uint8_t *buf, uint32_t serial, int gumpId,
 	memset(cmdBuf, 0, sizeof(cmdBuf));
 	iter = cmdList->head;
 	while (iter != NULL) {
-		if (iter->typeTag == WTYPE_STRING)
-			strcat(cmdBuf, CString_GetData((void *)(uintptr_t)iter->value));
+		if (iter->typeTag == WTYPE_STRING) {
+			char *cmd = CString_GetData((void *)(uintptr_t)iter->value);
+			if (strlen(cmdBuf) + strlen(cmd) < sizeof(cmdBuf))
+				strcat(cmdBuf, cmd);
+		}
 		iter = iter->next;
 	}
 	cmdLen = (int)strlen(cmdBuf) + 1;
@@ -2603,20 +2648,25 @@ PacketManager_MakePacket_GUMP_GENERIC(uint8_t *buf, uint32_t serial, int gumpId,
 	USED(textBuf);
 
 	// Write text lines
-	PutWord(buf, (uint16_t)textList->count);
-	textCount = 0;
+	room = (0xFFFF - GetPacketOffset(buf)) / 2 - 1;
+	textCount = textList->count < room ? textList->count : room;
+	room -= textCount;
+	PutWord(buf, (uint16_t)textCount);
 	iter = textList->head;
-	while (iter != NULL) {
-		textCount++;
+	for (; textCount > 0; textCount--) {
 		if (iter->typeTag == WTYPE_USTRING) {
 			// UTF-16 array (CIntArray)
 			charCount = CString_GetLength((void *)(uintptr_t)iter->value);
+			charCount = charCount < room ? charCount : room;
+			room -= charCount;
 			PutWord(buf, (uint16_t)charCount);
 			for (j = 0; j < charCount; j++)
 				PutWord(buf, *CIntArray_At((CIntArray *)(uintptr_t)iter->value, j));
 		} else if (iter->typeTag == WTYPE_STRING) {
 			// ASCII string, widen each char to uint16
 			charCount = CString_GetLength((void *)(uintptr_t)iter->value);
+			charCount = charCount < room ? charCount : room;
+			room -= charCount;
 			PutWord(buf, (uint16_t)charCount);
 			for (j = 0; j < charCount; j++) {
 				char *ch = CString_CharAt((void *)(uintptr_t)iter->value, j);
@@ -2628,7 +2678,6 @@ PacketManager_MakePacket_GUMP_GENERIC(uint8_t *buf, uint32_t serial, int gumpId,
 		}
 		iter = iter->next;
 	}
-	USED(textCount);
 }
 
 /*
