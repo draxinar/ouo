@@ -8424,7 +8424,7 @@ HandlePacket_SPEECH_UNICODE(CPlayer *this, uint8_t *buf)
 	int textOff;
 	char asciiText[241];
 	int i, textLen, pktLen;
-	uint16_t ch;
+	uint16_t ch, size;
 
 	// Parse fields using Get functions (they skip the 3-byte header
 	// for variable-size packets via GetSizeLength).
@@ -8449,6 +8449,9 @@ HandlePacket_SPEECH_UNICODE(CPlayer *this, uint8_t *buf)
 		// Total keyword section bytes: (count+1) 12-bit values, packed
 		kwBytes = (((count + 1) * 3) / 2) + ((count + 1) % 2);
 		textOff += kwBytes;
+		memcpy(&size, &buf[1], 2);
+		if (textOff > size)
+			textOff = size; // a zero stands there
 
 		// Strip keyword flag to get actual speech type
 		speechType &= ~0xC0;

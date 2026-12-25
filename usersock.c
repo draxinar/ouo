@@ -351,7 +351,7 @@ readSeed(CUserSock *this)
 uint16_t
 UserSock_DoHandlePacket(CUserSock *this)
 {
-	uint8_t behind[4]; // two characters of a Unicode text
+	uint8_t behind[16]; // the fields before a text, and its end
 	uint8_t *end;
 	size_t room;
 	int result;
