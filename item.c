@@ -3667,9 +3667,9 @@ CItem_ScanNearbyCampfire(CItem *item)
  * pointing at item, or the old block's chain keeps referencing an item
  * that now lives in a different block - faults that only surface much
  * later in Terrain_BuildSurfaceList / CBlockManager_GetItemsAtLocation*
- * as an infinite loop. The check is pure instrumentation to name the
- * guilty caller in a coredump and should be removed once the real
- * culprit is identified and fixed.
+ * as an infinite loop. The check names the guilty caller in a coredump,
+ * and it ends the server before a save leaves out what has dropped out of
+ * the chains.
  */
 void
 CItem_InternalMove(CItem *item, CLocation *loc, int flag)

@@ -1558,6 +1558,12 @@ CMobile_GetWalkZ(CItem *mob, CLocation loc, int minZ, int maxZ)
  * update, terrain Z check (speed==-128 computes Z, else uses speed as Z),
  * passability and reveal checks, spatial grid update, remove/insert/
  * overlap visibility notifications, and climb stamina drain.
+ *
+ * FIXED: a script that CheckWalkPassability runs can move the mobile and let
+ * the step go on, as dec_teleport.m does. For a step within one block, the
+ * binary then writes newLoc into a mobile that stays in the block and in the
+ * maps of the other place. DoMove detaches a player there and drops it at
+ * newLoc, and so does this function with a mobile.
  */
 void
 CMobile_DoWalk(CItem *mob, int dir, int speed)
@@ -1621,7 +1627,9 @@ CMobile_DoWalk(CItem *mob, int dir, int speed)
 		((void (*)(void *, int))VT_FN(mob, VT_SET_HIDDEN))(mob, 0);
 	}
 
-	if (CItem_IsMultiOwner(mob) == 1 || oldBlock != newBlock) {
+	if (!CLocation_IsEqualXYZ(&oldLoc, CEntity_GetLocation(&mob->resourceEntity.entity))) {
+		((int (*)(void *, CLocation *))VT_FN(mob, VT_MOVE_TO))(mob, &newLoc);
+	} else if (CItem_IsMultiOwner(mob) == 1 || oldBlock != newBlock) {
 		((void (*)(void *))VT_FN(mob, VT_DETACH_SPATIAL))(mob);
 		((void (*)(void *, CLocation *))VT_FN(mob, VT_SET_LOCATION))(mob, &newLoc);
 	} else {
