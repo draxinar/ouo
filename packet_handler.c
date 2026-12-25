@@ -6993,8 +6993,10 @@ TriggerEdit_Op545E(CItem *ent, const char *data)
  * FIXED: does nothing when the file does not load, where the binary takes the
  * script from everything that has it.
  *
- * CUSTOM: a script that another one inherits from stays as it is, and gets the
- * triggers back that endRun has taken from it.
+ * FIXED: everything gets the script as the file has it now, and so does each
+ * one that inherits from it and is loaded from now on. An old one goes on for
+ * the scripts that inherit from it already. The binary gives everything the old
+ * one again when there is such a script.
  */
 static void
 TriggerEdit_Op546F(const char *scriptName)
@@ -7003,16 +7005,15 @@ TriggerEdit_Op546F(const char *scriptName)
 	char typeFlag = 0;
 	ScriptAttachNode *node;
 	ScriptAttachNode *next;
+	CScript *fresh;
 	CScript *target;
 	CScript *check;
 	CScript **pp;
 	uintptr_t *p;
 
-	target = CScriptManager_LoadScript(&g_ScriptManager, scriptName);
-	if (target == NULL)
+	fresh = CScriptManager_LoadScript(&g_ScriptManager, scriptName);
+	if (fresh == NULL)
 		return;
-	g_ScriptManager.head = target->nextLoaded;
-	CScript_ScalarDelete(target, 1);
 	forgetRefusals();
 
 	CVector_Constructor(&vec, &typeFlag);
@@ -7044,15 +7045,14 @@ advance:
 		node = next;
 	}
 
-	// Phase 2: find the CScript with this name in the loaded scripts list
-	target = g_ScriptManager.head;
-	while (target != NULL) {
-		if (strcmp(target->name, scriptName) == 0)
-			break;
-		target = target->nextLoaded;
-	}
+	// Phase 2: find each older CScript with this name behind the fresh one
+	pp = &fresh->nextLoaded;
+	while ((target = *pp) != NULL) {
+		if (strcmp(target->name, scriptName) != 0) {
+			pp = &target->nextLoaded;
+			continue;
+		}
 
-	if (target != NULL) {
 		// Phase 3: check if any loaded script inherits from target
 		check = g_ScriptManager.head;
 		while (check != NULL) {
@@ -7063,21 +7063,15 @@ advance:
 
 		// If no script inherits from it, unlink and free
 		if (check != NULL) {
-			switchOn(target);
+			pp = &target->nextLoaded;
 		} else {
-			pp = &g_ScriptManager.head;
-			while (*pp != NULL) {
-				if (*pp == target) {
-					*pp = target->nextLoaded;
-					CScript_ScalarDelete(target, 1);
-					break;
-				}
-				pp = &((*pp)->nextLoaded);
-			}
+			*pp = target->nextLoaded;
+			CScript_ScalarDelete(target, 1);
 		}
 	}
 
-	// Phase 4: re-attach script to all entities that had it
+	// Phase 4: re-attach script to all entities that had it. The fresh one
+	// comes first in the list.
 	p = (uintptr_t *)vec.begin;
 	while (p < (uintptr_t *)vec.end) {
 		Entity_AttachScript((CItem *)*p, scriptName, 1);

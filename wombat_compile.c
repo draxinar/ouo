@@ -1620,7 +1620,7 @@ static char g_parentFault[192];
 static void
 logScript(const char *name, const char *kind, const char *what)
 {
-	char msg[384];
+	char msg[800];
 
 	snprintf(msg, sizeof(msg), "scripts/%s.m %s", name, what);
 	EventLogger_Log(&g_EventLogger, 0, 0, 0, "", "script", kind, msg);
@@ -6484,6 +6484,49 @@ goesTooFar(struct run *run, int seconds)
 }
 
 /*
+ * Custom - ownerOf
+ *
+ * Returns the script whose file has the trigger: script itself, or one that it
+ * inherits from.
+ */
+static const CScript *
+ownerOf(const CScript *script, const CTrigger *trigger)
+{
+	const CTrigger *t;
+
+	while (script->parent != NULL) {
+		t = script->parent->trigHandlers[trigger->eventIndex];
+		while (t != NULL && t != trigger)
+			t = t->next;
+		if (t == NULL)
+			break;
+		script = script->parent;
+	}
+	return script;
+}
+
+/*
+ * Custom - nameFiles
+ *
+ * Appends to buf the file of owner, those of the scripts between the two, and
+ * that of script, which inherits from all of them: the order in which they are
+ * to be loaded.
+ */
+static void
+nameFiles(char *buf, size_t size, const CScript *owner, const CScript *script)
+{
+	size_t n;
+
+	if (script != owner) {
+		nameFiles(buf, size, owner, script->parent);
+		n = strlen(buf);
+		snprintf(buf + n, size - n, " and then ");
+	}
+	n = strlen(buf);
+	snprintf(buf + n, size - n, "scripts/%s.m", script->name);
+}
+
+/*
  * Custom - endRun
  *
  * Ends a run of trigger by script that went too far, and logs that. The script
@@ -6494,15 +6537,21 @@ goesTooFar(struct run *run, int seconds)
 static void
 endRun(CScript *script, const CTrigger *trigger, const char *fault, int isEditing, int heldBack)
 {
-	char what[128];
+	const CScript *owner = ownerOf(script, trigger);
+	const char *event = g_TriggerEventNames[trigger->eventIndex];
+	char files[512] = "", what[640];
 
 	g_endedRuns++;
 	if (isEditing) {
 		snprintf(what, sizeof(what), "%s, and is ended", fault);
+	} else if (owner == script) {
+		snprintf(what, sizeof(what), "%s, and has no trigger %s until it is loaded again", fault, event);
 	} else {
-		snprintf(what, sizeof(what), "%s, and has no trigger %s until it is loaded again", fault, g_TriggerEventNames[trigger->eventIndex]);
-		switchOff(script, trigger);
+		nameFiles(files, sizeof(files), owner, script);
+		snprintf(what, sizeof(what), "%s, and has no trigger %s until %s are loaded again", fault, event, files);
 	}
+	if (!isEditing)
+		switchOff(script, trigger);
 	logScript(script->name, "error", what);
 	while (g_UpdatesSuppressCount > heldBack)
 		World_RestoreUpdates();

@@ -865,6 +865,7 @@ void
 CScript_Destructor(CScript *script)
 {
 	void *node, *next;
+	OffTrigger *off;
 	int i;
 
 	// Step 0: Walk g_scriptInstanceListHead (empty traversal)
@@ -927,7 +928,11 @@ CScript_Destructor(CScript *script)
 		}
 	}
 
-	switchOn(script); // Custom
+	// Custom
+	while ((off = script->offTriggers) != NULL) {
+		script->offTriggers = off->next;
+		OperatorDelete(off);
+	}
 
 	// Step 6: Poison debug markers
 	script->name = (char *)(intptr_t)0xABCD;
@@ -972,22 +977,6 @@ isOff(const CScript *script, const CTrigger *trigger)
 			return 1;
 	}
 	return 0;
-}
-
-/*
- * Custom - switchOn
- *
- * Gives script the triggers back that it has lost.
- */
-void
-switchOn(CScript *script)
-{
-	OffTrigger *off;
-
-	while ((off = script->offTriggers) != NULL) {
-		script->offTriggers = off->next;
-		OperatorDelete(off);
-	}
 }
 
 /*

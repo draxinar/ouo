@@ -1033,7 +1033,6 @@ void CScript_Constructor(CScript *script, const char *name); // 0x004084E8
 void CScript_Destructor(CScript *script); // 0x004085D9
 void switchOff(CScript *script, const CTrigger *trigger); // CUSTOM
 int isOff(const CScript *script, const CTrigger *trigger); // CUSTOM
-void switchOn(CScript *script); // CUSTOM
 void *CScript_ScalarDelete(CScript *this, int flags); // 0x004B9AB0
 CFunction *CScript_AddFunction(CScript *script, const char *name, const char *sig); // 0x0040887A
 CFunction *CScript_FindFunction(CScript *script, const char *name); // 0x00408936
