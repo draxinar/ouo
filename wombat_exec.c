@@ -3179,13 +3179,6 @@ fail:
  * (IsNPC) and byte[6] (removedFromWorld). On failure, formats
  * "%s: NPC id is invalid.\n" via sprintf to a local buffer (discarded)
  * if caller is non-NULL. Returns entity or NULL.
- *
- * FIXED: Binary uses VT_IsNPC (vtable[0xE4]) which rejects players,
- * making mobileHasObjWithListObjOfObj unable to search player
- * inventories. This breaks Q4X6 house ownership checks for players
- * (only NPCs pass). Changed to VT_IsMobile (vtable[0xD0]) so the
- * function accepts both players and NPCs, matching the intent of
- * script callers like Q4X6 which pass player serials.
  */
 static CItem *
 FindMobileEntityValidated(uint32_t serial, const char *caller)
@@ -3196,7 +3189,7 @@ FindMobileEntityValidated(uint32_t serial, const char *caller)
 	ent = CWorld_FindBySerial(g_World, serial);
 	if (ent == NULL)
 		goto fail;
-	if (!VT_IsMobile(ent))
+	if (!VT_IsNPC(ent))
 		goto fail;
 	if (!ent->resourceEntity.entity.removedFromWorld)
 		return ent;
