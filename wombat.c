@@ -181,9 +181,10 @@ int g_ScriptReturnFlag;
  * 0x00644998 - Conversation return string buffer
  *
  * Set by setConvoRet handler, read by conversation dispatch.
- * Binary: standalone global char[256] at 0x00644998.
+ * Binary: standalone global char[256] at 0x00644998. A rumor of human.m can be
+ * longer than that.
  */
-char g_ConvoReturnStr[256];
+char g_ConvoReturnStr[1024];
 
 /*
  * Hint/Rumor System (binary: g_HintSystem at 0x00698E90)

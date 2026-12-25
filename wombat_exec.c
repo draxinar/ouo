@@ -6268,12 +6268,15 @@ const int32_t g_DirDeltaY[8] = { -1, -1, 0, 1, 1, 1, 0, -1 };
  * 0x004111D7 - setConvoRet
  *
  * Copies str into the conversation return buffer.
+ *
+ * FIXED: cuts a text that is longer than the buffer, where the binary writes
+ * over what lies behind it.
  */
 void
 Script_setConvoRet(CString *str)
 {
 	char *s = CString_GetData(str);
-	strcpy(g_ConvoReturnStr, s);
+	snprintf(g_ConvoReturnStr, sizeof(g_ConvoReturnStr), "%s", s);
 }
 
 /*
