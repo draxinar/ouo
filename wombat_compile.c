@@ -34,6 +34,7 @@ static int g_ScriptParserState;
 enum {
 	TOKEN_SIZE = 128, // of the buffers for a token outside an expression
 	NAMES_SIZE = 132, // of the buffer for the names of the parameters
+	SIG_SIZE = 256, // of the buffers for the types of arguments
 	OPEN_COUNT = 130, // of the nodes that StoreHandlerResult finds open
 	LABEL_COUNT = 128, // of the labels and gotos in a block
 };
@@ -1290,7 +1291,7 @@ skipToken(const char *p)
 static int
 isWholeScript(const char *bytecode, long size)
 {
-	const char *p, *end = bytecode + size;
+	const char *p, *text, *end = bytecode + size;
 	uint16_t number;
 	int isText, depth = 0, ended = 1;
 
@@ -1303,8 +1304,9 @@ isWholeScript(const char *bytecode, long size)
 			memcpy(&number, p + 2, sizeof(number));
 			if (number >= CVector_GetCount16((CVector *)&g_ScriptStringDB))
 				return 0;
-			isText = strchr(CScriptStringDB_Get(&g_ScriptStringDB, number), '"') != NULL;
-			if (isText != ScriptTokenizer_MatchToken(p, T_STR) || (isText && ended))
+			text = CScriptStringDB_Get(&g_ScriptStringDB, number);
+			isText = strchr(text, '"') != NULL;
+			if (*text == '\0' || isText != ScriptTokenizer_MatchToken(p, T_STR) || (isText && ended))
 				return 0;
 		}
 		ended = ScriptTokenizer_MatchToken(p, SM_SEMI) || ScriptTokenizer_MatchToken(p, SM_RBRACE);
@@ -1870,14 +1872,14 @@ ParseInherits(const char *stream)
  * the function prototype on the current compile script.
  *
  * FIXED: returns NULL for one without a type, where the binary reads past the
- * end of its type table.
+ * end of its type table, and for one with more parameters than sigBuf holds.
  */
 static const char *
 ParseForward(const char *stream)
 {
 	char typeBuf[128];
 	char nameBuf[128];
-	char sigBuf[128];
+	char sigBuf[TOKEN_SIZE];
 	char semiBuf[128];
 	int typeId;
 
@@ -1985,7 +1987,8 @@ ParseFunctionParams(const char *stream, char *sigBuf, char *paramNamesBuf)
  * Returns updated stream pointer, or NULL on error.
  *
  * FIXED: returns NULL for a parameter without a type, where the binary reads
- * past the end of its type table.
+ * past the end of its type table, and for more parameters than the TOKEN_SIZE
+ * bytes of sigBuf hold, where it writes past their end.
  */
 const char *
 ParseParamSignature(const char *stream, char *sigBuf)
@@ -2026,7 +2029,7 @@ ParseParamSignature(const char *stream, char *sigBuf)
 
 		// Convert type keyword to sig char
 		typeId = GetTypeId(typeBuf);
-		if (typeId == WTYPE_COUNT)
+		if (typeId == WTYPE_COUNT || paramIndex + 2 == TOKEN_SIZE)
 			return NULL;
 		sigBuf[paramIndex + 1] = g_WombatTypeCodes[typeId];
 		paramIndex++;
@@ -2568,6 +2571,9 @@ StoreTypesFromSig(CFunction *funcEntry, ResultNode *chain)
  * leading character is 'u' (unknown return type) and each
  * subsequent character is the type code resolved for one argument
  * node. Returns sigBuf.
+ *
+ * FIXED: returns NULL for more arguments than the SIG_SIZE bytes of sigBuf
+ * hold. The binary writes past their end.
  */
 char *
 BuildSignature(char *sigBuf, ResultNode *chain)
@@ -2578,6 +2584,8 @@ BuildSignature(char *sigBuf, ResultNode *chain)
 	sigBuf[0] = 'u';
 
 	while (chain != NULL) {
+		if (pos == SIG_SIZE - 1)
+			return NULL;
 		int typeIdx = ResolveResultType(g_ScriptCompiler->script, chain, &flag);
 		sigBuf[pos] = g_WombatTypeCodes[typeIdx];
 		chain = chain->next;
@@ -2655,7 +2663,7 @@ ParseStatementBlock(const char *stream, CFuncScope *scope, int retTypeId)
 	const BuiltinHandlerEntry *closingHandler;
 	ResultNode *resultChain;
 	ResultNode *loop;
-	char sigBuf[256];
+	char sigBuf[SIG_SIZE];
 	int typeLoop;
 	const BuiltinHandlerEntry *poppedHandler;
 	char returnSig[4];
@@ -2847,10 +2855,8 @@ generic_handler:
 			if (stream == NULL)
 				goto cleanup;
 
-			if (closingHandler == NULL) {
-				BuildSignature(sigBuf, resultChain);
+			if (closingHandler == NULL && BuildSignature(sigBuf, resultChain) != NULL)
 				closingHandler = LookupHandler(tokenBuf, sigBuf);
-			}
 			if (closingHandler == NULL)
 				goto cleanup;
 			StoreHandlerArgNodes(closingHandler, resultChain);
@@ -2992,7 +2998,7 @@ EvaluateExpression(CFuncScope *scope, const char *stream, ResultNode **chain, in
 	ResultNode *tmpNode; // var_110h
 	CFunction *findResult; // var_10ch
 	const BuiltinHandlerEntry *handler; // var_108h
-	char sigBuf[256]; // var_104h
+	char sigBuf[SIG_SIZE]; // var_104h
 	ResultNode *tmpPrev; // var_4h
 
 	stream = readToken(stream, tokenBuf, sizeof(tokenBuf));
@@ -3042,7 +3048,8 @@ EvaluateExpression(CFuncScope *scope, const char *stream, ResultNode **chain, in
 			if (stream == NULL)
 				return NULL;
 
-			BuildSignature(sigBuf, tmpNode);
+			if (BuildSignature(sigBuf, tmpNode) == NULL)
+				return NULL;
 			handler = LookupHandler(tokenBuf, sigBuf);
 			if (handler == NULL)
 				return NULL;
@@ -3149,7 +3156,8 @@ EvaluateExpression(CFuncScope *scope, const char *stream, ResultNode **chain, in
 			typeIdx = ResolveResultType(g_ScriptCompiler->script, tmpNode, &rtFlag);
 			USED(typeIdx);
 
-			BuildSignature(sigBuf, tmpNode);
+			if (BuildSignature(sigBuf, tmpNode) == NULL)
+				return NULL;
 			binOpHandler = LookupHandler(g_OperatorTable[oprIndex].name, sigBuf);
 
 			if (binOpHandler == NULL)

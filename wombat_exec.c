@@ -2315,6 +2315,9 @@ AddVarToScope(CFuncScope *scope, int typeId, const char *name)
  * (for the first 20 keyword-style entries) or strcmp; the signature
  * match is case-insensitive and supports 'u' as a wildcard and '*'
  * as a "match the rest" terminator. Returns the entry or NULL.
+ *
+ * FIXED: cuts the text that it makes for no entry. For a long name or many
+ * arguments the binary writes it past the end of msgBuf.
  */
 const BuiltinHandlerEntry *
 LookupHandler(const char *name, const char *typeSig)
@@ -2392,7 +2395,7 @@ LookupHandler(const char *name, const char *typeSig)
 	}
 
 	// Dead code - result unused
-	sprintf(msgBuf, "Could not find function with name '%s' and args '%s'", name ? name : "(null)", typeSig ? typeSig : "(null)");
+	snprintf(msgBuf, sizeof(msgBuf), "Could not find function with name '%s' and args '%s'", name ? name : "(null)", typeSig ? typeSig : "(null)");
 	return NULL;
 }
 
