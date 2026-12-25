@@ -1808,6 +1808,9 @@ found_direction:
  * NPC pathfinding walk step, called while pathArray != 0. Reads the current
  * path step, advances the index, then either turns or walks toward it.
  * Fires event 0x1F when the destination is reached, 0x20 on failure.
+ *
+ * FIXED: returns when a trap has killed the NPC within the step. The binary
+ * goes on with the memory of the dead one and frees its path again.
  */
 static void
 NPC_PathWalk(CNPC *npc)
@@ -1872,6 +1875,8 @@ NPC_PathWalk(CNPC *npc)
 
 	if (((int (*)(void *, int, int *))VT_FN((CItem *)npc, VT_WALK_CHECK))(npc, stepDir, &walkZ)) {
 		((void (*)(void *, int, int))VT_FN((CItem *)npc, VT_DO_WALK))(npc, stepDir, walkZ);
+		if (npc != g_currentNPC)
+			return;
 
 		if (Path_AtStep(&stepLoc, npcLoc, (int)((CMobile *)npc)->direction)) {
 			if (npc->pathArray == 0) {
