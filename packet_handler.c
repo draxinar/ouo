@@ -4925,6 +4925,9 @@ HandlePacket_AddResource(CPlayer *this, uint8_t *buf)
  * g_MapBlocks[idx].cells[(y&7)*8+(x&7)].z, validates bounds via
  * IsValidCoord, then calls SetTerrainTile(player, x, y, -666,
  * currentZ + (int8_t)delta).
+ *
+ * FIXED: validates the place first. The binary reads the cell of one that is
+ * off the map as well.
  */
 void
 HandlePacket_ELEVCHANGE(CPlayer *this, uint8_t *buf)
@@ -4940,12 +4943,12 @@ HandlePacket_ELEVCHANGE(CPlayer *this, uint8_t *buf)
 	GetWord(buf, &off, &y);
 	GetByte(buf, &off, &delta);
 
+	if (!CBlockManager_IsValidCoord(&g_SpatialGrid, (int)(x & 0xFFFF), (int)(y & 0xFFFF)))
+		return;
+
 	blockIdx = CBlockManager_GetBlockIndex(&g_SpatialGrid, (int)(x & 0xFFFF), (int)(y & 0xFFFF), 0);
 
 	currentZ = (int)g_MapBlocks[blockIdx].cells[((y & 0xFFFF) & 7) * 8 + ((x & 0xFFFF) & 7)].z;
-
-	if (!CBlockManager_IsValidCoord(&g_SpatialGrid, (int)(x & 0xFFFF), (int)(y & 0xFFFF)))
-		return;
 
 	SetTerrainTile((intptr_t)this, (int)(x & 0xFFFF), (int)(y & 0xFFFF), -666, currentZ + (int)(int8_t)delta);
 }
