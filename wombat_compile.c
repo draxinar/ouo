@@ -419,9 +419,8 @@ StoreMemberResult(ResultNode **chain, const char *tokenBuf)
  * Parser_TrackHandlerTriplet so Wombat_FreeHandlerTriplets can
  * release them for valgrind. It also returns 0 for blocks that do not
  * fit together, as an end without its start or a continue outside a
- * loop, where the binary reads in front of its table, for more open
- * nodes than the table holds, and for a for loop without a step and a
- * body, where the binary crashes.
+ * loop, where the binary reads in front of its table, and for more
+ * open nodes than the table holds.
  */
 int
 StoreHandlerResult(ResultNode **chain, const BuiltinHandlerEntry *handler, ResultNode *argChain)
@@ -536,8 +535,6 @@ StoreHandlerResult(ResultNode **chain, const BuiltinHandlerEntry *handler, Resul
 		// Move node after matches[matchCount-2] to just before
 		// matches[matchCount-1]
 		scan = matches[matchCount - 2]->next;
-		if (scan == matches[matchCount - 1])
-			return 0;
 		matches[matchCount - 2]->next = scan->next;
 
 		walkPtr = matches[matchCount - 2];
@@ -2619,6 +2616,10 @@ StoreHandlerArgNodes(const BuiltinHandlerEntry *handler, ResultNode *nodes)
  * returns NULL for a function that returns a list or a Unicode string,
  * for which there is no TK_RETURN, and for a goto without its label.
  * The binary crashes on the one and passes over the other.
+ *
+ * FIXED: a for loop without a step is a while loop. The binary moves the
+ * first statement of its body to the end, as if it were the step, and
+ * crashes when the body is empty.
  */
 const char *
 ParseStatementBlock(const char *stream, CFuncScope *scope, int retTypeId)
@@ -2630,6 +2631,7 @@ ParseStatementBlock(const char *stream, CFuncScope *scope, int retTypeId)
 	int stmtType;
 	const BuiltinHandlerEntry *closingHandler;
 	ResultNode *resultChain;
+	ResultNode *loop;
 	char sigBuf[256];
 	int typeLoop;
 	const BuiltinHandlerEntry *poppedHandler;
@@ -2726,6 +2728,8 @@ for_condition:
 
 				if (!StoreHandlerResult((ResultNode **)&scope->bodyStream, LookupHandler("TK_WHILE", "vi"), resultChain))
 					goto cleanup;
+				for (loop = (ResultNode *)(uintptr_t)scope->bodyStream; loop->next != NULL; loop = loop->next)
+					;
 
 				stream = ScriptTokenizer_ReadToken(stream, tokenBuf2);
 
@@ -2738,7 +2742,11 @@ for_condition:
 
 				stream = ScriptTokenizer_ReadToken(stream, tokenBuf2);
 
-				CNodeList_Push(&handlerStack, (uintptr_t)LookupHandler("TK_FOR", "vii"));
+				// With TK_FOR, the node behind loop goes to the end of the body.
+				if (loop->next != NULL)
+					CNodeList_Push(&handlerStack, (uintptr_t)LookupHandler("TK_FOR", "vii"));
+				else
+					CNodeList_Push(&handlerStack, (uintptr_t)LookupHandler("TK_WHILE", "vi"));
 				goto loop_restart;
 			}
 
