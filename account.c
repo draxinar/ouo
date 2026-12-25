@@ -337,24 +337,28 @@ keepLine(const char *mark, const char *line)
  * login name: the name starts it, or stands before a credential in it, as
  * where an editor joined two lines, even without a space. splitLogin may find
  * another name in it, when the field behind the name is damaged. In a remark, a
- * salt has to follow the name.
+ * salt has to follow the name, and the first line of the two may have been one
+ * of several words.
  */
 static int
 isKept(const char *login)
 {
 	size_t len = strlen(login);
-	const char *line, *name, *credential, *end;
+	const char *line, *name, *word, *credential, *end;
 	int joined;
 
 	for (line = keptLines; line != NULL && *line != '\0'; line += strcspn(line, "\n") + 1) {
 		name = line + strspn(line, "# \t");
 		if (strncasecmp(name, login, len) == 0 && !isalnum((unsigned char)name[len]) && (*line != '#' || hasSalt(name)))
 			return 1;
+		word = name + strcspn(name, " \t");
 		joined = 0;
 		for (credential = line; (credential = findCredential(credential)) != NULL; credential += CREDENTIAL_LEN) {
 			end = credential;
 			while (end > line && (end[-1] == ' ' || end[-1] == '\t'))
 				end--;
+			if (*line == '#' && word < end)
+				joined = 1;
 			if ((size_t)(end - line) >= len) {
 				name = end - len;
 				if (strncasecmp(name, login, len) == 0 && (joined || name == line || !isalpha((unsigned char)name[-1])))
