@@ -216,6 +216,7 @@ void DeductSpawnFromBank(CItem *thing, uint16_t templateId, CLocation *loc);
 void ResBank_Repay(CResourceNode *node, int32_t amount);
 void ResBank_MoveDebt(CResourceNode *to, CResourceNode *from, int32_t amount);
 void ResBank_Moved(CItem *source, CResourceNode *from, CResourceNode *to, int32_t amount);
+int ResBank_GrowsBack(CItem *source, CResourceNode *node);
 void ResBank_Spent(CItem *source, CResourceNode *from, int32_t amount);
 void ResBank_TakeStock(void);
 

@@ -1340,6 +1340,9 @@ CResourceMobile_Constructor(CMobile *mob, uint16_t bodyType, uint8_t flag, CLoca
  * the list's scalar deleting destructor (0x00484380), frees resource
  * template pointers, chains to CMobile_Destructor.
  *
+ * CUSTOM (FEAT_CLOSED_ECONOMY): what the shelter took from the land grows back
+ * by itself (CNPC_PurseShelterHandler).
+ *
  * CUSTOM (FEAT_PERNPC_RESPAWN): death enqueues a per-NPC respawn.
  */
 void
@@ -1376,7 +1379,8 @@ CResourceMobile_Destructor(CNPC *npc)
 				node = CResourceEntity_FindNode(spawnOwner, (uint16_t)npc->homeInfo1, 3);
 				if (node != NULL) {
 					CResourceEntity_NotifyPreModify(spawnOwner);
-					node->value3 += npc->homeInfo2;
+					if (!ResBank_GrowsBack(spawnOwner, node))
+						node->value3 += npc->homeInfo2;
 					CResourceEntity_NotifyPostModify(spawnOwner);
 					CResourceEntity_NotifyPostModifyIfActive(spawnOwner);
 				} else {
@@ -5853,6 +5857,9 @@ CNPC_ResourceWanderPost(CNPC *npc)
  * with no resource target, starts a random wander. Otherwise locates
  * the target's resource node, consumes resourceRate from it, stamps
  * the gathering info into homeInfo1/2/3 and kicks off the next cycle.
+ *
+ * CUSTOM (FEAT_CLOSED_ECONOMY): the bank gets what the shelter took from the
+ * land, and lets it grow back.
  */
 static void
 CNPC_PurseShelterHandler(CNPC *npc)
@@ -5905,6 +5912,7 @@ CNPC_PurseShelterHandler(CNPC *npc)
 
 	CResourceEntity_NotifyPreModify(target);
 	node->value3 -= npc->resourceRate;
+	ResBank_Spent(target, node, npc->resourceRate);
 	CResourceEntity_NotifyPostModify(target);
 	CResourceEntity_NotifyPostModifyIfActive(target);
 

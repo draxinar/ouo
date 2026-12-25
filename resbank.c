@@ -5873,6 +5873,18 @@ isStock(CItem *source, CResourceNode *node)
 }
 
 /*
+ * Custom - ResBank_GrowsBack
+ *
+ * Tells whether the bank fills source's node up again with what was taken, as it
+ * does with the stock of the land under FEAT_CLOSED_ECONOMY.
+ */
+int
+ResBank_GrowsBack(CItem *source, CResourceNode *node)
+{
+	return feat(FEAT_CLOSED_ECONOMY) && isStock(source, node);
+}
+
+/*
  * Custom - ResBank_Moved
  *
  * Settles the ledger of FEAT_CLOSED_ECONOMY after amount units of source's node
