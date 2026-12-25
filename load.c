@@ -771,6 +771,22 @@ SaveAll_ResBank(void)
 }
 
 /*
+ * Custom - refuseFile
+ *
+ * Ends the server, and logs what is wrong with the file at path.
+ */
+static void
+refuseFile(const char *path, const char *why)
+{
+	char name[256], buf[320];
+
+	snprintf(name, sizeof(name), "%s", path);
+	snprintf(buf, sizeof(buf), "the server cannot start: %s: %s", strlwr(name), why);
+	EventLogger_Log(&g_EventLogger, 0, 0, 0, "", "load", "error", buf);
+	exit(EX_CONFIG);
+}
+
+/*
  * Custom - checkFile
  *
  * Ends the server when the file at path is missing or has less than size
@@ -779,26 +795,17 @@ SaveAll_ResBank(void)
 static void
 checkFile(const char *path, long size)
 {
-	char name[256], buf[320];
-	const char *why;
 	FILE *fp;
 	int whole;
 
 	errno = ENOENT;
 	fp = fopen_ServerSide(path, "rb");
-	if (fp != NULL) {
-		whole = fseek_ServerSide(fp, size - 1, SEEK_SET) == 0 && fgetc_ServerSide(fp) != EOF;
-		fclose_ServerSide(fp);
-		if (whole)
-			return;
-		why = "the file is cut short";
-	} else {
-		why = strerror(errno);
-	}
-	snprintf(name, sizeof(name), "%s", path);
-	snprintf(buf, sizeof(buf), "the server cannot start: %s: %s", strlwr(name), why);
-	EventLogger_Log(&g_EventLogger, 0, 0, 0, "", "load", "error", buf);
-	exit(EX_CONFIG);
+	if (fp == NULL)
+		refuseFile(path, strerror(errno));
+	whole = fseek_ServerSide(fp, size - 1, SEEK_SET) == 0 && fgetc_ServerSide(fp) != EOF;
+	fclose_ServerSide(fp);
+	if (!whole)
+		refuseFile(path, "the file is cut short");
 }
 
 /*
@@ -826,6 +833,67 @@ indexedSize(const char *path)
 }
 
 /*
+ * Custom - readBook
+ *
+ * Reads a book from size bytes of books.mul as CBookContent_parse does, and
+ * reports whether it ends where they do.
+ */
+static int
+readBook(FILE *books, long size)
+{
+	uint32_t pages, lines;
+	long end;
+	int len;
+
+	end = ftell_ServerSide(books) + size;
+	if (fread_ServerSide(&pages, sizeof(pages), 1, books) != 1)
+		return 0;
+	fseek_ServerSide(books, 60 + 30, SEEK_CUR); // title and author
+	for (; pages > 0; pages--) {
+		if (fread_ServerSide(&lines, sizeof(lines), 1, books) != 1)
+			return 0;
+		for (; lines > 0; lines--) {
+			len = fgetc_ServerSide(books);
+			if (len <= 0 || len > INT8_MAX || fseek_ServerSide(books, len - 1, SEEK_CUR) != 0 || fgetc_ServerSide(books) != '\0')
+				return 0;
+		}
+	}
+	return ftell_ServerSide(books) == end;
+}
+
+/*
+ * Custom - checkBooks
+ *
+ * Ends the server when books.idx has an entry without a book in books.mul.
+ */
+static void
+checkBooks(void)
+{
+	static const char path[] = "../.rundir/books.mul";
+	int32_t entry[3];
+	char why[64];
+	FILE *index, *books;
+	int i;
+
+	checkFile("../.rundir/books.idx", BOOK_TABLE_SIZE * sizeof(entry));
+	checkFile(path, 1);
+	index = fopen_ServerSide("../.rundir/books.idx", "rb");
+	books = fopen_ServerSide(path, "rb");
+	if (index == NULL || books == NULL)
+		refuseFile(path, strerror(errno));
+	for (i = 0; i < BOOK_TABLE_SIZE; i++) {
+		if (fread_ServerSide(entry, sizeof(entry), 1, index) != 1 || entry[0] == -1)
+			continue;
+		if (fseek_ServerSide(books, entry[0], SEEK_SET) != 0 || !readBook(books, entry[1])) {
+			snprintf(why, sizeof(why), "book %d is damaged, or books.idx is", i);
+			refuseFile(path, why);
+		}
+	}
+	fclose_ServerSide(index);
+	fclose_ServerSide(books);
+}
+
+/*
  * Custom - hasFile
  *
  * Reports whether .rundir has a file of that name.
@@ -847,10 +915,10 @@ hasFile(const char *name)
 /*
  * Custom - CheckGameFiles
  *
- * Ends the server when a file that every start reads is missing or empty, or
- * when one of the map or of the books is cut short. Some loaders crash on such
- * a file. Others leave their part of the world empty, and the server would drop
- * what stands there and save the rest. LoadGumpDimTable makes a missing
+ * Ends the server when a file that every start reads is missing or empty, when
+ * one of the map is cut short, or when a book is damaged. Some loaders crash on
+ * such a file. Others leave their part of the world empty, and the server would
+ * drop what stands there and save the rest. LoadGumpDimTable makes a missing
  * artdim.dat from the art.
  */
 void
@@ -896,8 +964,7 @@ CheckGameFiles(void)
 	checkFile(GLOBAL_file_map0_mul, blocks * (4 + 64 * 3)); // a header and 64 cells
 	checkFile(GLOBAL_file_staidx0_mul, blocks * 12);
 	checkFile(GLOBAL_file_statics0_mul, indexedSize(GLOBAL_file_staidx0_mul));
-	checkFile("../.rundir/books.idx", BOOK_TABLE_SIZE * 12);
-	checkFile("../.rundir/books.mul", indexedSize("../.rundir/books.idx"));
+	checkBooks();
 	for (i = 0; i < nelem(own); i++) {
 		snprintf(path, sizeof(path), "../.rundir/%s/%s", g_Config.serverName, own[i]);
 		checkFile(path, 1);
