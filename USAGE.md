@@ -74,20 +74,27 @@ $ sudo journalctl -u ouo -f
 
 `sudo journalctl -t ouo-coredump -e` shows the stack trace of a crash.
 
-To upgrade, pull and build the source, and install it:
+To upgrade, pull and build the source, and install it. Then update the game data, which belong to the same version, while the server is stopped:
 
 ```
 $ git pull && make
 $ sudo make install
 $ sudo systemctl daemon-reload
-$ sudo systemctl restart ouo
+$ sudo systemctl stop ouo
+$ cd /opt/ouo/.rundir
+$ sudo -u ouo git fetch
+$ sudo -u ouo git checkout --no-overlay origin/main -- . ':(exclude)uogolddemo/dyn*0.mul'
+$ sudo -u ouo git reset -q origin/main
+$ sudo systemctl start ouo
 ```
+
+The world and the accounts stay. The other files of the repository are replaced, with your changes to them: `sudo -u ouo git status --short` names these before. `git pull` refuses to update a world that the server has saved, and `git stash` would take it away. A local install has its game data in `../.rundir`.
 
 An older version of this guide had the source in `/opt/ouo/src`, where it belongs to `ouo`. Clone it anew into a directory of your own, since root runs its Makefile. Also install the tools named above, which that version left out.
 
 Units in `/etc/systemd/system`, where a version from before 12 May 2026 put them, go before the new ones. Remove them before the `daemon-reload`: `sudo rm /etc/systemd/system/ouo*.service /etc/systemd/system/ouo*.timer`
 
-Before you go back to an older version of the server, stop this one and check that the log ends in `shutdown complete`. If it does not, start and stop the server once more: an older one cannot finish a save that was interrupted. Also mend the lines of `access.list` that the log reports with `skipping`, since an older one deletes them. Players who were trading at the stop miss what they had offered until this version runs again.
+Before you go back to an older version of the server, stop this one and check that the log ends in `shutdown complete`. If it does not, start and stop the server once more: an older one cannot finish a save that was interrupted. Also mend the lines of `access.list` that the log reports with `skipping`, since an older one deletes them. It has no remarks there: a player whose line you put behind a `#` gets in again, with a new account. Players who were trading at the stop miss what they had offered until this version runs again.
 
 The server does not start without one of its game files, and logs `the server cannot start` with the name of the file. It does not start on a damaged world either, such as an index (`dynidx0.mul`) and data (`dynamic0.mul`) of two saves, and logs `the world cannot be loaded`. Go back to an archive then, or to the save before the last one, which lies beside the files: copy `dynidx0.bkp`, `dynamic0.bkp` and `resbank.bkp`, where there is one, over their `.mul` files.
 
@@ -108,7 +115,7 @@ Accounts are stored in `../.rundir/access.list`, one line per account:
 login salt_hex:hash_hex accountNum flags plevel [chatName]
 ```
 
-The login may hold spaces: it ends before the first field with a colon. A chat nickname of up to 31 characters may follow the `plevel`. A line that starts with `#` is a remark, and longer text behind the `plevel` becomes one.
+The login may hold spaces: it ends before the first field with a colon. A chat nickname of up to 31 characters may follow the `plevel`. A line that starts with `#` is a remark, and longer text behind the `plevel` becomes one. An account that an older version made under a name with a `#` in front comes back when you give it another name there.
 
 Accounts auto-create on first login, so to promote a user:
 
