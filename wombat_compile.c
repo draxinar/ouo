@@ -2601,6 +2601,24 @@ StoreHandlerArgNodes(const BuiltinHandlerEntry *handler, ResultNode *nodes)
 }
 
 /*
+ * Custom - hasHandlers
+ *
+ * Tells whether each node of chain that stands for a handler has one, and each
+ * node of its arguments.
+ */
+static int
+hasHandlers(const ResultNode *chain)
+{
+	for (; chain != NULL; chain = chain->next) {
+		if (chain->type > 1) // neither a handler nor a function
+			continue;
+		if ((chain->type == 0 && chain->value == 0) || !hasHandlers((const ResultNode *)chain->extra))
+			return 0;
+	}
+	return 1;
+}
+
+/*
  * 0x00429340 - ParseStatementBlock (parse-time compiler)
  *
  * Compiles statements until a closing brace into the function or
@@ -2611,11 +2629,16 @@ StoreHandlerArgNodes(const BuiltinHandlerEntry *handler, ResultNode *nodes)
  * StoreGotoResult. After the loop, ResolveGotoLabels patches up
  * label references. Returns the cursor past the block.
  *
- * FIXED: the binary crashes when LookupHandler returns NULL for an
- * unknown builtin name; we guard the StoreHandlerArgNodes call. It also
- * returns NULL for a function that returns a list or a Unicode string,
- * for which there is no TK_RETURN, and for a goto without its label.
- * The binary crashes on the one and passes over the other.
+ * FIXED: returns NULL for what no handler fits: an if on a string, a
+ * return in a function that returns a list or a Unicode string, or a
+ * getObjVar for a Unicode string. The binary crashes there, or when the
+ * script runs.
+ *
+ * FIXED: returns NULL for what the binary runs in another way than it is
+ * written: a goto without its label, and a statement that begins with an
+ * unknown name or with an operator. A block may stand on its own, where the
+ * binary takes its end for that of the function. A parenthesis, a comma or a
+ * number that a statement leaves over means nothing, as in the binary.
  *
  * FIXED: a for loop without a step is a while loop. The binary moves the
  * first statement of its body to the end, as if it were the step, and
@@ -2649,9 +2672,6 @@ ParseStatementBlock(const char *stream, CFuncScope *scope, int retTypeId)
 			break;
 
 		stmtType = ClassifyStatement(tokenBuf, scope);
-
-		if (stmtType > STMT_GOTO)
-			goto loop_restart;
 
 		switch (stmtType) {
 		case STMT_VAR_DECL:
@@ -2787,6 +2807,8 @@ generic_handler:
 
 			if (CompareTokenType(tokenBuf, SM_RBRACE)) {
 				poppedHandler = (BuiltinHandlerEntry *)(uintptr_t)CNodeList_Pop(&handlerStack);
+				if (poppedHandler == NULL)
+					goto loop_restart;
 
 				if (poppedHandler->handler == (uintptr_t)Handler_FOR) {
 					closingHandler = LookupHandler("TK_ENDFOR", "v");
@@ -2829,12 +2851,8 @@ generic_handler:
 				BuildSignature(sigBuf, resultChain);
 				closingHandler = LookupHandler(tokenBuf, sigBuf);
 			}
-
-			// Binary bug: no NULL check on closingHandler.
-			// If LookupHandler fails (missing builtin), skip.
-			if (closingHandler == NULL) {
-				goto loop_restart;
-			}
+			if (closingHandler == NULL)
+				goto cleanup;
 			StoreHandlerArgNodes(closingHandler, resultChain);
 
 			if (stream != NULL) {
@@ -2874,7 +2892,18 @@ generic_handler:
 			StoreGotoResult((ResultNode **)&scope->bodyStream, tokenBuf);
 			goto loop_restart;
 
+		case STMT_INT_LITERAL:
+		case STMT_STR_LITERAL:
+		case STMT_USTR_LITERAL:
+		case STMT_SEMI:
+			goto loop_restart;
+
 		default:
+			// A block of its own has no node that ends it.
+			if (CompareTokenType(tokenBuf, SM_LBRACE))
+				CNodeList_Push(&handlerStack, 0);
+			else if (!CompareTokenType(tokenBuf, SM_LPAREN) && !CompareTokenType(tokenBuf, SM_RPAREN) && !CompareTokenType(tokenBuf, SM_COMMA))
+				goto cleanup;
 			goto loop_restart;
 		}
 
@@ -2883,7 +2912,7 @@ loop_restart:
 		continue;
 	}
 
-	if (!ResolveGotoLabels((ResultNode *)(uintptr_t)scope->bodyStream))
+	if (!ResolveGotoLabels((ResultNode *)(uintptr_t)scope->bodyStream) || !hasHandlers((ResultNode *)(uintptr_t)scope->bodyStream))
 		goto cleanup;
 
 	// Return type handler scan
@@ -2946,7 +2975,8 @@ cleanup:
  * FIXED: the binary passes LookupHandler's result straight into
  * StoreHandlerArgNodes at 0x0042A505 with no NULL test, so an operator
  * whose handler is missing from the table faults inside it. Here the
- * expression is abandoned and the caller reports a parse failure.
+ * expression is abandoned and the caller reports a parse failure. So it
+ * is for an unknown name, which the binary passes over.
  */
 const char *
 EvaluateExpression(CFuncScope *scope, const char *stream, ResultNode **chain, int endToken)
@@ -3131,7 +3161,11 @@ EvaluateExpression(CFuncScope *scope, const char *stream, ResultNode **chain, in
 			break;
 
 		default:
-			break;
+			// Ours: a type in front of a value and one comma more mean nothing.
+			if (endToken == -1 || (GetTypeId(tokenBuf) == WTYPE_COUNT && !CompareTokenType(tokenBuf, SM_COMMA)))
+				return NULL;
+			stream = readToken(stream, tokenBuf, sizeof(tokenBuf));
+			continue;
 		}
 
 		if (endToken == -1)
