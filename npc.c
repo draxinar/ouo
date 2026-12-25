@@ -2031,12 +2031,13 @@ CNPC_Heartbeat(CNPC *npc)
 		// and it has found no food, it bleeds HP each heartbeat and dies
 		// through the normal death path, leaving a corpse for scavengers.
 		// Exempt: non-eaters (no food appetite, via isEater), tamed pets
-		// (player owner), human-bodied NPCs (townsfolk/vendors/guards),
-		// and invulnerable mobiles. Damage is maxHp/8 (floor 1) so death
-		// takes ~8 starving heartbeats regardless of creature size; a fed
-		// creature refills before reaching 0.
-		if (isEater && npc->mobile.stomach == 0 && !CMobile_IsInvulnerable(mob) && !CMobile_IsHumanBodyType(mob) &&
-		        (mob->owner == NULL || !VT_IsPlayer((CItem *)mob->owner))) {
+		// (isPet: what a player feeds them stills no hunger, since the
+		// script function eatObject does nothing), human-bodied NPCs
+		// (townsfolk/vendors/guards), and invulnerable mobiles. Damage is
+		// maxHp/8 (floor 1) so death takes ~8 starving heartbeats
+		// regardless of creature size; a fed creature refills before
+		// reaching 0.
+		if (isEater && npc->mobile.stomach == 0 && !CMobile_IsInvulnerable(mob) && !CMobile_IsHumanBodyType(mob) && !CMobile_IsPet(mob)) {
 			int dmg = (int)mob->maxHp / 8;
 			if (dmg < 1)
 				dmg = 1;
