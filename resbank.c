@@ -2923,6 +2923,36 @@ SpawnAgain(uint16_t templateId, int16_t x, int16_t y, int16_t z)
 }
 
 /*
+ * Custom - extendOverShop
+ *
+ * Extends box, one of the sub-regions of entry, over those of the same name
+ * that touch it or one another, with a wall between them at most: the rooms of
+ * one shop. What lies further away is another shop of that name.
+ */
+static void
+extendOverShop(CResBankRegion *region, ResSpawnEntry *entry, SubRegion *box)
+{
+	const SubRegion *room;
+	SubRegion before;
+	int i;
+
+	do {
+		before = *box;
+		for (i = 0; i < entry->numSubRegions; i++) {
+			room = (SubRegion *)((char *)region->templateDb + entry->subRegionIds[i] * sizeof(SubRegion));
+			if (strcmp(room->name, box->name) != 0 || room->x1 > box->x2 + 1 || room->x2 < box->x1 - 1 || room->y1 > box->y2 + 1 || room->y2 < box->y1 - 1)
+				continue;
+			box->x1 = room->x1 < box->x1 ? room->x1 : box->x1;
+			box->y1 = room->y1 < box->y1 ? room->y1 : box->y1;
+			box->z1 = room->z1 < box->z1 ? room->z1 : box->z1;
+			box->x2 = room->x2 > box->x2 ? room->x2 : box->x2;
+			box->y2 = room->y2 > box->y2 ? room->y2 : box->y2;
+			box->z2 = room->z2 > box->z2 ? room->z2 : box->z2;
+		}
+	} while (box->x1 != before.x1 || box->y1 != before.y1 || box->x2 != before.x2 || box->y2 != before.y2);
+}
+
+/*
  * 0x004AFC4B - CResBankRegion::SpawnInSubRegion
  *
  * Picks a random sub-region from entry, computes a density cap,
@@ -2935,9 +2965,9 @@ SpawnAgain(uint16_t templateId, int16_t x, int16_t y, int16_t z)
  * area/2560.
  *
  * FIXED: shopkeeper multi-box sub-region density.
- * When noWander is set, count density across the union of all
- * same-named sub-regions instead of only the chosen box - shops
- * often span multiple adjacent boxes that the binary checks in
+ * When noWander is set, count density across the union of the
+ * adjoining same-named sub-regions instead of only the chosen box -
+ * shops often span multiple adjacent boxes that the binary checks in
  * isolation.
  *
  * FIXED: count == 0 fall-through. For SCALING
@@ -2974,46 +3004,22 @@ CResBankRegion_SpawnInSubRegion(CResBankRegion *region, ResSpawnEntry *entry, in
 		count = 1;
 
 	{
-		int checkX1, checkY1, checkZ1, checkX2, checkY2, checkZ2;
+		SubRegion box = *sub;
 
-		checkX1 = (int)sub->x1;
-		checkY1 = (int)sub->y1;
-		checkZ1 = (int)sub->z1;
-		checkX2 = (int)sub->x2;
-		checkY2 = (int)sub->y2;
-		checkZ2 = (int)sub->z2;
 		// FIXED: union bbox for shopkeepers (noWander) in small
 		// sub-regions. Regular NPCs use individual sub-region bbox
 		// matching the binary.
-		if (noWander && ((int)sub->x2 - (int)sub->x1) * ((int)sub->y2 - (int)sub->y1) < 2560) {
-			int si;
-			for (si = 0; si < entry->numSubRegions; si++) {
-				SubRegion *other = (SubRegion *)((char *)region->templateDb + entry->subRegionIds[si] * sizeof(SubRegion));
-				if (strcmp(sub->name, other->name) != 0)
-					continue;
-				if ((int)other->x1 < checkX1)
-					checkX1 = (int)other->x1;
-				if ((int)other->y1 < checkY1)
-					checkY1 = (int)other->y1;
-				if ((int)other->z1 < checkZ1)
-					checkZ1 = (int)other->z1;
-				if ((int)other->x2 > checkX2)
-					checkX2 = (int)other->x2;
-				if ((int)other->y2 > checkY2)
-					checkY2 = (int)other->y2;
-				if ((int)other->z2 > checkZ2)
-					checkZ2 = (int)other->z2;
-			}
-		}
+		if (noWander && ((int)sub->x2 - (int)sub->x1) * ((int)sub->y2 - (int)sub->y1) < 2560)
+			extendOverShop(region, entry, &box);
 
-		existingCount = CountMobilesInBox(entry->templateId, checkX1, checkY1, checkZ1, checkX2, checkY2, checkZ2);
+		existingCount = CountMobilesInBox(entry->templateId, box.x1, box.y1, box.z1, box.x2, box.y2, box.z2);
 
 		// Companion NPCs share density caps with their principal via
 		// the paired templateId+1000 (e.g. shopkeeper + bodyguard).
 		if (entry->templateId < 199) {
-			existingCount += CountMobilesInBox(entry->templateId + 1000, checkX1, checkY1, checkZ1, checkX2, checkY2, checkZ2);
+			existingCount += CountMobilesInBox(entry->templateId + 1000, box.x1, box.y1, box.z1, box.x2, box.y2, box.z2);
 		} else if (entry->templateId >= 1000 && entry->templateId <= 1199) {
-			existingCount += CountMobilesInBox(entry->templateId - 1000, checkX1, checkY1, checkZ1, checkX2, checkY2, checkZ2);
+			existingCount += CountMobilesInBox(entry->templateId - 1000, box.x1, box.y1, box.z1, box.x2, box.y2, box.z2);
 		}
 
 		if (existingCount + 1 > count) {
