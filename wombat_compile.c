@@ -1661,6 +1661,31 @@ ParseScriptInner(const char *bytecode, const char *name)
 }
 
 /*
+ * Custom - addReturn
+ *
+ * Ends a function whose last statement is no return with one, for a function
+ * with a value of a variable that nobody sets. Returns 0 when it cannot.
+ */
+static int
+addReturn(CFuncScope *scope, int typeId)
+{
+	const char sig[] = { 'v', g_WombatTypeCodes[typeId], '\0' };
+	const BuiltinHandlerEntry *handler = LookupHandler("TK_RETURN", sig);
+	ResultNode *node, *value = NULL;
+
+	for (node = (ResultNode *)(uintptr_t)scope->bodyStream; node != NULL && node->next != NULL; node = node->next)
+		;
+	if (node != NULL && node->type == 0 && node->value == (uintptr_t)handler)
+		return 1;
+	if (typeId != WTYPE_VOID) {
+		AddVarToScope(scope, typeId, "");
+		StoreTriggerVarResult(&value, (uintptr_t)ResolveVarValue(scope, ""));
+	}
+	StoreHandlerArgNodes(handler, value);
+	return StoreHandlerResult((ResultNode **)&scope->bodyStream, handler, value);
+}
+
+/*
  * 0x0042715B - ParseFunction
  *
  * Parses a function declaration: return type, name, parameter list,
@@ -1670,7 +1695,10 @@ ParseScriptInner(const char *bytecode, const char *name)
  * never reads.
  *
  * FIXED: returns NULL for a function without a type, as radiusdamage.m has one.
- * The binary reads past the end of its type table for it, and crashes.
+ * The binary reads past the end of its type table for it, and crashes. A
+ * function returns at its end. The binary calls one that has no return and no
+ * variables again and again for ever, and takes what lies on the stack for the
+ * value of another.
  */
 static const char *
 ParseFunction(const char *stream)
@@ -1744,6 +1772,8 @@ ParseFunction(const char *stream)
 	}
 
 	stream = ParseStatementBlock(stream, func->scope, GetFuncRetType(func));
+	if (stream != NULL && !addReturn(func->scope, GetFuncRetType(func)))
+		return NULL;
 	return stream;
 }
 
