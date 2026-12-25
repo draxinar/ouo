@@ -161,12 +161,13 @@ echo "$BD/dynidx0.mul.bkp.$STAMP"
 
 echo "Starting ouo on $TARGET..."
 run "$S systemctl start ouo"
-run "while sleep 1; do
+run "for i in \$(seq 300); do
+	sleep 1
 	pid=\$(systemctl show -p MainPID --value ouo)
 	[ \"\$pid\" != 0 ] || exit 1
 	! $S ss -tlnpH | grep -q \"pid=\$pid,\" || exit 0
-done" || {
-	echo "The server has ended: see journalctl -u ouo." >&2
+done; exit 1" || {
+	echo "The server does not listen: see journalctl -u ouo." >&2
 	echo "For the rollback at the top of $0:" >&2
 	echo "<server> is ${BD##*/}, <stamp> is $STAMP" >&2
 	exit 1
