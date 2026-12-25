@@ -7,20 +7,25 @@
 # archived ones and displays only 5, so extras become unreachable and
 # appear to "disappear" when a character logs out and archives). This
 # script downloads the live save + access.list, removes player characters
-# that are orphaned (account not in access.list), empty-named, or beyond
-# the per-account keep limit (default 5, ranked by play time then creation
-# time) - along with their owned items, pets, houses, and corpses - and
-# leaves all other entities untouched.
+# that have no name or are beyond the per-account keep limit (default 5,
+# ranked by play time then creation time), along with their owned items,
+# pets, houses, and corpses, and leaves all other entities untouched.
+#
+# An account that has no line in access.list, or a remark alone, keeps its
+# characters up to the same limit, until -g gives its number. The script
+# tells these numbers.
 #
 # It uses ../uotools (github.com/draxinar/uotools): dynconv (binary<->text)
 # and dynstrip -c (the cull).
 #
-# Usage: ./systemd/cleanup-chars.sh [--apply] [-m N] user@host
+# Usage: ./systemd/cleanup-chars.sh [--apply] [-m N] [-g N[,N...]] user@host
 #
 #   (default)    Dry run: download, cull, print the report, install nothing.
 #   --apply      Stop the service, cull, install (live files backed up as
 #                *.bkp.<stamp>), and restart.
 #   -m N         Per-account keep limit (default 5).
+#   -g N[,N...]  Numbers of accounts that are gone: remove all their
+#                characters. A second -g adds more numbers.
 #
 # A step that fails before the installation leaves the world as it was, and
 # the service starts again. So does a stop that could not save. An error in
@@ -37,22 +42,26 @@
 set -euo pipefail
 
 usage() {
-	echo "usage: $0 [--apply] [-m N] user@host" >&2
+	echo "usage: $0 [--apply] [-m N] [-g N[,N...]] user@host" >&2
 	exit 2
 }
 
 APPLY=0
 KEEP_LIMIT=5
+GONE=
 TARGET=
 while [ $# -gt 0 ]; do
 	case $1 in
 		--apply) APPLY=1; shift ;;
 		-m) KEEP_LIMIT="${2:?-m requires an argument}"; shift 2 ;;
+		-g) GONE="${GONE:+$GONE,}${2:?-g requires an argument}"; shift 2 ;;
 		-*) usage ;;
 		*) [ -z "$TARGET" ] || usage; TARGET=$1; shift ;;
 	esac
 done
 [ -n "$TARGET" ] || usage
+[[ $KEEP_LIMIT =~ ^[1-9][0-9]*$ ]] || usage
+[[ $GONE =~ ^([0-9]+(,[0-9]+)*)?$ ]] || usage
 
 SRCDIR="$(cd "$(dirname "$0")/.." && pwd)"
 TOOLSDIR="$(cd "$SRCDIR/../uotools" && pwd)"
@@ -126,11 +135,65 @@ while :; do
 	echo "The server has saved. Downloading again..."
 done
 
-echo "Culling (keep limit $KEEP_LIMIT per account)..."
+if [ -n "$(tail -c 1 "$TMPDIR/saved/access.list")" ]; then
+	echo "The last line of access.list is cut short" >&2
+	exit 1
+fi
+
 "$DYNCONV" -d "$TMPDIR/saved/dynidx0.mul" "$TMPDIR/saved/dynamic0.mul" \
 	"$TMPDIR/decoded.txt"
+
+# dynstrip takes each line for an account, and removes the characters of all
+# others. Give it an empty line for a remark, and a line for each account that
+# has characters and none, unless its number is in $GONE. A remark may hold any
+# byte.
+LC_ALL=C awk -v gone="$GONE" -v missing="$TMPDIR/missing" '
+	pass == 1 {
+		if (/^@=/)
+			player = /^@=P/
+		else if (player && sub(/^acct=/, ""))
+			played[$1] = 1
+		next
+	}
+	FNR == 1 { sub(/^\357\273\277/, "") } # the mark that some editors write
+	{ sub(/\r$/, ""); sub(/^[ \t]*#.*/, "") }
+	NF {
+		# The number stands behind the only field with a colon.
+		for (i = 1; i < NF && $i !~ /:/; i++)
+			;
+		listed[$(i + 1) + 0] = 1
+	}
+	{ print }
+	END {
+		n = split(gone, number, ",")
+		for (i = 1; i <= n; i++) {
+			if (number[i] in listed)
+				why = "access.list has the account " number[i]
+			else if (!(number[i] in played))
+				why = "no character has the account " number[i]
+			if (why != "") {
+				print "-g: " why > "/dev/stderr"
+				exit 1
+			}
+			goes[number[i]] = 1
+		}
+		for (a in played)
+			if (!(a in listed) && !(a in goes)) {
+				print a > missing
+				printf "missing %016d:%064d %s 0 0\n", 0, 0, a
+			}
+	}' pass=1 "$TMPDIR/decoded.txt" pass=2 "$TMPDIR/saved/access.list" \
+	> "$TMPDIR/access.list"
+if [ -e "$TMPDIR/missing" ]; then
+	NUMBERS=$(sort -n "$TMPDIR/missing" | paste -sd, -)
+	echo "Accounts with characters and no line in access.list: $NUMBERS"
+	echo "They keep up to $KEEP_LIMIT characters each." \
+		"To see or remove these, add -g $NUMBERS"
+fi
+
+echo "Culling (keep limit $KEEP_LIMIT per account)..."
 # dynstrip -v prints the per-category cull report to stderr.
-"$DYNSTRIP" -v -c "$TMPDIR/saved/access.list" -m "$KEEP_LIMIT" \
+"$DYNSTRIP" -v -c "$TMPDIR/access.list" -m "$KEEP_LIMIT" \
 	"$TMPDIR/decoded.txt" > "$TMPDIR/culled.txt"
 "$DYNCONV" -e "$TMPDIR/culled.txt" "$TMPDIR/out/dynidx0.mul" \
 	"$TMPDIR/out/dynamic0.mul"
