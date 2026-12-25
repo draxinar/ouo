@@ -1109,12 +1109,15 @@ Account_SetChatName(CAccount *acct, const char *chatName)
 /*
  * Custom - Account_SetPassword
  *
- * Gives an account a password and saves it.
+ * Gives an account with the password old another one and saves it, unless an
+ * edit of access.list has given it one already.
  */
 void
-Account_SetPassword(CAccount *acct, const char *password)
+Account_SetPassword(CAccount *acct, const char *old, const char *password)
 {
 	readEdits();
+	if (!Account_CheckPassword(acct, old))
+		return;
 	generateSalt(acct->salt);
 	computePassHash(acct->salt, password, acct->passHash);
 	Account_SaveAll();

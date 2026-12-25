@@ -9660,17 +9660,21 @@ GetAccountString(uint8_t *buf, uint32_t *off, char str[31])
  *
  * Returns the account that an ACCT_LOGIN_REQ names, a new one for a new
  * name, or NULL when the login is refused. Behind the password the client
- * sends back the flag byte of BRITANNIA_LIST. Older servers read a password
- * that fills its field on to the next zero byte, so an account they made may
- * have more in its hash. Such a password is tried that way too, and kept as the
- * field alone when it fits: another client has another byte behind it.
+ * sends back the flag byte of BRITANNIA_LIST: 0, or 0x5D, a bracket, once it had
+ * one. Older servers read a password that fills its field on to the next zero
+ * byte, so an account they made may have more in its hash: the bracket, and the
+ * last four bytes of the packet again where the seed had left the buffer. Such
+ * a password is tried in these ways too, and kept as the field alone when one
+ * fits.
  */
 static CAccount *
 loginAccount(uint8_t *buf, char login[31])
 {
-	char *field, password[31];
+	char *field, password[31], bracket[32], repeated[36];
+	const char *old[3];
 	CAccount *account;
 	uint32_t off;
+	size_t i;
 
 	off = 0;
 	GetAccountString(buf, &off, login);
@@ -9678,12 +9682,21 @@ loginAccount(uint8_t *buf, char login[31])
 	strncpy(password, field, 30);
 	password[30] = '\0';
 	account = Account_FindOrCreate(login, password);
-	if (account == NULL && strlen(field) > 30) {
-		account = Account_FindOrCreate(login, field);
-		if (account != NULL)
-			Account_SetPassword(account, password);
+	if (account != NULL || strlen(password) < 30)
+		return account;
+	snprintf(bracket, sizeof(bracket), "%s]", password);
+	snprintf(repeated, sizeof(repeated), "%s]%s]", password, password + 27);
+	old[0] = field;
+	old[1] = bracket;
+	old[2] = repeated;
+	for (i = 0; i < nelem(old); i++) {
+		account = Account_Authenticate(login, old[i]);
+		if (account != NULL) {
+			Account_SetPassword(account, old[i], password);
+			return Account_Authenticate(login, password); // an edit may come first
+		}
 	}
-	return account;
+	return NULL;
 }
 
 /*
