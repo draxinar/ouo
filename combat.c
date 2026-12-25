@@ -1747,6 +1747,10 @@ CMobile_SetSwingState(CMobile *mob, int state)
  *
  * Per-tick combat step: picks a target, checks range, advances the swing
  * state machine, rolls to hit, and resolves damage.
+ *
+ * FIXED: leaves an attacker alone that died with its target, of what the
+ * target's armor gave back. The binary goes on with the memory of the dead
+ * one.
  */
 void
 CMobile_SwingResolve(CMobile *mob)
@@ -2029,6 +2033,8 @@ CMobile_SwingResolve(CMobile *mob)
 	}
 
 	if (Combat_DamageResolve(mob, target, damage, weapon, 0) == 0) {
+		if (CWorld_FindBySerial(g_World, attackerSerial) != (CItem *)mob)
+			return;
 		CSerialList_Remove(&mob->combatTargetList, tgtSerial);
 		if (VT_IsNPC((CItem *)mob) && mob->combatTargetList.count == 0)
 			CMobile_ClearMobileFlag(mob, MobileFlag_WarMode);
