@@ -113,6 +113,7 @@ static void GM_TargetUnlock(CPlayer *player, uint8_t type, uint32_t serial, uint
 static void GM_TargetItemHP(CPlayer *player, uint8_t type, uint32_t serial, uint16_t x, uint16_t y, uint16_t z);
 static void GM_TargetDurtest(CPlayer *player, uint8_t type, uint32_t serial, uint16_t x, uint16_t y, uint16_t z);
 static void GM_TargetNpcInv(CPlayer *player, uint8_t type, uint32_t serial, uint16_t x, uint16_t y, uint16_t z);
+static void attachScript(CPlayer *player, CItem *item, const char *name, int fireCreation, const char *done);
 static void GM_TargetLockItem(CPlayer *player, uint8_t type, uint32_t serial, uint16_t x, uint16_t y, uint16_t z);
 static void GM_TargetAttach(CPlayer *player, uint8_t type, uint32_t serial, uint16_t x, uint16_t y, uint16_t z);
 static void GM_TargetSetVar(CPlayer *player, uint8_t type, uint32_t serial, uint16_t x, uint16_t y, uint16_t z);
@@ -2833,8 +2834,7 @@ GmCommandDispatch(CHelpQueue *q, CPlayer *player, const char *text)
 				CPlayer_SystemMessage(player, "Item not found");
 				return;
 			}
-			Entity_AttachScript(item, "lockdown", 0);
-			CPlayer_SystemMessage(player, "Lockdown script attached");
+			attachScript(player, item, "lockdown", 0, "Lockdown script attached");
 			return;
 		}
 		uint8_t tbuf[20];
@@ -2862,8 +2862,7 @@ GmCommandDispatch(CHelpQueue *q, CPlayer *player, const char *text)
 				CPlayer_SystemMessage(player, "Item not found");
 				return;
 			}
-			Entity_AttachScript(item, scriptName, 1);
-			CPlayer_SystemMessage(player, "Script attached");
+			attachScript(player, item, scriptName, 1, "Script attached");
 			return;
 		}
 		if (sscanf(args, "%63s", scriptName) != 1 || scriptName[0] == '\0') {
@@ -5425,6 +5424,20 @@ GM_TargetNpcInv(CPlayer *player, uint8_t type, uint32_t serial, uint16_t x, uint
 }
 
 /*
+ * Custom - attachScript
+ *
+ * Attaches the script name to item, and tells the player with done, or why it
+ * cannot be.
+ */
+static void
+attachScript(CPlayer *player, CItem *item, const char *name, int fireCreation, const char *done)
+{
+	const char *fault = Entity_AttachScript(item, name, fireCreation);
+
+	CPlayer_SystemMessage(player, fault != NULL ? fault : done);
+}
+
+/*
  * Custom - GM_TargetLockItem
  *
  * Click callback for .lockitem. Attaches the lockdown script to the
@@ -5447,8 +5460,7 @@ GM_TargetLockItem(CPlayer *player, uint8_t type, uint32_t serial, uint16_t x, ui
 		CPlayer_SystemMessage(player, "Item not found");
 		return;
 	}
-	Entity_AttachScript(item, "lockdown", 0);
-	CPlayer_SystemMessage(player, "Lockdown script attached");
+	attachScript(player, item, "lockdown", 0, "Lockdown script attached");
 }
 
 /*
@@ -5480,10 +5492,9 @@ GM_TargetAttach(CPlayer *player, uint8_t type, uint32_t serial, uint16_t x, uint
 		g_PendingAttachScript[0] = '\0';
 		return;
 	}
-	Entity_AttachScript(item, g_PendingAttachScript, 1);
 	char msg[160];
 	snprintf(msg, sizeof(msg), "Attached %s", g_PendingAttachScript);
-	CPlayer_SystemMessage(player, msg);
+	attachScript(player, item, g_PendingAttachScript, 1, msg);
 	g_PendingAttachScript[0] = '\0';
 }
 
