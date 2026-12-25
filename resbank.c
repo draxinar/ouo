@@ -2857,19 +2857,22 @@ findShopFloor(SubRegion *sub, int moveType, CLocation *at)
  *
  * Finds a free place in the box of sub, on a floor that belongs to it, as near
  * to the middle as there is one. Of the places at one distance it takes the
- * lowest above the sea: a keeper stands beside the table.
+ * lowest above the sea: a keeper stands beside the table. A place one storey
+ * lower goes first as long as it is near: a box can reach over the upper floor.
  */
 static int
 findSpotInShop(SubRegion *sub, int moveType, CLocation *spot)
 {
+	enum { STOREY = 20, NEAR = 4 };
 	const int dx = sub->x2 - sub->x1, dy = sub->y2 - sub->y1;
 	const int midX = dx / 2 + sub->x1, midY = dy / 2 + sub->y1;
 	const int reach = (dx > dy ? dx : dy) / 2;
-	int ring, x, y, step, rank;
-	int found = 0, best = INT_MAX;
+	int ring, x, y, step, rank, ties;
+	int found = 0, highest = INT_MAX, last = reach;
 	CLocation at;
 
-	for (ring = 0; ring <= reach && !found; ring++) {
+	for (ring = 0; ring <= last; ring++) {
+		ties = 0;
 		for (y = midY - ring; y <= midY + ring; y++) {
 			// All of the first and the last row, and the ends of the others.
 			step = y == midY - ring || y == midY + ring ? 1 : 2 * ring;
@@ -2878,13 +2881,18 @@ findSpotInShop(SubRegion *sub, int moveType, CLocation *spot)
 				if (!findShopFloor(sub, moveType, &at))
 					continue;
 				rank = at.z < 0 ? at.z + 256 : at.z;
-				if (rank > best)
+				if (rank > highest)
 					continue;
-				found = rank < best ? 1 : found + 1;
-				best = rank;
-				if (GetRandom(found) == 0)
+				ties = rank < highest ? 1 : ties + 1;
+				highest = rank;
+				if (GetRandom(ties) == 0)
 					CLocation_SetLoc(spot, &at);
 			}
+		}
+		if (ties > 0) {
+			found = 1;
+			highest -= STOREY;
+			last = ring + NEAR < reach ? ring + NEAR : reach;
 		}
 	}
 	return found;
