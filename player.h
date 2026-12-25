@@ -159,7 +159,7 @@ extern char g_PlayerSpeakBuf[256]; // 0x006459B8
 extern StdPtrList g_loginScriptList; // 0x00645B30
 extern CPlayerList g_PlayerList; // 0x00647CD8
 extern uint32_t g_PlayerCreateCount; // 0x0068B374
-extern CResList g_GMPlayerList; // 0x006999A0
+extern CEditorObj g_GMPlayerList; // 0x006999A0
 extern CItem *g_MoveCurrentPlayer; // 0x00699A4C
 extern CItem *g_MoveBlocker; // 0x00699A50
 extern CPlayer *g_LastCreatedPlayer; // 0x00699B6C

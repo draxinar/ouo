@@ -86,9 +86,9 @@ uint32_t g_PlayerCreateCount;
 // Binary: std::list<char*> populated by LoadAll_LoginScriptEntries.
 StdPtrList g_loginScriptList;
 
-// 0x006999A0 - GM player list (CResList base of CEditorObj).
+// 0x006999A0 - GM player list, a CResList in the base of a CEditorObj.
 // Used by AddToGMCallQueue/RemoveFromGMCallQueue to track online GMs.
-CResList g_GMPlayerList;
+CEditorObj g_GMPlayerList;
 
 /*
  * Three-parameter distribution (advA^x * advB + advC), matching CSkillDef
@@ -3490,7 +3490,7 @@ CPlayer_MakeGameMaster(CPlayer *this)
 		return 0;
 
 	this->pflags |= PlayerIsGameMaster;
-	CResManager_InsertByRef(&g_GMPlayerList, (uintptr_t)this);
+	CResManager_InsertByRef((CResList *)&g_GMPlayerList, (uintptr_t)this);
 	return 1;
 }
 
@@ -3508,7 +3508,7 @@ CPlayer_RemoveFromGMCallQueue(CPlayer *this)
 
 	this->pflags &= ~PlayerIsGameMaster;
 
-	CResList_RemoveByValue(&g_GMPlayerList, (uintptr_t)this);
+	CResList_RemoveByValue((CResList *)&g_GMPlayerList, (uintptr_t)this);
 
 	return 1;
 }

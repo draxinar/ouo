@@ -2268,7 +2268,7 @@ LoadDynamic0_ParseBlock(int blockIdx, char *data, int dataLen, CItem *recursiveP
 					CPlayer *player = (CPlayer *)obj;
 					player->pflags = (uint32_t)atoi(val);
 					if (player->pflags & PlayerIsGameMaster)
-						CResManager_InsertByRef(&g_GMPlayerList, (uintptr_t)player);
+						CResManager_InsertByRef((CResList *)&g_GMPlayerList, (uintptr_t)player);
 				}
 			} else if (strcmp(keybuf, "pswd") == 0) {
 				if (VT_IsPlayer(obj)) {
