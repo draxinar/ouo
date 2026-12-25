@@ -2777,6 +2777,10 @@ Script_split(CList *list, CString *str)
  * appends each line to list as WTYPE_STRING. Break points are
  * located by scanning backwards from the wrap column for whitespace.
  * Returns the number of lines produced.
+ *
+ * FIXED: a word that is longer than a line goes on in the next one, and a line
+ * takes at least one character. The binary asks for -1 characters there, which
+ * crashes.
  */
 int
 Script_wordWrap(CList *list, CString *str, int wrapWidth)
@@ -2791,6 +2795,8 @@ Script_wordWrap(CList *list, CString *str, int wrapWidth)
 	result = 0;
 	strLen = CString_GetLength(str);
 	offset = 0;
+	if (wrapWidth < 1)
+		wrapWidth = 1;
 
 	while (offset < strLen) {
 		chunkLen = wrapWidth - 1;
@@ -2808,9 +2814,9 @@ Script_wordWrap(CList *list, CString *str, int wrapWidth)
 			}
 		}
 
-		// If scan found space at offset+0 (or scan didn't run),
+		// If scan found space at offset+0 or none at all,
 		// force break at full width
-		if (chunkLen == 0)
+		if (chunkLen <= 0)
 			chunkLen = wrapWidth;
 
 		midResult = CString_Mid(str, offset, chunkLen);
@@ -3001,15 +3007,21 @@ Script_append(CList *list, uintptr_t typeTag, uintptr_t value)
  *
  * Appends every element from src to dst, leaving dst's existing
  * entries in place.
+ *
+ * FIXED: a list and itself make one twice as long. The binary comes upon each
+ * element that it has added, and goes on until the memory is gone.
  */
 void
 Script_concatList(CList *dst, CList *src)
 {
-	CListNode *cur;
+	CListNode *cur, *last;
 
 	cur = src->head;
+	last = src->tail;
 	while (cur != NULL) {
 		CList_Append(dst, cur->typeTag, cur->value);
+		if (cur == last)
+			break;
 		cur = cur->next;
 	}
 }
