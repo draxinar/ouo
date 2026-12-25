@@ -5725,6 +5725,35 @@ BBoard_BroadcastWrapper(uint8_t *buf)
 }
 
 /*
+ * Custom - isWholeNotice
+ *
+ * Tells whether the subject and the lines of a new notice end within its
+ * packet. Each has its length in front of it.
+ */
+static int
+isWholeNotice(const uint8_t *buf)
+{
+	const uint8_t *next, *end;
+	uint16_t size;
+	int lines;
+
+	memcpy(&size, &buf[1], 2);
+	end = buf + size;
+	next = buf + 12; // behind the subcommand and the two serials
+	if (next >= end)
+		return 0;
+	next += 1 + *next;
+	if (next >= end)
+		return 0;
+	for (lines = *next++; lines > 0; lines--) {
+		if (next >= end)
+			return 0;
+		next += 1 + *next;
+	}
+	return next <= end;
+}
+
+/*
  * 0x00497B05 - HandlePacket_BBOARD
  *
  * Handles bulletin board packet (0x71). Reads a sub-command byte
@@ -5739,7 +5768,9 @@ BBoard_BroadcastWrapper(uint8_t *buf)
  * but client-provided length byte allows up to 255 bytes, causing stack
  * overflow. Line content allocates exactly tempByte bytes then strcpy
  * copies without NUL guarantee, causing heap overflow. Fix: use strncpy
- * with proper bounds for subject, allocate tempByte+1 for lines.
+ * with proper bounds for subject, allocate tempByte+1 for lines. The binary
+ * also reads the texts that a notice promises from behind the end of its
+ * packet. Ignore such a notice.
  */
 void
 HandlePacket_BBOARD(CPlayer *this, uint8_t *buf)
@@ -5793,6 +5824,8 @@ HandlePacket_BBOARD(CPlayer *this, uint8_t *buf)
 
 	case 5: {
 		// Post new message
+		if (!isWholeNotice(buf))
+			break;
 		GetDWord(buf, &off, &boardSerial);
 		GetDWord(buf, &off, &replySerial);
 
