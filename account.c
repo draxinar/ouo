@@ -43,7 +43,6 @@ static void hexDecode(const char *hex, uint8_t *out, int len);
 static int parseCredential(const char *text, uint8_t salt[8], uint8_t passHash[32]);
 static const char *splitLogin(const char *line, char login[31]);
 static void logAccount(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
-static void keepLine(const char *line, const char *why);
 static int copyChatName(char *dst, const char *src);
 static void appendLogAddress(char *buf, size_t bufSize, int formattedLen, uint32_t addr);
 
@@ -66,6 +65,10 @@ static struct stat accessListStat;
 static char *keptLines;
 // Custom - what parseLine finds in a line with no other fault
 static const char badCredential[] = "bad credential format";
+// Custom - what parseLine finds in a line that is no account's
+static const char remark[] = "a remark";
+
+static const char hexDigits[] = "0123456789abcdefABCDEF";
 
 static uint32_t
 hashLogin(const char *login)
@@ -124,6 +127,20 @@ hexDecode(const char *hex, uint8_t *out, int len)
 }
 
 /*
+ * Custom - saltLength
+ *
+ * Returns how many hexadecimal digits start text when a colon follows them, as
+ * in a credential, or 0.
+ */
+static size_t
+saltLength(const char *text)
+{
+	size_t n = strspn(text, hexDigits);
+
+	return text[n] == ':' ? n : 0;
+}
+
+/*
  * Custom - findCredential
  *
  * Returns the first credential in a line, salt_hex:hash_hex, which is
@@ -132,10 +149,8 @@ hexDecode(const char *hex, uint8_t *out, int len)
 static const char *
 findCredential(const char *line)
 {
-	static const char hex[] = "0123456789abcdefABCDEF";
-
 	for (; *line != '\0' && *line != '\n'; line++) {
-		if (strspn(line, hex) == 16 && line[16] == ':' && strspn(line + 17, hex) >= 64)
+		if (saltLength(line) == 16 && strspn(line + 17, hexDigits) >= 64)
 			return line;
 	}
 	return NULL;
@@ -252,16 +267,47 @@ reserveNumbers(const char *line)
 }
 
 /*
- * Custom - keepLine
+ * Custom - hasSalt
  *
- * Logs an access.list line that the server does not use, and has
- * Account_SaveAll write it back, so that an administrator can put it right.
- * The numbers in it are taken.
+ * Reports whether a line reads like that of an account, though its salt may lack
+ * a digit or two.
  */
-static void
-keepLine(const char *line, const char *why)
+static int
+hasSalt(const char *line)
 {
 	char login[31];
+
+	return saltLength(splitLogin(line, login)) >= 8;
+}
+
+/*
+ * Custom - logLine
+ *
+ * Logs why the server does not use line n of access.list. It names the account
+ * when a salt follows the name, or when it knows that name: another word may
+ * be of a password or of a hash.
+ */
+static void
+logLine(int n, const char *line, const char *why)
+{
+	char login[31];
+
+	if ((saltLength(splitLogin(line, login)) == 16 && login[0] != '\0') || Account_FindByLogin(login) != NULL)
+		logAccount("skipping line %d, '%s' (%s)", n, login, why);
+	else
+		logAccount("skipping line %d (%s)", n, why);
+}
+
+/*
+ * Custom - keepLine
+ *
+ * Has Account_SaveAll write a line that the server does not use back to
+ * access.list, so that an administrator can put it right, behind mark when it is
+ * no remark yet. The numbers in it are taken, but for those in a remark.
+ */
+static void
+keepLine(const char *mark, const char *line)
+{
 	char *lines;
 	size_t len, n;
 
@@ -271,18 +317,16 @@ keepLine(const char *line, const char *why)
 		n--;
 	if (n == 0)
 		return;
-	splitLogin(line, login);
-	if (login[0] == '\0')
-		snprintf(login, sizeof(login), "%.*s", (int)strcspn(line, " \t\r\n:"), line);
-	logAccount("skipping '%s' (%s)", login, why);
-	reserveNumbers(line);
+	if (*line == '#')
+		mark = "";
+	if (*line != '#' || hasSalt(line))
+		reserveNumbers(line);
 
 	len = keptLines != NULL ? strlen(keptLines) : 0;
-	lines = realloc(keptLines, len + n + 2);
+	lines = realloc(keptLines, len + strlen(mark) + n + 2);
 	if (lines == NULL)
 		return;
-	memcpy(lines + len, line, n);
-	strcpy(lines + len + n, "\n");
+	sprintf(lines + len, "%s%.*s\n", mark, (int)n, line);
 	keptLines = lines;
 }
 
@@ -292,16 +336,18 @@ keepLine(const char *line, const char *why)
  * Reports whether a line that the server does not use may be the one of a
  * login name: the name starts it, or stands before a credential in it, as
  * where an editor joined two lines. splitLogin may find another name in it,
- * when the field behind the name is damaged.
+ * when the field behind the name is damaged. In a remark, a salt has to follow
+ * the name.
  */
 static int
 isKept(const char *login)
 {
 	size_t len = strlen(login);
-	const char *line, *credential, *end;
+	const char *line, *name, *credential, *end;
 
 	for (line = keptLines; line != NULL && *line != '\0'; line += strcspn(line, "\n") + 1) {
-		if (strncasecmp(line, login, len) == 0 && !isalnum((unsigned char)line[len]))
+		name = line + strspn(line, "# \t");
+		if (strncasecmp(name, login, len) == 0 && !isalnum((unsigned char)name[len]) && (*line != '#' || hasSalt(name)))
 			return 1;
 		for (credential = line; (credential = findCredential(credential)) != NULL; credential += CREDENTIAL_LEN) {
 			end = credential;
@@ -430,7 +476,8 @@ nextLine(char **p, const char *end)
  * Reads a line of access.list, "login salt_hex:hash_hex accountNum flags
  * plevel [chatName]", into acct. Returns NULL, or what is wrong with the line.
  * With badCredential the other fields are set. extra gets text behind the
- * privilege level that is no chat name, or NULL.
+ * privilege level that is no chat name, or NULL. A line that starts with a # is
+ * a remark.
  */
 static const char *
 parseLine(const char *line, CAccount *acct, const char **extra)
@@ -441,11 +488,15 @@ parseLine(const char *line, CAccount *acct, const char **extra)
 
 	*extra = NULL;
 	memset(acct, 0, sizeof(*acct));
+	if (line[strspn(line, " \t")] == '#')
+		return hasSalt(line) ? "it starts with a #" : remark;
 	rest = splitLogin(line, acct->login);
 	valid = parseCredential(rest, acct->salt, acct->passHash);
 	rest = parseNumber(rest + strcspn(rest, " \t\r\n"), UINT32_MAX, &acct->accountNum);
 	if (acct->login[0] == '\0')
 		return "no account name of 1 to 30 characters";
+	if (!Account_ValidateLogin(acct->login))
+		return "a name that no login accepts";
 	if (rest == NULL)
 		return "no account number";
 	rest = parseNumber(rest, UINT32_MAX, &acct->flags);
@@ -515,19 +566,20 @@ isDamaged(const char *line)
 }
 
 /*
- * Custom - isNamed
+ * Custom - hasLine
  *
- * Reports whether one of the lines has a login name.
+ * Reports whether one of the lines is that of an account: it has the name and
+ * the number.
  */
 static int
-isNamed(const char *login, char *lines, const char *end)
+hasLine(const CAccount *acct, char *lines, const char *end)
 {
-	CAccount acct;
-	const char *line, *extra;
+	CAccount fields;
+	const char *line, *extra, *why;
 
 	while ((line = nextLine(&lines, end)) != NULL) {
-		parseLine(line, &acct, &extra);
-		if (strcasecmp(acct.login, login) == 0)
+		why = parseLine(line, &fields, &extra);
+		if ((why == NULL || why == badCredential) && fields.accountNum == acct->accountNum && strcasecmp(fields.login, acct->login) == 0)
 			return 1;
 	}
 	return 0;
@@ -537,7 +589,7 @@ isNamed(const char *login, char *lines, const char *end)
  * Custom - findRenamed
  *
  * Returns the account that a line with a new name renames, or NULL: it has the
- * number and the credential of that line, and no line has its name.
+ * number and the credential of that line, and no other line is its own.
  */
 static CAccount *
 findRenamed(const CAccount *new, char *lines, const char *end)
@@ -546,7 +598,7 @@ findRenamed(const CAccount *new, char *lines, const char *end)
 
 	for (acct = accountNumHash[new->accountNum % ACCOUNT_HASH_SIZE]; acct != NULL; acct = acct->nextNum) {
 		if (acct->accountNum == new->accountNum && memcmp(acct->salt, new->salt, sizeof(new->salt)) == 0 &&
-		        memcmp(acct->passHash, new->passHash, sizeof(new->passHash)) == 0 && !isNamed(acct->login, lines, end))
+		        memcmp(acct->passHash, new->passHash, sizeof(new->passHash)) == 0 && !hasLine(acct, lines, end))
 			return acct;
 	}
 	return NULL;
@@ -576,22 +628,22 @@ logChanges(const CAccount *old, const CAccount *new)
  *
  * Has each line of access.list update its account, or make one. The number is
  * what binds the characters, so an account keeps the one it has: a line that
- * gives its name another number stays unused in the file. It keeps its chat name
- * when the line has none, since an edit may be of a copy from before the player
- * picked it. Text that is too long for a chat name gets a line of its own. The
- * connections of a banned account end.
+ * gives its name another number becomes a remark, or the next start could use
+ * it. An account keeps its chat name when the line has none, since an edit may be
+ * of a copy from before the player picked it. Text that is too long for a chat
+ * name becomes a remark too. The connections of a banned account end.
  */
 static void
 readAccounts(char *lines, const char *end, int *updated, int *added)
 {
 	CAccount new, *acct, *other;
 	char *first = lines;
-	char *line;
-	const char *extra, *why;
-	char behind[80];
+	const char *line, *extra, *why, *mark;
+	int n;
 
 	*updated = *added = 0;
-	while ((line = nextLine(&lines, end)) != NULL) {
+	for (n = 1; (line = nextLine(&lines, end)) != NULL; n++) {
+		mark = "";
 		why = parseLine(line, &new, &extra);
 		acct = Account_FindByLogin(new.login);
 		if (isDamaged(line)) {
@@ -600,18 +652,19 @@ readAccounts(char *lines, const char *end, int *updated, int *added)
 			memcpy(new.passHash, acct->passHash, sizeof(new.passHash));
 			why = NULL;
 		}
-		if (why == NULL && acct != NULL && acct->accountNum != new.accountNum)
+		if (why == NULL && acct != NULL && acct->accountNum != new.accountNum) {
 			why = "the account of that name has another number";
+			mark = "# ";
+		}
 		if (why != NULL) {
-			keepLine(line, why);
+			if (why != remark)
+				logLine(n, line, why);
+			keepLine(mark, line);
 			continue;
 		}
 		if (extra != NULL) {
-			// A remark can read like the line of an account. No name has a colon.
-			if (isDamaged(extra))
-				line[extra - line] = ':';
-			snprintf(behind, sizeof(behind), "behind the privilege level of '%s'", new.login);
-			keepLine(extra, behind);
+			logAccount("the text behind the privilege level of '%s' is a remark now", new.login);
+			keepLine("# ", extra);
 		}
 		if (acct == NULL) {
 			acct = findRenamed(&new, first, end);
@@ -1130,6 +1183,7 @@ Account_Create(const char *login, const char *password)
  * - Only printable ASCII (0x20-0x7E)
  * - No leading or trailing spaces
  * - No trailing period
+ * - No # at the start, which makes a remark of a line of access.list
  * - Forbidden characters: < > : " / \ | ? *
  * Returns 1 if valid, 0 if invalid.
  */
@@ -1144,7 +1198,7 @@ Account_ValidateLogin(const char *login)
 
 	len = strlen(login);
 
-	if (login[0] == ' ' || login[len - 1] == ' ')
+	if (login[0] == '#' || login[0] == ' ' || login[len - 1] == ' ')
 		return 0;
 
 	if (login[len - 1] == '.')

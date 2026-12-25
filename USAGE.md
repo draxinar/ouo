@@ -106,7 +106,7 @@ Accounts are stored in `../.rundir/access.list`, one line per account:
 login salt_hex:hash_hex accountNum flags plevel [chatName]
 ```
 
-The login may hold spaces: it ends before the first field with a colon. A chat nickname of up to 31 characters may follow the `plevel`. The server moves longer text to a line of its own, behind a colon when that would read like the line of an account.
+The login may hold spaces: it ends before the first field with a colon. A chat nickname of up to 31 characters may follow the `plevel`. A line that starts with `#` is a remark, and longer text behind the `plevel` becomes one.
 
 Accounts auto-create on first login, so to promote a user:
 
@@ -135,11 +135,11 @@ Accounts auto-create on first login, so to promote a user:
 $ sudo kill -HUP $(pgrep -ox ouo)
 ```
 
-The server also reads an edited file before it writes it, which it does at every new account or chat nickname, every 17 minutes and when it stops. It may read half of a text that comes in pieces: have a script edit a copy beside it, made with `cp -p`, and rename that over the file. A new name before the number and the credential of an account renames it. Stop the server first to change the number of an account, to take its nickname away or to delete it.
+The server also reads an edited file before it writes it, which it does at every new account or chat nickname, every 17 minutes and when it stops. It may read half of a text that comes in pieces: have a script edit a copy beside it, made with `cp -p`, and rename that over the file. A new name before the number and the credential of an account renames it. Stop the server first to change the number of an account, to take its nickname away, to delete it or to put a `#` before its line.
 
 It writes a new file and renames it over the old one, and the file belongs to the server's user from then on. When it may not write the directory, or the file is mounted by itself or has an access control list, it writes over the old text, which a kill of the server in the middle can damage. The path may be a link to a file in another directory, which has to be there when the server starts.
 
-The log tells which accounts an edit bans, or bans no more, and of new flags, privilege levels and passwords. An edit of an older copy may undo what another administrator has changed since. The server logs a line that it cannot use, such as one with a field missing, and leaves it in the file. It makes no new account by a name in it.
+The log tells which accounts an edit bans, or bans no more, and of new flags, privilege levels and passwords. An edit of an older copy may undo what another administrator has changed since. The server logs a line that it cannot use, such as one with a field missing, and leaves it in the file. It makes no new account by a name in it, or by the name in a remark that was the line of an account. A line that gives an account another number becomes a remark.
 
 `plevel` and `flags` are applied in `Player_Login` and cleared on logout, so they affect every character on the account on every login. Already-connected users must disconnect and reconnect for a change to take effect. Two things happen at once: a ban ends the account's connections, and the God Client can switch god mode on only with the new `plevel`.
 
