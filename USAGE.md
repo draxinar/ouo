@@ -144,7 +144,7 @@ Accounts auto-create on first login, so to promote a user:
 $ sudo kill -HUP $(pgrep -ox ouo)
 ```
 
-The server also reads an edited file before it writes it, which it does at every new account or chat nickname, every 17 minutes and when it stops. It may read half of a text that comes in pieces: have a script edit a copy beside it, made with `cp -p`, and rename that over the file. A new name before the number and the credential of an account renames it. Stop the server first to change the number of an account, to take its nickname away, to delete it or to put a `#` before its line.
+The server also reads an edited file before it writes it, which it does at every new account or chat nickname, every 17 minutes and when it stops. It may read half of a text that comes in pieces: have a script edit a copy beside it, made with `cp -p`, and rename that over the file. A new name before the number and the credential of an account renames it, once no other account has that name. Stop the server first to change the number of an account, to take its nickname away, to delete it or to put a `#` before its line.
 
 It writes a new file and renames it over the old one, and the file belongs to the server's user from then on. When it may not write the directory, or the file is mounted by itself or has an access control list, it writes over the old text, which a kill of the server in the middle can damage. The path may be a link to a file in another directory, which has to be there when the server starts.
 
