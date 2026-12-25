@@ -1194,6 +1194,27 @@ ScriptStringDB_InitWrapper(void)
 }
 
 /*
+ * Custom - isToken
+ *
+ * Tells whether the code at p is that of a token.
+ */
+static int
+isToken(const char *p)
+{
+	uint16_t code;
+	int i;
+
+	memcpy(&code, p, sizeof(code));
+	if (code == 0) // what g_TokenVariants has for a token that is a text
+		return 0;
+	for (i = 0; i < TOKEN_TYPE_COUNT * 5; i++) {
+		if (g_TokenVariants[i / 5][i % 5] == code)
+			return 1;
+	}
+	return 0;
+}
+
+/*
  * Custom - isNamed
  *
  * Tells whether the token at p stands for a string of sdb.txt.
@@ -1224,9 +1245,9 @@ skipToken(const char *p)
 /*
  * Custom - isWholeScript
  *
- * Tells whether the size bytes at bytecode are a whole script, which closes each
- * brace that it opens and ends with a brace or a semicolon, and whether sdb.txt
- * has all of its strings.
+ * Tells whether the size bytes at bytecode are a whole script, which has tokens
+ * alone, closes each brace that it opens and ends with a brace or a semicolon,
+ * and whether sdb.txt has all of its strings.
  */
 static int
 isWholeScript(const char *bytecode, long size)
@@ -1236,6 +1257,8 @@ isWholeScript(const char *bytecode, long size)
 	int depth = 0, ended = 1;
 
 	for (p = bytecode; p < end; p = skipToken(p)) {
+		if (!isToken(p))
+			return 0;
 		if (isNamed(p)) {
 			if (end - p < 4)
 				return 0;
@@ -1299,10 +1322,11 @@ hasParents(CScriptManager *mgr, const char *bytecode, const char *name)
  * the first load it also primes the SDB by reading sdb.txt.
  * Returns NULL on read or parse failure.
  *
- * FIXED: returns NULL for a script that is cut short, or newer than sdb.txt,
- * and logs its name. The binary goes round for ever at the end of the one, and
- * reads past the end of the string table for the other. It also returns NULL
- * for a script whose parent does not load, where the binary crashes.
+ * FIXED: returns NULL for a script that is cut short or has a hole, or that is
+ * newer than sdb.txt, and logs its name. The binary goes round for ever at the
+ * end of the one, and reads past the end of the string table for the other. It
+ * also returns NULL for a script whose parent does not load, where the binary
+ * crashes.
  */
 CScript *
 CScriptManager_LoadScript(CScriptManager *mgr, const char *name)
