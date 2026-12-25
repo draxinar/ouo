@@ -693,9 +693,9 @@ readAccounts(char *lines, const char *end, int *updated, int *added)
  * Custom - Account_LoadAll
  *
  * Reads access.list at the start and returns the number of accounts. Ends the
- * server when it cannot read the file, or when a link leads to no file, which
- * may be on a disk that is not mounted: without its accounts it would make new
- * ones, and save them over the file.
+ * server when it cannot read the file: without its accounts it would make new
+ * ones, and save them over the file. A link that leads to no file is worth
+ * another start, since the disk of the file may still come.
  */
 int
 Account_LoadAll(void)
@@ -704,14 +704,15 @@ Account_LoadAll(void)
 	char *lines, *p, *end;
 	const char *line, *extra;
 	struct stat st;
-	int updated, added;
+	int updated, added, err;
 
 	if (lstat(accessListPath, &st) != 0 && errno == ENOENT)
 		return 0;
 	lines = readLines(&end, &accessListStat);
 	if (lines == NULL) {
-		fprintf(stderr, "%s: %s\n", accessListPath, strerror(errno));
-		exit(EX_CONFIG);
+		err = errno;
+		fprintf(stderr, "%s: %s\n", accessListPath, strerror(err));
+		exit(err == ENOENT ? EXIT_FAILURE : EX_CONFIG);
 	}
 
 	// An older server made another account, with a higher number, at every
