@@ -427,11 +427,16 @@ CUString_GetCStr(CUString *s)
  * 0x004DD286 - CUString::GetData
  *
  * Returns the data pointer.
+ *
+ * FIXED: a text without a value is an empty one. The binary returns NULL, which
+ * the callers read from.
  */
 char *
 CUString_GetData(CUString *s)
 {
-	return s->data;
+	static unsigned short empty[1];
+
+	return s->data != NULL ? s->data : (char *)empty;
 }
 
 /*

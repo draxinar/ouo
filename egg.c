@@ -684,6 +684,9 @@ CResourceTypeManager_Constructor(void)
  * 0x004A8684 - HashResTypeName
  *
  * Returns ((tolower(name[0]) << 3) ^ tolower(name[1])) & 0x1FF.
+ *
+ * FIXED: an empty name has no second character. The binary reads what lies
+ * behind it.
  */
 int
 HashResTypeName(const char *name)
@@ -691,7 +694,8 @@ HashResTypeName(const char *name)
 	int h;
 
 	h = tolower((unsigned char)name[0]) << 3;
-	h ^= tolower((unsigned char)name[1]);
+	if (name[0] != '\0')
+		h ^= tolower((unsigned char)name[1]);
 	h &= 0x1FF;
 	return h;
 }

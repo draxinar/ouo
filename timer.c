@@ -761,6 +761,9 @@ CEntity_RemoveAllTimers(CItem *entity)
  * FIXED: binary passes an uninitialized stack variable as the type
  * flag to CVector_Constructor, which dereferences it. Initialize to 0
  * matching the CVector_ConstructorWrapper pattern at 0x00479FD0.
+ *
+ * FIXED: a script (callbackAdvanced) or a saved world can name a type without a
+ * handler, which the binary calls all the same.
  */
 static int
 CItem_ProcessEntityTimers(CItem *entity)
@@ -797,7 +800,8 @@ CItem_ProcessEntityTimers(CItem *entity)
 	while (ptr != (uintptr_t *)vec.end) {
 		t = (TimerNode *)*ptr;
 
-		g_timerDispatchTable[t->eventType](entity, t->timerType, t->extraData);
+		if (t->eventType > 0 && t->eventType < TIMER_DISPATCH_TABLE_SIZE)
+			g_timerDispatchTable[t->eventType](entity, t->timerType, t->extraData);
 
 		// Handler may have deleted the entity; if so, free remaining
 		// nodes without firing them.

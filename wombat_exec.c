@@ -2958,6 +2958,9 @@ Script_strlen(CString *str)
  * Uppercases the character range [start, end) in str. The walk
  * stops early at the first NUL byte and is skipped entirely if
  * start is past the string length.
+ *
+ * FIXED: a negative start is the beginning of str. The binary changes the bytes
+ * in front of it.
  */
 void
 Script_toUpper(CString *str, int start, int end)
@@ -2968,7 +2971,7 @@ Script_toUpper(CString *str, int start, int end)
 	len = strlen(buf);
 	if (len < start)
 		return;
-	for (i = start; i < end; i++) {
+	for (i = start > 0 ? start : 0; i < end; i++) {
 		if (buf[i] == '\0')
 			break;
 		buf[i] = toupper(buf[i]);
@@ -4655,6 +4658,9 @@ Script_isArrayInit(int id)
  * values. If width/height are <= 0, they are auto-detected from
  * the file. Creates the array, initializes it, then fills each
  * cell according to its column type (int, str, or ustr).
+ *
+ * FIXED: a column without a type stays empty. The binary takes what lies behind
+ * the types.
  */
 void
 Script_initArrayFromFile(int id, int width, int height, CString *filename)
@@ -4670,11 +4676,11 @@ Script_initArrayFromFile(int id, int width, int height, CString *filename)
 	int row, col;
 	CString tmpStr;
 	CUString tmpUStr;
-	unsigned short wbuf[512];
+	unsigned short wbuf[1024];
 
 	fp = FileManager_OpenByType(0x31, CString_GetBuffer(filename), "r");
 	if (fp == NULL) {
-		sprintf(buf, "initArrayFromFile: Unable to open file '%s'.\n", CString_GetCStr2(filename));
+		snprintf(buf, sizeof(buf), "initArrayFromFile: Unable to open file '%s'.\n", CString_GetCStr2(filename));
 		return;
 	}
 
@@ -4746,7 +4752,7 @@ dimensions:
 			if (tokLen <= 0)
 				goto advance;
 
-			switch (colTypes[col]) {
+			switch (col < numCols ? colTypes[col] : WTYPE_COUNT) {
 			case 0: // int
 				CArray_SetIntElem(arr, col, row, atoi(ptr));
 				break;
@@ -6696,6 +6702,9 @@ Script_getObjVar_obj(uint32_t serial, CString *varname)
  *
  * Replaces list with the contents of the named list-typed ObjVar.
  * Aborts the current thread when the ObjVar is missing.
+ *
+ * FIXED: a thing that does not exist has no ObjVar. The binary reads through a
+ * null pointer.
  */
 void
 Script_getObjListVar(CList *list, uint32_t serial, CString *varname)
@@ -6705,7 +6714,7 @@ Script_getObjListVar(CList *list, uint32_t serial, CString *varname)
 	CListNode *ln;
 
 	ent = CWorld_FindBySerial(g_World, serial);
-	srcList = CResourceEntity_GetTagEntity(ent, CString_GetData(varname));
+	srcList = ent != NULL ? CResourceEntity_GetTagEntity(ent, CString_GetData(varname)) : NULL;
 	CList_Clear(list);
 	if (srcList == NULL) {
 		ThreadList_FinishCurrent(&g_activeThreadList, 0);
@@ -7769,8 +7778,10 @@ Script_isFacingPerson(uint32_t serial, uint32_t targetSerial)
  * 0x00412E66 - facingEachOther
  *
  * Returns 1 when both mobiles are facing each other along the line
- * between their positions. The original binary contains a NULL-check
- * quirk (it re-checks mob1 in place of mob2); reproduced exactly.
+ * between their positions.
+ *
+ * FIXED: the binary checks mob1 twice, and reads through a null pointer when
+ * mob2 is no mobile.
  */
 int
 Script_facingEachOther(uint32_t serial1, uint32_t serial2)
@@ -7783,8 +7794,7 @@ Script_facingEachOther(uint32_t serial1, uint32_t serial2)
 	if (mob1 == NULL)
 		return 0;
 	mob2 = FindMobileValidated(serial2, "facingEachother (victim)");
-	// Binary checks mob1 again here (not mob2) - reproducing exactly.
-	if (mob1 == NULL)
+	if (mob2 == NULL)
 		return 0;
 	dir = CalcDirection(&mob1->resourceEntity.entity.location, &mob2->resourceEntity.entity.location);
 	if (((CMobile *)mob1)->direction != (uint8_t)dir)
@@ -9851,9 +9861,10 @@ Script_stopFight(uint32_t serial1, uint32_t serial2)
  * 0x00414A82 - getAttackersNearby [620]
  *
  * Collects the serials of attackers tracked by every mobile within
- * range 8 of mob and appends them to list. Original binary bug: the
- * inner walk's end iterator references mob's own attacker list
- * instead of the nearby mobile's; reproduced exactly.
+ * range 8 of mob and appends them to list.
+ *
+ * FIXED: the binary compares with the end of mob's own list, so that the walk
+ * over the list of another mobile never ends.
  */
 void
 Script_getAttackersNearby(CList *list, uint32_t serial)
@@ -9879,7 +9890,7 @@ Script_getAttackersNearby(CList *list, uint32_t serial)
 		StdPtrIter_CopyConstructor(&scopy, StdPtrList_Begin((StdPtrList *)&((CMobile *)nearbyMob)->attackerList, &sbegin));
 		siter = scopy;
 		for (;;) {
-			StdPtrIter_CopyConstructor(&sendCopy, StdPtrList_End((StdPtrList *)&((CMobile *)mob)->attackerList, &send));
+			StdPtrIter_CopyConstructor(&sendCopy, StdPtrList_End((StdPtrList *)&((CMobile *)nearbyMob)->attackerList, &send));
 			if (!(StdPtrIter_Neq(&siter, &sendCopy) & 0xFF))
 				break;
 			CList_Append(list, 4, (uintptr_t)CSearchCtx_Find((CSearchCtx *)StdPtrIter_Deref(&siter)));
@@ -15030,15 +15041,19 @@ Script_shopKeeperOpenBuying(uint32_t npcSerial, uint32_t playerSerial)
  * Returns 1 when list contains any of the shop-related keywords
  * (buy, trade, commerce, merchant, shop, purchase, business, open,
  * shopkeeper, trader, tradesman, shopkeep) ignoring case.
+ *
+ * FIXED: passes over an element that is no text. The binary takes a number for
+ * the address of one.
  */
 int
 Script_hasShopKeyword(CList *list)
 {
 	CListNode *node;
-	node = list->head;
-	while (node != NULL) {
+	for (node = list->head; node != NULL; node = node->next) {
 		char *buf;
 
+		if (node->typeTag != WTYPE_STRING)
+			continue;
 		buf = CString_GetData((CString *)(uintptr_t)node->value);
 		if (strcasecmp(buf, "buy") == 0)
 			return 1;
@@ -15064,7 +15079,6 @@ Script_hasShopKeyword(CList *list)
 			return 1;
 		if (strcasecmp(buf, "shopkeep") == 0)
 			return 1;
-		node = node->next;
 	}
 	return 0;
 }
@@ -15447,13 +15461,23 @@ Script_makeDice(CString *out, CString *base, int numDice, int faces, CString *se
  * Creates a multi of bodyType anchored at loc and returns its
  * serial (0 on failure). The flags script arg is ignored, matching
  * the binary.
+ *
+ * FIXED: makes no building that lies partly off the map. The binary links such
+ * a part into a block that does not exist.
  */
 uint32_t
 Script_makeMultiInst(CLocation *loc, uint32_t bodyType, int flags)
 {
+	CLocation first, last;
 	CItem *result;
 
 	USED(flags);
+	if (!CMultiManager_GetExtents(&g_MultiManager, (int)bodyType, &first, &last))
+		return 0;
+	if (!CBlockManager_IsValidCoord(&g_SpatialGrid, (int16_t)(loc->x + first.x), (int16_t)(loc->y + first.y)))
+		return 0;
+	if (!CBlockManager_IsValidCoord(&g_SpatialGrid, (int16_t)(loc->x + last.x), (int16_t)(loc->y + last.y)))
+		return 0;
 
 	result = CMultiManager_MakeMulti(&g_MultiManager, (int)bodyType, loc, 0);
 	if (result == NULL)
@@ -18069,6 +18093,9 @@ Script_createGlobalNPCAtSpecificLoc(int templateId, CLocation *loc)
  * Spawns the NPC template near loc using the resource-bank spiral
  * search. Returns the new mobile's serial, or 0 when loc or the
  * template is invalid.
+ *
+ * FIXED: asks for the height of the template that it creates, whose number has
+ * 16 bits. The binary reads behind its table for a greater one.
  */
 uint32_t
 Script_createGlobalNPCAt(uint32_t templateId, CLocation *loc, int flags)
@@ -18079,7 +18106,7 @@ Script_createGlobalNPCAt(uint32_t templateId, CLocation *loc, int flags)
 	CLocation_SetLoc(&resultLoc, loc);
 	if (!CBlockManager_IsValidCoord(&g_SpatialGrid, (int16_t)loc->x, (int16_t)loc->y))
 		return 0;
-	if (!CResBankManager_RequestCreateNPC(&resultLoc, flags, templateId))
+	if (!CResBankManager_RequestCreateNPC(&resultLoc, flags, (uint16_t)templateId))
 		return 0;
 	if (!CBlockManager_IsValidCoord(&g_SpatialGrid, (int16_t)resultLoc.x, (int16_t)resultLoc.y))
 		return 0;

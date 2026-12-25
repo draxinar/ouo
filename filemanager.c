@@ -109,6 +109,9 @@ FileManager_GetCategory(int category)
  * dereferences its result at 004808a2, so a category outside the four
  * ranges 0x00480800 recognises faults. Ours returns NULL. Every call
  * site passes a constant inside those ranges.
+ *
+ * FIXED: there is no file with a longer name than buf. The binary writes over
+ * what lies behind it.
  */
 FILE *
 FileManager_OpenByType(int category, const char *filename, const char *mode)
@@ -121,7 +124,8 @@ FileManager_OpenByType(int category, const char *filename, const char *mode)
 		return NULL;
 
 	if (entry->hasPrefix) {
-		sprintf(buf, "%s%s", entry->basePath, filename);
+		if (snprintf(buf, sizeof(buf), "%s%s", entry->basePath, filename) >= (int)sizeof(buf))
+			return NULL;
 		return fopen_ServerSide(buf, mode);
 	} else {
 		return fopen_ServerSide(entry->basePath, mode);

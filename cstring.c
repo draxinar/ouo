@@ -236,17 +236,22 @@ CString_AssignRange(CString *s, const char *str, int maxCount)
  * 0x004D3289 - CString::ConcatCStr
  *
  * Appends a C string, growing the buffer if needed.
+ *
+ * FIXED: str may be the text of s itself, as in concat(s, s) of a script. The
+ * binary copies on past the end of a buffer that has room for both.
  */
 char *
 CString_ConcatCStr(CString *s, const char *str)
 {
-	char *newBuf;
+	char *newBuf, *end;
+	size_t len;
 
 	if (str == NULL || str[0] == '\0')
 		return s->data;
 
-	if (s->length + (int)strlen(str) + 1 > s->capacity) {
-		s->capacity = s->length + (int)strlen(str) + s->refCount;
+	len = strlen(str);
+	if (s->length + (int)len + 1 > s->capacity) {
+		s->capacity = s->length + (int)len + s->refCount;
 		newBuf = (char *)OperatorNew(s->capacity);
 		newBuf[0] = '\0';
 		if (s->data != NULL)
@@ -256,7 +261,9 @@ CString_ConcatCStr(CString *s, const char *str)
 			OperatorDelete(s->data);
 		s->data = newBuf;
 	} else {
-		strcat(s->data, str);
+		end = s->data + strlen(s->data);
+		memmove(end, str, len);
+		end[len] = '\0';
 	}
 	s->length = strlen(s->data);
 	return s->data;

@@ -99,13 +99,23 @@ ObjVar_EscapeUStr(const uint16_t *src)
  *
  * Inverse of ObjVar_EscapeUStr: decodes 4-nibble groups into
  * 16-bit chars until NUL or space.
+ *
+ * FIXED: ends at a group with fewer than four digits. The binary goes on behind
+ * the end of such a text.
  */
 char *
 Hex2Wchar(char *src, unsigned short *dst)
 {
 	int nib0, nib1, nib2, nib3;
+	int n;
 
 	while (*src != '\0' && *src != ' ') {
+		for (n = 1; n < 4 && src[n] != '\0' && src[n] != ' '; n++)
+			;
+		if (n < 4) {
+			src += n;
+			break;
+		}
 		nib0 = (src[0] >= 'a') ? src[0] - 0x57 : src[0] - '0';
 		nib1 = (src[1] >= 'a') ? src[1] - 0x57 : src[1] - '0';
 		nib2 = (src[2] >= 'a') ? src[2] - 0x57 : src[2] - '0';

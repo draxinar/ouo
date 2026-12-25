@@ -15,6 +15,7 @@
 #include "dat.h"
 
 #include "player.h"
+#include "region.h"
 #include "wombat_exec.h"
 
 static void *SCommandManager_LookupCommand(char *cmdName); // 0x004478B1
@@ -179,11 +180,13 @@ SCommandManager_LookupCommand(char *cmdName)
  *
  * Parses a command name from text, looks it up in the global SCommand table,
  * calls the handler if found, and logs the command via EventLogger.
+ *
+ * FIXED: a name can be as long as text. The binary has 256 bytes for it.
  */
 void
 SCommandManager_Execute(SCommandManager *mgr, CItem *mob, uint32_t serial, char *text, int extra)
 {
-	char tokenBuf[256];
+	char *tokenBuf;
 	char *savedText;
 	int (*funcPtr)(CItem *, uint32_t, char *, int);
 	int retval;
@@ -191,10 +194,11 @@ SCommandManager_Execute(SCommandManager *mgr, CItem *mob, uint32_t serial, char 
 	CMobile *cmob;
 
 	USED(mgr);
-	memset(tokenBuf, 0, sizeof(tokenBuf));
+	tokenBuf = OperatorNew(strlen(text) + 1);
 	savedText = text;
 	text = SCommand_ParseToken(text, tokenBuf);
 	funcPtr = (int (*)(CItem *, uint32_t, char *, int))(uintptr_t)SCommandManager_LookupCommand(tokenBuf);
+	OperatorDelete(tokenBuf);
 	if (funcPtr == NULL)
 		return;
 	retval = funcPtr(mob, serial, text, extra);

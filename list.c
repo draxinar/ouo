@@ -281,6 +281,9 @@ CList_Prepend(CList *list, uint32_t typeTag, uintptr_t value)
  *
  * Splices a new node before the node at index, or appends when index is
  * at or past the end.
+ *
+ * FIXED: appends to an empty list at a negative index too, where the binary
+ * reads through a null pointer.
  */
 void
 CList_InsertAt(CList *list, uint32_t typeTag, uintptr_t value, int index)
@@ -288,7 +291,7 @@ CList_InsertAt(CList *list, uint32_t typeTag, uintptr_t value, int index)
 	CListNode *node, *cur;
 	int i;
 
-	if (index >= list->count) {
+	if (index >= list->count || list->head == NULL) {
 		CList_Append(list, typeTag, value);
 		return;
 	}
@@ -378,6 +381,9 @@ CList_Find(CList *list, uint32_t type, uintptr_t value)
  * 0x00425901 - CList::RemoveAt
  *
  * Unlinks and destroys the node at index.
+ *
+ * FIXED: does nothing to an empty list at a negative index, where the binary
+ * reads through a null pointer.
  */
 void
 CList_RemoveAt(CList *list, int index)
@@ -385,7 +391,7 @@ CList_RemoveAt(CList *list, int index)
 	CListNode *node;
 	int i;
 
-	if (index >= list->count)
+	if (index >= list->count || list->head == NULL)
 		return;
 
 	node = list->head;
