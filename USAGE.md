@@ -88,7 +88,7 @@ $ sudo -u ouo git reset -q origin/main
 $ sudo systemctl start ouo
 ```
 
-The world and the accounts stay. The other files of the repository are replaced, with your changes to them: `sudo -u ouo git status --short` names these before. `git pull` refuses to update a world that the server has saved, and `git stash` would take it away. A local install has its game data in `../.rundir`.
+The world and the accounts stay. The other files of the repository are replaced, with your changes to them: `sudo -u ouo git status --short` names these before, and `sudo -u ouo git log --stat origin/main..` those that you have committed. `git pull` refuses to update a world that the server has saved, and `git stash` would take it away. A local install has its game data in `../.rundir`.
 
 An older version of this guide had the source in `/opt/ouo/src`, where it belongs to `ouo`. Clone it anew into a directory of your own, since root runs its Makefile. Also install the tools named above, which that version left out.
 
