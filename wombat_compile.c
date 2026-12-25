@@ -2677,6 +2677,30 @@ hasHandlers(const ResultNode *chain)
 }
 
 /*
+ * Custom - readLabel
+ *
+ * Reads the label of a case, which is one number. Returns what follows it, or
+ * NULL for anything else.
+ */
+static const char *
+readLabel(CFuncScope *scope, const char *stream, int *label)
+{
+	char tokenBuf[TOKEN_SIZE];
+	int sign = 1;
+
+	stream = ScriptTokenizer_ReadToken(stream, tokenBuf);
+	if (CompareTokenType(tokenBuf, OP_SUB)) {
+		sign = -1;
+		stream = ScriptTokenizer_ReadToken(stream, tokenBuf);
+	}
+	if (ClassifyStatement(tokenBuf, scope) != STMT_INT_LITERAL)
+		return NULL;
+	*label = sign * GetInlineInt(tokenBuf);
+	ScriptTokenizer_ReadToken(stream, tokenBuf);
+	return CompareTokenType(tokenBuf, SM_COMMA) ? NULL : stream;
+}
+
+/*
  * 0x00429340 - ParseStatementBlock (parse-time compiler)
  *
  * Compiles statements until a closing brace into the function or
@@ -2693,10 +2717,11 @@ hasHandlers(const ResultNode *chain)
  * script runs.
  *
  * FIXED: returns NULL for what the binary runs in another way than it is
- * written: a goto without its label, and a statement that begins with an
- * unknown name or with an operator. A block may stand on its own, where the
- * binary takes its end for that of the function. A parenthesis, a comma or a
- * number that a statement leaves over means nothing, as in the binary.
+ * written: a goto without its label, a case whose label is not one number, and
+ * a statement that begins with an unknown name or with an operator. A block may
+ * stand on its own, where the binary takes its end for that of the function. A
+ * parenthesis, a comma or a number that a statement leaves over means nothing,
+ * as in the binary.
  *
  * FIXED: a for loop without a step is a while loop. The binary moves the
  * first statement of its body to the end, as if it were the step, and
@@ -2721,6 +2746,7 @@ ParseStatementBlock(const char *stream, CFuncScope *scope, int retTypeId)
 	CFunction *findResult;
 	int funcIdx;
 	int isMember;
+	int label;
 
 	CNodeList_Constructor(&handlerStack);
 	stream = ScriptTokenizer_ReadToken(stream, tokenBuf);
@@ -2838,12 +2864,14 @@ for_condition:
 			}
 
 			if (CompareTokenType(tokenBuf, TK_CASE)) {
-				stream = ScriptTokenizer_ReadToken(stream, tokenBuf2);
+				stream = readLabel(scope, stream, &label);
+				if (stream == NULL)
+					goto cleanup;
 				resultChain = AllocResultNode();
 				resultChain->extra = 0;
 				resultChain->next = NULL;
 				resultChain->type = 6;
-				resultChain->value = GetInlineInt(tokenBuf2);
+				resultChain->value = label;
 				if (!StoreHandlerResult((ResultNode **)&scope->bodyStream, LookupHandler("TK_CASE", "v"), resultChain))
 					goto cleanup;
 				goto loop_restart;
@@ -3025,8 +3053,9 @@ cleanup:
  *
  * FIXED: on a binary operator the binary detaches the last node by
  * reading (*chain)->next without testing *chain, so an operator with
- * no left-hand operand faults. Here an empty chain skips the operator
- * and re-enters the evaluator instead.
+ * no left-hand operand faults. It also takes the value in front of a comma
+ * for that operand. Here a minus sign without one takes its value from 0, and
+ * any other such operator gives NULL.
  *
  * FIXED: the binary passes LookupHandler's result straight into
  * StoreHandlerArgNodes at 0x0042A505 with no NULL test, so an operator
@@ -3050,6 +3079,7 @@ EvaluateExpression(CFuncScope *scope, const char *stream, ResultNode **chain, in
 	const BuiltinHandlerEntry *handler; // var_108h
 	char sigBuf[SIG_SIZE]; // var_104h
 	ResultNode *tmpPrev; // var_4h
+	int isFirst = 1; // whether a value begins at tokenBuf
 
 	stream = readToken(stream, tokenBuf, sizeof(tokenBuf));
 
@@ -3167,13 +3197,14 @@ EvaluateExpression(CFuncScope *scope, const char *stream, ResultNode **chain, in
 				break;
 			}
 
+			if (isFirst) {
+				if (!CompareTokenType(tokenBuf, OP_SUB))
+					return NULL;
+				StoreIntLiteral(chain, 0);
+			}
+
 			// Binary operator - detach last node
 			tmpNode = *chain;
-			if (tmpNode == NULL) {
-				// No LHS operand - skip this operator
-				stream = EvaluateExpression(scope, stream, chain, endToken);
-				break;
-			}
 			if (tmpNode->next == NULL) {
 				*chain = NULL;
 			} else {
@@ -3223,6 +3254,7 @@ EvaluateExpression(CFuncScope *scope, const char *stream, ResultNode **chain, in
 			if (endToken == -1 || (GetTypeId(tokenBuf) == WTYPE_COUNT && !CompareTokenType(tokenBuf, SM_COMMA)))
 				return NULL;
 			stream = readToken(stream, tokenBuf, sizeof(tokenBuf));
+			isFirst = 1;
 			continue;
 		}
 
@@ -3233,7 +3265,8 @@ EvaluateExpression(CFuncScope *scope, const char *stream, ResultNode **chain, in
 		if (stream == NULL)
 			break;
 
-		if (CompareTokenType(tokenBuf, SM_COMMA))
+		isFirst = CompareTokenType(tokenBuf, SM_COMMA);
+		if (isFirst)
 			stream = readToken(stream, tokenBuf, sizeof(tokenBuf));
 	}
 
