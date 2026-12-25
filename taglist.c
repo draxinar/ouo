@@ -248,7 +248,9 @@ static CTagListManager *g_tagListMgrFreeList;
  * entity has the script.
  *
  * MODIFIED: logs that the entity loses the values of members that the script
- * lacks, as one does whose file is empty. The binary drops them without a word.
+ * lacks, as one does whose file is empty, or has with another type. The binary
+ * drops the ones without a word. It writes the others as they are: a number in
+ * the place of a string ends the server when it is used or saved.
  */
 int
 WomScr_LoadFromLine(uint32_t serial, const char *val)
@@ -343,7 +345,7 @@ WomScr_LoadFromLine(uint32_t serial, const char *val)
 
 		dataOffset = -1;
 		entry = (CNamedScopeEntry *)CNamedScope_FindVar(&scriptDef->namedScope, varName);
-		if (entry != NULL)
+		if (entry != NULL && entry->typeId == typeIdx)
 			dataOffset = entry->offset;
 		else
 			lost++;
@@ -450,7 +452,7 @@ WomScr_LoadFromLine(uint32_t serial, const char *val)
 	}
 
 	if (lost > 0) {
-		snprintf(msg, sizeof(msg), "0x%08X loses the values of %d members that scripts/%s.m lacks", serial, lost, scriptName);
+		snprintf(msg, sizeof(msg), "0x%08X loses %d of its values, for which scripts/%s.m has no such member", serial, lost, scriptName);
 		EventLogger_Log(&g_EventLogger, 0, 0, 0, "", "load", "error", msg);
 	}
 
