@@ -7,6 +7,7 @@
  */
 
 #include <errno.h>
+#include <limits.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -2690,6 +2691,43 @@ CountMobilesInBox(uint16_t templateId, int x1, int y1, int z1, int x2, int y2, i
 }
 
 /*
+ * Custom - subRegionAt
+ *
+ * Returns the sub-region around (x, y, z) in which the director makes
+ * templateId, or NULL.
+ */
+static SubRegion *
+subRegionAt(uint16_t templateId, int16_t x, int16_t y, int16_t z)
+{
+	CResBankRegion *region;
+	int i, j;
+	ResSpawnEntry *entry;
+	SubRegion *sub;
+
+	region = CResBankManager_GetRegionByLocation(x, y);
+	if (region == NULL || region == g_ResBankManager.noRegion)
+		return NULL;
+
+	entry = NULL;
+	for (i = 0; i < region->entryCount; i++) {
+		if (region->spawnEntries[i].templateId == templateId) {
+			entry = &region->spawnEntries[i];
+			break;
+		}
+	}
+	if (entry == NULL)
+		return NULL;
+
+	for (j = 0; j < entry->numSubRegions; j++) {
+		sub = (SubRegion *)((char *)region->templateDb + entry->subRegionIds[j] * sizeof(SubRegion));
+		if (x >= sub->x1 && x <= sub->x2 && y >= sub->y1 && y <= sub->y2 && z >= sub->z1 && z <= sub->z2)
+			return sub;
+	}
+
+	return NULL;
+}
+
+/*
  * Helper - LocationInTemplateSubRegion
  *
  * CUSTOM: returns 1 if (x, y, z) lies inside a sub-region that directly
@@ -2704,32 +2742,7 @@ CountMobilesInBox(uint16_t templateId, int x1, int y1, int z1, int x2, int y2, i
 int
 LocationInTemplateSubRegion(uint16_t templateId, int16_t x, int16_t y, int16_t z)
 {
-	CResBankRegion *region;
-	int i, j;
-	ResSpawnEntry *entry;
-	SubRegion *sub;
-
-	region = CResBankManager_GetRegionByLocation(x, y);
-	if (region == NULL || region == g_ResBankManager.noRegion)
-		return 0;
-
-	entry = NULL;
-	for (i = 0; i < region->entryCount; i++) {
-		if (region->spawnEntries[i].templateId == templateId) {
-			entry = &region->spawnEntries[i];
-			break;
-		}
-	}
-	if (entry == NULL)
-		return 0;
-
-	for (j = 0; j < entry->numSubRegions; j++) {
-		sub = (SubRegion *)((char *)region->templateDb + entry->subRegionIds[j] * sizeof(SubRegion));
-		if (x >= sub->x1 && x <= sub->x2 && y >= sub->y1 && y <= sub->y2 && z >= sub->z1 && z <= sub->z2)
-			return 1;
-	}
-
-	return 0;
+	return subRegionAt(templateId, x, y, z) != NULL;
 }
 
 /*
@@ -2737,11 +2750,9 @@ LocationInTemplateSubRegion(uint16_t templateId, int16_t x, int16_t y, int16_t z
  *
  * CUSTOM: returns 1 if the sub-region containing (x, y) is at or
  * above its density cap for templateId. The per-NPC respawn queue
- * (egg.c PendingNPCRespawn_Tick) uses this to gate
- * SpawnAtPointForLocation, which has no density check of its own
- * (it is the binary's "direct spawn here" API used by scripts);
- * without the gate the queue would compound spawns past the cap on
- * every cycle.
+ * (egg.c PendingNPCRespawn_Tick) asks before it calls SpawnAgain, which
+ * has no density check of its own; without the gate the queue would
+ * compound spawns past the cap on every cycle.
  *
  * Cap mirrors CResBankRegion_SpawnInSubRegion: regionlimit
  * (scalingWts) by default; overridden to area/2560 when the
@@ -2808,22 +2819,89 @@ isInSubRegion(SubRegion *sub, CLocation *loc)
 }
 
 /*
+ * Custom - findShopFloor
+ *
+ * Puts at on the lowest free level of its place in the box of sub, and tells
+ * whether there is one. A floor comes before ground below the level of the sea
+ * under it: the houses of Papua stand on posts.
+ */
+static int
+findShopFloor(SubRegion *sub, int moveType, CLocation *at)
+{
+	int level, above;
+
+	at->z = sub->z1;
+	if (!isInSubRegion(sub, at))
+		return 0;
+	level = CTerrainManager_CanWalkWrapper(*at, -128, sub->z2 - 1, 0x10, moveType, NULL, 0);
+	if (level != -128 && level < 0) {
+		at->z = (int16_t)(level + 0x10);
+		above = CTerrainManager_CanWalkWrapper(*at, -128, sub->z2 - 1, 0x10, moveType, NULL, 0);
+		if (above > level)
+			level = above;
+	}
+	at->z = (int16_t)level;
+	return level != -128 && isInSubRegion(sub, at) && CanSpawnHere(at);
+}
+
+/*
  * Custom - findSpotInShop
  *
- * Finds the free place nearest to the middle of the box of sub, on a floor
- * that belongs to it.
+ * Finds a free place in the box of sub, on a floor that belongs to it, as near
+ * to the middle as there is one. Of the places at one distance it takes the
+ * lowest above the sea: a keeper stands beside the table.
  */
 static int
 findSpotInShop(SubRegion *sub, int moveType, CLocation *spot)
 {
-	int ring;
+	const int dx = sub->x2 - sub->x1, dy = sub->y2 - sub->y1;
+	const int midX = dx / 2 + sub->x1, midY = dy / 2 + sub->y1;
+	const int reach = (dx > dy ? dx : dy) / 2;
+	int ring, x, y, step, rank;
+	int found = 0, best = INT_MAX;
+	CLocation at;
 
-	for (ring = 0; ring <= 6; ring++) {
-		CLocation_Set(spot, (int16_t)((sub->x2 - sub->x1) / 2 + sub->x1), (int16_t)((sub->y2 - sub->y1) / 2 + sub->y1), sub->z1);
-		if (CBlockManager_FindSpawnSpotExt(spot, -128, sub->z2 - 1, ring, ring, 0x10, moveType, 0) && isInSubRegion(sub, spot))
-			return 1;
+	for (ring = 0; ring <= reach && !found; ring++) {
+		for (y = midY - ring; y <= midY + ring; y++) {
+			// All of the first and the last row, and the ends of the others.
+			step = y == midY - ring || y == midY + ring ? 1 : 2 * ring;
+			for (x = midX - ring; x <= midX + ring; x += step) {
+				CLocation_Set(&at, (int16_t)x, (int16_t)y, 0);
+				if (!findShopFloor(sub, moveType, &at))
+					continue;
+				rank = at.z < 0 ? at.z + 256 : at.z;
+				if (rank > best)
+					continue;
+				found = rank < best ? 1 : found + 1;
+				best = rank;
+				if (GetRandom(found) == 0)
+					CLocation_SetLoc(spot, &at);
+			}
+		}
 	}
-	return 0;
+	return found;
+}
+
+/*
+ * Custom - SpawnAgain
+ *
+ * Makes a creature in the place of one of templateId that was made at
+ * (x, y, z). A shopkeeper gets a place in that shop, as from the director:
+ * somebody may stand on the old one.
+ */
+void
+SpawnAgain(uint16_t templateId, int16_t x, int16_t y, int16_t z)
+{
+	NPCTemplate *tmpl;
+	SubRegion *sub;
+	CLocation spot;
+
+	tmpl = CResManager_GetTemplateByID(templateId);
+	sub = subRegionAt(templateId, x, y, z);
+	if (tmpl == NULL || tmpl->type != 4 || sub == NULL)
+		SpawnAtPointForLocation(templateId, x, y, z, 6);
+	else if (findSpotInShop(sub, GetCreatureHeight(templateId), &spot))
+		SpawnAtPointForLocation(templateId, spot.x, spot.y, spot.z, 0);
 }
 
 /*
@@ -2848,11 +2926,11 @@ findSpotInShop(SubRegion *sub, int moveType, CLocation *spot)
  * sub-regions with area < 2560, the binary's density gate is
  * skipped. Floor count at 1 so the gate always engages.
  *
- * FIXED: a shopkeeper gets the free place nearest to the middle of the shop,
- * on the shop's own floor. The binary takes the first free level right in the
- * middle. Once a colleague stands there, that is the upper floor or the roof,
- * outside the box, and it deletes the shopkeeper and all the stock again, at
- * each try.
+ * FIXED: a shopkeeper gets a free place in the shop, on its own floor, as
+ * near to the middle as there is one. The binary takes the first free level
+ * right in the middle. Once a colleague stands there, that is the upper floor
+ * or the roof, outside the box, and it deletes the shopkeeper and all the stock
+ * again, at each try.
  */
 static CItem *
 CResBankRegion_SpawnInSubRegion(CResBankRegion *region, ResSpawnEntry *entry, int noWander)

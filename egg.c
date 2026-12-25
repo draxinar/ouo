@@ -48,7 +48,7 @@ int g_SpawningInProgress;         // 0x006E72EC
  * FEAT_PERNPC_RESPAWN we reintroduce that path: every NPC death enqueues a
  * fire-time stamped (template, x, y, z) entry; PendingNPCRespawn_Tick
  * (called from the spawn block in time.c) walks the list each tick and
- * fires any entry whose deadline has elapsed via SpawnAtPointForLocation.
+ * fires any entry whose deadline has elapsed via SpawnAgain.
  *
  * The queue is the AUTHORITATIVE respawn clock: CountMobilesInBox
  * (resbank.c) counts pending entries as live mobiles, so the slot is
@@ -97,14 +97,12 @@ PendingNPCRespawn_Tick(void)
 		// slot in CountMobilesInBox isn't double-counted.
 		*pp = p->next;
 		// Drop the entry if the target sub-region is at cap.
-		// SpawnAtPointForLocation -> SpawnAtPoint has no density check
-		// of its own (it is the binary's direct-spawn API used by
-		// scripts), so without this gate the queue would compound
-		// spawns beyond cap on every cycle and templates like lich /
-		// skeleton / zombie / spider grow monotonically while the
-		// server idles.
+		// SpawnAgain has no density check of its own, so without this
+		// gate the queue would compound spawns beyond cap on every
+		// cycle and templates like lich / skeleton / zombie / spider
+		// grow monotonically while the server idles.
 		if (!DensityAtCapForRespawn(p->templateId, p->x, p->y))
-			(void)SpawnAtPointForLocation(p->templateId, (uint16_t)p->x, (uint16_t)p->y, p->z, 6);
+			SpawnAgain(p->templateId, p->x, p->y, p->z);
 		free(p);
 	}
 }
