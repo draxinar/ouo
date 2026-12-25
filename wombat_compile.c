@@ -11,6 +11,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #include "dat.h"
 
@@ -1318,6 +1319,31 @@ isWholeScript(const char *bytecode, long size)
 	return p == end && depth == 0 && ended;
 }
 
+// Custom: the scripts that were refused, and when their files had changed
+static struct refusal {
+	struct refusal *next;
+	struct timespec changed;
+	char name[];
+} *g_refusals;
+
+/*
+ * Custom - isRefused
+ *
+ * Tells whether the script name was refused when its file had changed at this
+ * time.
+ */
+static int
+isRefused(const char *name, const struct timespec *changed)
+{
+	const struct refusal *r;
+
+	for (r = g_refusals; r != NULL; r = r->next) {
+		if (strcmp(r->name, name) == 0 && r->changed.tv_sec == changed->tv_sec && r->changed.tv_nsec == changed->tv_nsec)
+			return 1;
+	}
+	return 0;
+}
+
 /*
  * Custom - logBadScript
  *
@@ -1330,6 +1356,23 @@ logBadScript(const char *name, const char *why)
 
 	snprintf(msg, sizeof(msg), "scripts/%s.m %s", name, why);
 	EventLogger_Log(&g_EventLogger, 0, 0, 0, "", "script", "error", msg);
+}
+
+/*
+ * Custom - refuseScript
+ *
+ * Refuses the script name until its file changes, and logs why.
+ */
+static void
+refuseScript(const char *name, const struct timespec *changed, const char *why)
+{
+	struct refusal *r = (struct refusal *)OperatorNew(sizeof(*r) + strlen(name) + 1);
+
+	strcpy(r->name, name);
+	r->changed = *changed;
+	r->next = g_refusals;
+	g_refusals = r;
+	logBadScript(name, why);
 }
 
 /*
@@ -1379,16 +1422,18 @@ hasParents(CScriptManager *mgr, const char *bytecode, const char *name)
  * Returns NULL on read or parse failure.
  *
  * FIXED: returns NULL for a script that is cut short or has a hole, that is
- * newer than sdb.txt, or that does not compile, and logs its name. The binary
- * goes round for ever at the end of such a script, and reads past the end of the
- * string table for one that is newer. It also returns NULL for a script whose
- * parent does not load, where the binary crashes.
+ * newer than sdb.txt, or that does not compile, and logs its name. Its file is
+ * read again once it has changed. The binary goes round for ever at the end of
+ * such a script, and reads past the end of the string table for one that is
+ * newer. A script whose parent does not load gives NULL too, where the binary
+ * crashes.
  */
 CScript *
 CScriptManager_LoadScript(CScriptManager *mgr, const char *name)
 {
 	char filename[1024];
 	FILE *fp;
+	struct stat st;
 	long fileSize;
 	char *bytecode;
 	CScript *script;
@@ -1403,6 +1448,11 @@ CScriptManager_LoadScript(CScriptManager *mgr, const char *name)
 	fp = FileManager_OpenByType(0x31, filename, "rb");
 	if (fp == NULL)
 		return NULL;
+
+	if (fstat(fileno(fp), &st) != 0 || isRefused(name, &st.st_ctim)) {
+		fclose_ServerSide(fp);
+		return NULL;
+	}
 
 	fseek_ServerSide(fp, 0, SEEK_END);
 	fileSize = ftell_ServerSide(fp);
@@ -1420,11 +1470,11 @@ CScriptManager_LoadScript(CScriptManager *mgr, const char *name)
 
 	script = NULL;
 	if (!isWholeScript(bytecode, fileSize)) {
-		logBadScript(name, "is damaged, or newer than scripts/sdb.txt");
+		refuseScript(name, &st.st_ctim, "is damaged, or newer than scripts/sdb.txt");
 	} else if (hasParents(mgr, bytecode, name)) {
 		script = ParseScriptOuter(bytecode, name);
 		if (script == NULL)
-			logBadScript(name, "does not compile");
+			refuseScript(name, &st.st_ctim, "does not compile");
 	}
 
 	OperatorDelete(bytecode);
