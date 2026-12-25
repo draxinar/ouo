@@ -2667,11 +2667,8 @@ HandlePacket_GumpMenuSelection(CPlayer *this, uint8_t *buf)
 	uint16_t packetLen;
 	uint32_t payloadLen;
 
-	// Read packet length from the dynamic-size header. The receive path
-	// leaves buf[1-2] big-endian and byte-swaps a copy into g_PacketSize,
-	// so this read has to swap too.
+	// PacketGetDynamicSize has put the length into host order.
 	memcpy(&packetLen, &buf[1], 2);
-	ntohs_inplace(&packetLen);
 	payloadLen = (packetLen > 3) ? packetLen - 3 : 0;
 
 	CList_Constructor(&switchList);
