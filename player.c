@@ -3385,37 +3385,33 @@ void
 CPlayer_ToggleDirectionFlag(CPlayer *this, int direction)
 {
 	int byteIdx, bitIdx;
-	uint8_t *flags;
 
-	byteIdx = ((direction & 0xFF) >> 3) + 1;
+	byteIdx = (direction & 0xFF) >> 3;
 	bitIdx = (direction & 0xFF) % 8;
 
-	flags = (uint8_t *)&this->npcAIMode;
 	if (CPlayer_GetDirectionFlag(this, direction)) {
-		flags[byteIdx] &= ~(1 << bitIdx);
+		this->directionFlags[byteIdx] &= ~(1 << bitIdx);
 	} else {
-		flags[byteIdx] |= (1 << bitIdx);
+		this->directionFlags[byteIdx] |= (1 << bitIdx);
 	}
 }
 
 /*
  * 0x00454B95 - CPlayer::GetDirectionFlag
  *
- * Tests a direction bit flag in the NPC AI byte array at offset 0x3E0.
- * The arg byte is split: bits [7:3] select the byte (1-based), bits [2:0]
- * select the bit within that byte. Returns nonzero if the bit is set.
+ * Tests a direction bit flag in the byte array at offset 0x3E1. The arg
+ * byte is split: bits [7:3] select the byte, bits [2:0] select the bit
+ * within that byte. Returns nonzero if the bit is set.
  */
 int
 CPlayer_GetDirectionFlag(CPlayer *this, int direction)
 {
 	int byteIdx, bitIdx;
-	uint8_t *flags;
 
-	byteIdx = ((direction & 0xFF) >> 3) + 1;
+	byteIdx = (direction & 0xFF) >> 3;
 	bitIdx = (direction & 0xFF) % 8;
 
-	flags = (uint8_t *)&this->npcAIMode;
-	return (int)(*(int8_t *)(flags + byteIdx)) & (1 << bitIdx);
+	return (int8_t)this->directionFlags[byteIdx] & (1 << bitIdx);
 }
 
 /*
