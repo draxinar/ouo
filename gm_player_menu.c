@@ -423,14 +423,14 @@ GM_PaperdollCommand(CPlayer *gm, const char *arg)
  *
  * Called from HandlePacket_GumpMenuSelection when the inbound 0xB1 carries
  * our custom gump ID. buttonID is the target player's serial, or 0 for
- * Cancel.
+ * Cancel. Any client can send it, so it needs the right that `.players` needs.
  */
 void
 GM_HandlePlayerMenuResponse(CPlayer *gm, uint32_t buttonID)
 {
 	CPlayer *target;
 
-	if (buttonID == 0)
+	if (buttonID == 0 || !CPlayer_IsEditing(gm))
 		return;
 
 	target = CPlayerList_FindBySerial(buttonID);
