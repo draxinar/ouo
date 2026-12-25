@@ -39,6 +39,7 @@ enum {
 };
 
 CUserSock *GLOBAL_CUserSock;
+CPlayer *g_ActingPlayer; // Custom: the player whose packet is being handled
 uint8_t g_ServerAddr[4];
 uint16_t g_ServerPort = 2593;
 
@@ -347,6 +348,8 @@ readSeed(CUserSock *this)
  *
  * FIXED: a text without an end of its own ends with its packet. In the binary
  * it goes on in the next packet, or in what an earlier one left.
+ *
+ * CUSTOM: g_ActingPlayer names the player whose packet is being handled.
  */
 uint16_t
 UserSock_DoHandlePacket(CUserSock *this)
@@ -453,8 +456,11 @@ loop:
 			HandlePacket_CLIENT_VERSION(this, buf);
 			break;
 		default:
-			if (this->player)
+			if (this->player) {
+				g_ActingPlayer = this->player;
 				DoHandlePacket_Player(this->player, *packetType, buf);
+				g_ActingPlayer = NULL;
+			}
 			break;
 		}
 		memcpy(end, behind, room);

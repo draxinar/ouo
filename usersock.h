@@ -63,6 +63,7 @@ struct CUserSock_vtable {
 
 extern CUserSock_vtable VTABLE_CUserSock;
 extern CUserSock *GLOBAL_CUserSock;
+extern CPlayer *g_ActingPlayer;
 extern uint8_t g_ServerAddr[4];
 extern uint16_t g_ServerPort;
 

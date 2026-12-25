@@ -561,6 +561,7 @@ __extension__ typedef struct CFuncScope CFuncScope;
  * list via nextLoaded.
  */
 __extension__ typedef struct CScript CScript;
+__extension__ typedef struct OffTrigger OffTrigger;
 // clang-format off
 struct CScript {
 	char *name;                               // +0x00
@@ -572,6 +573,7 @@ struct CScript {
 	void *memberListHead;                     // +0x13C
 	CScript *parent;                          // +0x140
 	CScript *nextLoaded;                      // +0x144
+	OffTrigger *offTriggers;                  // Custom
 };
 // clang-format on
 
@@ -594,6 +596,12 @@ struct CTrigger {
 	void *filterData;  // +0x0C
 	CTrigger *next;    // +0x10
 	CFuncScope *scope; // +0x14
+};
+
+// Custom: a trigger that is off for a script, since a run of it went too far
+struct OffTrigger {
+	const CTrigger *trigger;
+	OffTrigger *next;
 };
 
 /*
@@ -1023,6 +1031,9 @@ CTrigger *InitTrigger(CTrigger *trig, int filter, int eventIndex, int flags, con
 void CTrigger_Destructor(CTrigger *trig); // 0x0040846D
 void CScript_Constructor(CScript *script, const char *name); // 0x004084E8
 void CScript_Destructor(CScript *script); // 0x004085D9
+void switchOff(CScript *script, const CTrigger *trigger); // CUSTOM
+int isOff(const CScript *script, const CTrigger *trigger); // CUSTOM
+void switchOn(CScript *script); // CUSTOM
 void *CScript_ScalarDelete(CScript *this, int flags); // 0x004B9AB0
 CFunction *CScript_AddFunction(CScript *script, const char *name, const char *sig); // 0x0040887A
 CFunction *CScript_FindFunction(CScript *script, const char *name); // 0x00408936

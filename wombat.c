@@ -844,6 +844,7 @@ CScript_Constructor(CScript *script, const char *name)
 	script->memberListHead = NULL;
 	script->parent = NULL;
 	script->nextLoaded = NULL;
+	script->offTriggers = NULL; // Custom
 
 	// Zero trigger handler array (71 entries)
 	for (i = 0; i < BINARY_TRIGGER_COUNT; i++)
@@ -925,6 +926,8 @@ CScript_Destructor(CScript *script)
 		}
 	}
 
+	switchOn(script); // Custom
+
 	// Step 6: Poison debug markers
 	script->name = (char *)(intptr_t)0xABCD;
 	script->trigListHead = (void *)(intptr_t)0xABCD;
@@ -935,6 +938,55 @@ CScript_Destructor(CScript *script)
 
 	// Step 8: Destroy funcList at +0x04
 	CFuncList_Destructor(&script->funcList);
+}
+
+/*
+ * Custom - switchOff
+ *
+ * Takes the trigger from script. The scripts that share it by inheritance keep
+ * it.
+ */
+void
+switchOff(CScript *script, const CTrigger *trigger)
+{
+	OffTrigger *off = (OffTrigger *)OperatorNew(sizeof(*off));
+
+	off->trigger = trigger;
+	off->next = script->offTriggers;
+	script->offTriggers = off;
+}
+
+/*
+ * Custom - isOff
+ *
+ * Tells whether script has lost the trigger.
+ */
+int
+isOff(const CScript *script, const CTrigger *trigger)
+{
+	const OffTrigger *off;
+
+	for (off = script->offTriggers; off != NULL; off = off->next) {
+		if (off->trigger == trigger)
+			return 1;
+	}
+	return 0;
+}
+
+/*
+ * Custom - switchOn
+ *
+ * Gives script the triggers back that it has lost.
+ */
+void
+switchOn(CScript *script)
+{
+	OffTrigger *off;
+
+	while ((off = script->offTriggers) != NULL) {
+		script->offTriggers = off->next;
+		OperatorDelete(off);
+	}
 }
 
 /*

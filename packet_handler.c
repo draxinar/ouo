@@ -6992,6 +6992,9 @@ TriggerEdit_Op545E(CItem *ent, const char *data)
  *
  * FIXED: does nothing when the file does not load, where the binary takes the
  * script from everything that has it.
+ *
+ * CUSTOM: a script that another one inherits from stays as it is, and gets the
+ * triggers back that endRun has taken from it.
  */
 static void
 TriggerEdit_Op546F(const char *scriptName)
@@ -7059,7 +7062,9 @@ advance:
 		}
 
 		// If no script inherits from it, unlink and free
-		if (check == NULL) {
+		if (check != NULL) {
+			switchOn(target);
+		} else {
 			pp = &g_ScriptManager.head;
 			while (*pp != NULL) {
 				if (*pp == target) {

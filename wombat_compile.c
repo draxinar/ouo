@@ -7,12 +7,14 @@
  */
 
 #include <ctype.h>
+#include <malloc.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "dat.h"
 
@@ -20,6 +22,7 @@
 #include "convo.h"
 #include "egg.h"
 #include "filemanager.h"
+#include "gmedit.h"
 #include "io.h"
 #include "multi.h"
 #include "nodepool.h"
@@ -28,6 +31,7 @@
 #include "stddeque.h"
 #include "stl.h"
 #include "taglist.h"
+#include "usersock.h"
 #include "vg_pool.h"
 #include "world.h"
 
@@ -45,7 +49,25 @@ enum {
 	OPEN_COUNT = 130, // of the nodes that StoreHandlerResult finds open
 	LABEL_COUNT = 128, // of the labels and gotos in a block
 	DEFAULT_LABEL = -666, // of the default in a switch
+	SCRIPT_SECONDS = 10, // of processor time for one run of a script
+	EDITOR_SECONDS = 300, // for one that a player in editing mode sets off on itself, or that holds back the updates
+	SCRIPT_KILOBYTES = 1000000, // of memory that one run may take
 };
+
+#ifndef CLOCK_MONOTONIC_COARSE
+#define CLOCK_MONOTONIC_COARSE CLOCK_MONOTONIC
+#endif
+
+// Custom: what the bounds for one run of a script need to know
+struct run {
+	long look; // the millisecond of the last look at them
+	unsigned ended; // g_endedRuns at that time
+	time_t start; // the processor time from which the run counts, in seconds
+	long memory; // in use at that time, in KB
+};
+
+// Custom: the runs that went too far
+static unsigned g_endedRuns;
 
 // Custom: parser-allocated CString / CUString tracking. StoreIdResult /
 // StoreMemberResult malloc a string into a ResultNode value field; the
@@ -6396,6 +6418,97 @@ CWombatManager_FireTrigger_va(CItem *entity, int eventType, va_list ap)
 }
 
 /*
+ * Custom - milliseconds
+ *
+ * Returns the time, from a clock that takes a few nanoseconds to read.
+ */
+static long
+milliseconds(void)
+{
+	struct timespec now;
+
+	clock_gettime(CLOCK_MONOTONIC_COARSE, &now);
+	return now.tv_sec * 1000L + now.tv_nsec / 1000000;
+}
+
+/*
+ * Custom - memoryInUse
+ *
+ * Returns the memory that the server has from the system, in KB, or 0 where the
+ * system does not tell.
+ */
+static long
+memoryInUse(void)
+{
+	long size, resident;
+	FILE *fp = fopen("/proc/self/statm", "r");
+
+	if (fp == NULL)
+		return 0;
+	if (fscanf(fp, "%ld %ld", &size, &resident) != 2)
+		resident = 0;
+	fclose(fp);
+	return resident * (sysconf(_SC_PAGESIZE) / 1024);
+}
+
+/*
+ * Custom - goesTooFar
+ *
+ * Tells after a step of a run what it has too much of: more processor time than
+ * seconds, or memory. Returns NULL for neither. It looks once in a millisecond,
+ * since a text that doubles with each step takes all memory within a few dozen.
+ * A run in which another one has gone too far counts from the end of that.
+ */
+static const char *
+goesTooFar(struct run *run, int seconds)
+{
+	struct timespec now;
+	long look = milliseconds();
+	long memory;
+
+	if (look == run->look)
+		return NULL;
+	run->look = look;
+	clock_gettime(CLOCK_THREAD_CPUTIME_ID, &now);
+	memory = memoryInUse();
+	if (run->ended != g_endedRuns) {
+		run->ended = g_endedRuns;
+		run->start = now.tv_sec;
+		run->memory = memory;
+	}
+	if (now.tv_sec - run->start > seconds)
+		return "goes on for ever";
+	if (memory - run->memory > SCRIPT_KILOBYTES)
+		return "takes too much memory";
+	return NULL;
+}
+
+/*
+ * Custom - endRun
+ *
+ * Ends a run of trigger by script that went too far, and logs that. The script
+ * loses the trigger, which a timer or another run may start again and again, but
+ * a player in editing mode keeps it. The updates come back that the run has held
+ * back.
+ */
+static void
+endRun(CScript *script, const CTrigger *trigger, const char *fault, int isEditing, int heldBack)
+{
+	char what[128];
+
+	g_endedRuns++;
+	if (isEditing) {
+		snprintf(what, sizeof(what), "%s, and is ended", fault);
+	} else {
+		snprintf(what, sizeof(what), "%s, and has no trigger %s until it is loaded again", fault, g_TriggerEventNames[trigger->eventIndex]);
+		switchOff(script, trigger);
+	}
+	logScript(script->name, "error", what);
+	while (g_UpdatesSuppressCount > heldBack)
+		World_RestoreUpdates();
+}
+
+/*
  * 0x0042D8FA - ExecuteTrigger
  *
  * Runs one trigger:
@@ -6407,6 +6520,14 @@ CWombatManager_FireTrigger_va(CItem *entity, int eventType, va_list ap)
  *   5. Append a 4-byte zero sentinel to the scope.
  *   6. Run the TreeEvaluator loop.
  *   7. Destroy the scope locals and ScalarDelete the thread.
+ *
+ * FIXED: ends a script after SCRIPT_SECONDS of processor time in one go, or
+ * when it takes more memory than SCRIPT_KILOBYTES. The binary stands still with
+ * a script that goes on for ever, or runs out of memory, since a script keeps
+ * each text that it makes up to its end. One that a packet of a player in
+ * editing mode sets off on that player has EDITOR_SECONDS, and so has one that
+ * holds back the updates, since destroyarea.m and build.m go over each tile of
+ * an area.
  */
 int
 ExecuteTrigger(ScriptAttachNode *scriptNode, CTrigger *trigger, EventParamBlock *paramBlock)
@@ -6414,6 +6535,13 @@ ExecuteTrigger(ScriptAttachNode *scriptNode, CTrigger *trigger, EventParamBlock 
 	CFuncScope *trigScope;
 	CNamedScopeEntry *entries;
 	CExecThread *thread;
+	CItem *thing = scriptNode->entity;
+	CScript *script = *(CScript **)scriptNode; // a step may take the node
+	int isEditing = g_ScriptRecursionDepth == 1 && thing == (CItem *)g_ActingPlayer && CPlayer_IsEditing((CPlayer *)thing);
+	int seconds = isEditing ? EDITOR_SECONDS : SCRIPT_SECONDS;
+	int heldBack = g_UpdatesSuppressCount;
+	struct run run = { milliseconds(), g_endedRuns - 1, 0, 0 };
+	const char *fault;
 	int result;
 	int i;
 	uintptr_t zero;
@@ -6478,7 +6606,12 @@ skip_init:
 		if (ThreadList_GetCurrent(&g_activeThreadList) != thread)
 			ThreadList_MoveToHead(&g_activeThreadList, thread);
 		result = TreeEvaluator(thread);
-	} while (result != 0);
+		if (g_UpdatesSuppressCount > heldBack)
+			seconds = EDITOR_SECONDS;
+		fault = goesTooFar(&run, seconds);
+	} while (result != 0 && fault == NULL);
+	if (result != 0)
+		endRun(script, trigger, fault, isEditing, heldBack);
 
 	ThreadList_Remove(&g_activeThreadList, thread);
 	result = thread->returnVal;
@@ -6515,6 +6648,10 @@ skip_init:
 skip_cleanup:
 	if (thread != NULL)
 		CExecThread_ScalarDelete(thread, 1);
+#ifdef __GLIBC__
+	if (fault != NULL) // The next run would take its bound from this memory.
+		malloc_trim(0);
+#endif
 
 	return result;
 }

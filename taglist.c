@@ -702,6 +702,8 @@ FindLoadedScriptByPtr(const CScript *target)
  * CWombatManager_GetScriptsForObj so the log line names the entity
  * (serial + bodyType). Mirrors the CTimeManager_DispatchEventList
  * stale-subscription guard.
+ *
+ * CUSTOM: passes over a trigger that endRun has taken from the script.
  */
 int
 CTagListManager_GetTriggers(CTagListManager *tagList, CItem *entity, CVector *scriptVec, CVector *trigVec, int eventType)
@@ -728,6 +730,10 @@ CTagListManager_GetTriggers(CTagListManager *tagList, CItem *entity, CVector *sc
 		}
 		trig = (CTrigger *)bsc->trigHandlers[eventType];
 		while (trig != NULL) {
+			if (isOff(bsc, trig)) {
+				trig = trig->next;
+				continue;
+			}
 			if (trig->filter != 0x3E8) {
 				if ((CRT_rand() & 0x3FF) >= trig->filter) {
 					trig = trig->next;
