@@ -3161,10 +3161,10 @@ isBlock(const char *block, long size)
  * Custom - checkSave
  *
  * Tells whether an index and a data file are of one save: the data have each
- * block that the index lists, whole, and the last one at their end. Up to 7
- * bytes may follow, since the data in .rundir ended in their own length until
- * 2026. The map has to have all the blocks of the index, or the next save would
- * lack the others. Otherwise why gets what is wrong, up to size bytes.
+ * block that the index lists, whole, and nothing else. Up to 7 bytes may
+ * follow, since the data in .rundir ended in their own length until 2026. The
+ * map has to have all the blocks of the index, or the next save would lack the
+ * others. Otherwise why gets what is wrong, up to size bytes.
  */
 static int
 checkSave(const char *indexPath, const char *dataPath, char *why, size_t size)
@@ -3172,7 +3172,7 @@ checkSave(const char *indexPath, const char *dataPath, char *why, size_t size)
 	FILE *index;
 	char *data;
 	int32_t entry[3];
-	long blockEnd, dataSize, dataEnd = 0;
+	long blockEnd, dataSize, dataEnd = 0, listed = 0;
 	int entries = 0;
 	int ok = 1;
 
@@ -3194,9 +3194,10 @@ checkSave(const char *indexPath, const char *dataPath, char *why, size_t size)
 		blockEnd = (long)entry[0] + entry[1];
 		if (blockEnd > dataEnd)
 			dataEnd = blockEnd;
+		listed += entry[1];
 		ok = entry[0] >= 0 && blockEnd <= dataSize && isBlock(data + entry[0], entry[1]);
 	}
-	ok = ok && entries > 0 && dataSize - dataEnd < 8;
+	ok = ok && entries > 0 && listed == dataEnd && dataSize - dataEnd < 8;
 	free(data);
 	fclose(index);
 	if (entries == 0) {
