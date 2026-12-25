@@ -1724,7 +1724,7 @@ needSkill(int id)
  *
  * Logs that a saved thing goes on without the script of line. After a way back
  * to older data, that is one which newer data brought. Ends the server when
- * the script is there and damaged.
+ * the script is there and does not load.
  */
 static void
 missScript(uint32_t serial, const char *line)
@@ -1738,7 +1738,7 @@ missScript(uint32_t serial, const char *line)
 	fp = FileManager_OpenByType(0x31, file, "rb");
 	if (fp != NULL) {
 		fclose_ServerSide(fp);
-		snprintf(buf, sizeof(buf), "scripts/%s or scripts/sdb.txt is damaged", file);
+		snprintf(buf, sizeof(buf), "0x%08X needs scripts/%s, which does not load", serial, file);
 		refuseWorld(buf);
 	}
 	snprintf(buf, sizeof(buf), "0x%08X loses the script %s: there is no scripts/%s", serial, name, file);

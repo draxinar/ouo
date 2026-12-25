@@ -1194,41 +1194,101 @@ ScriptStringDB_InitWrapper(void)
 }
 
 /*
+ * Custom - isNamed
+ *
+ * Tells whether the token at p stands for a string of sdb.txt.
+ */
+static int
+isNamed(const char *p)
+{
+	return ScriptTokenizer_MatchToken(p, T_STR) || ScriptTokenizer_MatchToken(p, T_ID);
+}
+
+/*
+ * Custom - skipToken
+ *
+ * Returns what follows the token at p.
+ */
+static const char *
+skipToken(const char *p)
+{
+	if (isNamed(p) || ScriptTokenizer_MatchToken(p, T_WORD))
+		return p + 4;
+	if (ScriptTokenizer_MatchToken(p, T_BYTE))
+		return p + 3;
+	if (ScriptTokenizer_MatchToken(p, T_DWORD))
+		return p + 6;
+	return p + 2;
+}
+
+/*
  * Custom - isWholeScript
  *
  * Tells whether the size bytes at bytecode are a whole script, which closes each
- * brace that it opens, and whether sdb.txt has all of its strings.
+ * brace that it opens and ends with a brace or a semicolon, and whether sdb.txt
+ * has all of its strings.
  */
 static int
 isWholeScript(const char *bytecode, long size)
 {
-	const char *p = bytecode, *end = bytecode + size;
+	const char *p, *end = bytecode + size;
 	uint16_t string;
-	int depth = 0;
+	int depth = 0, ended = 1;
 
-	while (p < end) {
-		if (ScriptTokenizer_MatchToken(p, T_STR) || ScriptTokenizer_MatchToken(p, T_ID)) {
+	for (p = bytecode; p < end; p = skipToken(p)) {
+		if (isNamed(p)) {
 			if (end - p < 4)
 				return 0;
 			memcpy(&string, p + 2, sizeof(string));
 			if (string >= CVector_GetCount16((CVector *)&g_ScriptStringDB))
 				return 0;
-			p += 4;
-		} else if (ScriptTokenizer_MatchToken(p, T_BYTE)) {
-			p += 3;
-		} else if (ScriptTokenizer_MatchToken(p, T_WORD)) {
-			p += 4;
-		} else if (ScriptTokenizer_MatchToken(p, T_DWORD)) {
-			p += 6;
-		} else {
-			if (ScriptTokenizer_MatchToken(p, SM_LBRACE))
-				depth++;
-			else if (ScriptTokenizer_MatchToken(p, SM_RBRACE) && --depth < 0)
-				return 0;
-			p += 2;
+		}
+		ended = ScriptTokenizer_MatchToken(p, SM_SEMI) || ScriptTokenizer_MatchToken(p, SM_RBRACE);
+		if (ScriptTokenizer_MatchToken(p, SM_LBRACE))
+			depth++;
+		else if (ScriptTokenizer_MatchToken(p, SM_RBRACE) && --depth < 0)
+			return 0;
+	}
+	return p == end && depth == 0 && ended;
+}
+
+/*
+ * Custom - logBadScript
+ *
+ * Logs why the script name cannot be used.
+ */
+static void
+logBadScript(const char *name, const char *why)
+{
+	char msg[384];
+
+	snprintf(msg, sizeof(msg), "scripts/%s.m %s", name, why);
+	EventLogger_Log(&g_EventLogger, 0, 0, 0, "", "script", "error", msg);
+}
+
+/*
+ * Custom - hasParents
+ *
+ * Loads the scripts that the whole script name at bytecode inherits. Tells
+ * whether all of them do load, and logs the one that does not.
+ */
+static int
+hasParents(CScriptManager *mgr, const char *bytecode, const char *name)
+{
+	char parent[128], why[192];
+	const char *p;
+
+	for (p = bytecode; *p != '\0'; p = skipToken(p)) {
+		if (!ScriptTokenizer_MatchToken(p, TK_INHERITS))
+			continue;
+		ScriptTokenizer_ReadToken(p + 2, parent);
+		if (CScriptManager_FindOrLoad(mgr, parent) == NULL) {
+			snprintf(why, sizeof(why), "inherits scripts/%s.m, which is missing or damaged", parent);
+			logBadScript(name, why);
+			return 0;
 		}
 	}
-	return p == end && depth == 0;
+	return 1;
 }
 
 /*
@@ -1241,7 +1301,8 @@ isWholeScript(const char *bytecode, long size)
  *
  * FIXED: returns NULL for a script that is cut short, or newer than sdb.txt,
  * and logs its name. The binary goes round for ever at the end of the one, and
- * reads past the end of the string table for the other.
+ * reads past the end of the string table for the other. It also returns NULL
+ * for a script whose parent does not load, where the binary crashes.
  */
 CScript *
 CScriptManager_LoadScript(CScriptManager *mgr, const char *name)
@@ -1277,14 +1338,11 @@ CScriptManager_LoadScript(CScriptManager *mgr, const char *name)
 	bytecode[fileSize] = '\0';
 	fclose_ServerSide(fp);
 
-	if (isWholeScript(bytecode, fileSize)) {
+	script = NULL;
+	if (!isWholeScript(bytecode, fileSize))
+		logBadScript(name, "is damaged, or newer than scripts/sdb.txt");
+	else if (hasParents(mgr, bytecode, name))
 		script = ParseScriptOuter(bytecode, name);
-	} else {
-		char msg[128];
-		snprintf(msg, sizeof(msg), "scripts/%s.m is damaged, or newer than scripts/sdb.txt", name);
-		EventLogger_Log(&g_EventLogger, 0, 0, 0, "", "script", "error", msg);
-		script = NULL;
-	}
 
 	OperatorDelete(bytecode);
 
