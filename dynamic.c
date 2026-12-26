@@ -814,11 +814,7 @@ CItem_Save(CItem *obj, CDataBuffer *b, int writeMarker)
 		}
 	}
 
-	{
-		char *ret = CEntity_SaveTimers((CItem *)obj, buf, 0x2000);
-		if (ret != NULL)
-			CDataBuffer_Append(b, ret, strlen(ret) + 1);
-	}
+	CEntity_SaveTimers((CItem *)obj, b);
 
 	CDataBuffer_Append(b, "", 1);
 }

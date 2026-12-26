@@ -59,8 +59,9 @@ struct TimerEntityNode {
 #define TIMER_EVENT_CTRL_TIMEOUT      20
 
 struct CItem;
+__extension__ typedef struct CDataBuffer CDataBuffer;
 
-char *CEntity_SaveTimers(CItem *entity, char *buf, int bufSize); // 0x0043615B
+void CEntity_SaveTimers(CItem *entity, CDataBuffer *b); // 0x0043615B
 void CEntity_LoadTimers(CItem *entity, const char *val); // 0x00436261
 void CEntity_RemoveTimer(CItem *entity, int eventType, int timerType); // 0x004363E2
 int CEntity_HasTimerEx(CItem *entity, int eventType, int callbackId); // 0x00436452

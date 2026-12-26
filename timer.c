@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "combat.h"
 #include "dat.h"
 #include "npc.h"
 #include "packet_handler.h"
@@ -590,41 +591,32 @@ CanSerializeTimer(int eventType)
 /*
  * 0x0043615B - CEntity::SerializeCallbacks
  *
- * Serializes the entity's serializable timers into buf as
- * "callback=<event> <type> <countdown> ... 0". Returns buf on success
- * or NULL if no timers were emitted.
+ * Appends the entity's serializable timers to b as
+ * "callback=<event> <type> <countdown> ... 0", if it has any.
+ *
+ * FIXED: b grows with the timers. The binary writes them into a buffer of its
+ * caller (CItem_Save), and some 1,100 of them reach past its end.
  */
-char *
-CEntity_SaveTimers(CItem *entity, char *buf, int bufSize)
+void
+CEntity_SaveTimers(CItem *entity, CDataBuffer *b)
 {
 	TimerNode *t;
-	int totalLen;
 	int found;
 	char temp[128];
 	int len;
 
-	USED(bufSize);
-	if (entity->timerHead == NULL)
-		return 0;
-
-	totalLen = 9;
 	found = 0;
-	strcpy(buf, "callback=");
-
 	for (t = entity->timerHead; t != NULL; t = t->next) {
 		if (!CanSerializeTimer(t->eventType))
 			continue;
+		if (!found)
+			CDataBuffer_Append(b, "callback=", 9);
 		found = 1;
-		sprintf(temp, "%d %d %d ", t->eventType, t->timerType, t->countdown);
-		len = strlen(temp);
-		strcat(buf, temp);
-		totalLen += len;
+		len = snprintf(temp, sizeof(temp), "%d %d %d ", t->eventType, t->timerType, t->countdown);
+		CDataBuffer_Append(b, temp, len);
 	}
-	USED(totalLen);
-	if (!found)
-		return 0;
-	strcat(buf, "0");
-	return buf;
+	if (found)
+		CDataBuffer_Append(b, "0", 2);
 }
 
 /*
