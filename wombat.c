@@ -2417,6 +2417,11 @@ CStringMatcher_Destroy(CStringMatcher *sm)
  * '*' wildcards capture matched text into sm->bufArray buffers.
  * '@' prefix on text enables exact-match mode (disables '*').
  * Returns 1 if match, 0 if no match.
+ *
+ * FIXED: keeps the NUL of a captured text within its buffer, and gives a
+ * star past the last buffer that one again. The binary writes the NUL of a
+ * text of 512 letters behind the buffer, and takes the buffer of an eleventh
+ * star from behind the array.
  */
 int
 CStringMatcher_Match(CStringMatcher *sm, const char *text, const char *pattern)
@@ -2446,6 +2451,8 @@ CStringMatcher_Match(CStringMatcher *sm, const char *text, const char *pattern)
 			savedPatternAfterStar = pattern;
 			savedTextPos = text;
 			// Grab capture buffer from bufArray
+			if (sm->counter == sm->numBuffers)
+				sm->counter--;
 			bufPtr = sm->bufArray[sm->counter];
 			sm->counter++;
 			*bufPtr = '\0';
@@ -2468,7 +2475,7 @@ CStringMatcher_Match(CStringMatcher *sm, const char *text, const char *pattern)
 			break;
 
 		pattern = savedPatternAfterStar;
-		if (backtrackCount < sm->bufLimit) {
+		if (backtrackCount < sm->bufLimit - 1) {
 			*bufPtr = *savedTextPos;
 			bufPtr++;
 		}
