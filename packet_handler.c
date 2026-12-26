@@ -2515,6 +2515,9 @@ HandlePacket_DESTROY_STATIC(CPlayer *this, uint8_t *buf)
  * removes it from the old chain, applies the delta to its location,
  * re-inserts into the new block's chain, and unlocks statics.
  *
+ * FIXED: leaves the item where it is if the new place lies off the map.
+ * The binary links it into a block that does not exist.
+ *
  * Packet fields: srcX(Word), srcY(Word), srcZ(Word), graphic(Word),
  *                dZ(Word), dY(Word), dX(Word)
  * Note: binary applies 5th word to Z, 6th to Y, 7th to X.
@@ -2559,6 +2562,8 @@ HandlePacket_MOVESTATIC(CPlayer *this, uint8_t *buf)
 			tempLoc.z += (int16_t)dZ;
 			tempLoc.y += dY;
 			tempLoc.x += dX;
+			if (!CBlockManager_IsValidCoord(&g_SpatialGrid, tempLoc.x, tempLoc.y))
+				break;
 
 			((void (*)(void *))VT_FN(item, VT_HIDE))(item);
 
@@ -4961,6 +4966,9 @@ HandlePacket_ELEVCHANGE(CPlayer *this, uint8_t *buf)
  *
  * GM/editor tool (packet 0x37) that moves the targeted entity by
  * signed-byte deltas (dz, dy, dx).
+ *
+ * FIXED: leaves the entity where it is if the new place lies off the map.
+ * The binary links it into a block that does not exist.
  */
 void
 HandlePacket_MOVEOBJECT(CPlayer *this, uint8_t *buf)
@@ -4987,6 +4995,8 @@ HandlePacket_MOVEOBJECT(CPlayer *this, uint8_t *buf)
 	tempLoc.z += (int16_t)(int8_t)rawDz;
 	tempLoc.y += (int16_t)(int8_t)rawDy;
 	tempLoc.x += (int16_t)(int8_t)rawDx;
+	if (!CBlockManager_IsValidCoord(&g_SpatialGrid, tempLoc.x, tempLoc.y))
+		return;
 
 	((void (*)(void *))VT_FN(entity, VT_HIDE))(entity);
 
@@ -5362,6 +5372,9 @@ HandlePacket_NEW_ART(CPlayer *this, uint8_t *buf)
  * rectangle calling SetTerrainTile per valid tile, bracketed with
  * World_SuppressUpdates / World_RestoreUpdates when the area is non-trivial.
  *
+ * FIXED: validates the place of a single tile too. The binary writes to a
+ * block that does not exist.
+ *
  * Packet fields: x(Word), y(Word), terrId(Word), width(Word), height(Word)
  */
 void
@@ -5381,6 +5394,8 @@ HandlePacket_NEW_TERR(CPlayer *this, uint8_t *buf)
 	terrId &= 0x7FFF;
 
 	if ((width & 0xFFFF) == 0xFFFF) {
+		if (!CBlockManager_IsValidCoord(&g_SpatialGrid, (int)(x & 0xFFFF), (int)(y & 0xFFFF)))
+			return;
 		SetTerrSingle((intptr_t)this, (int)(x & 0xFFFF), (int)(y & 0xFFFF), (int)(terrId & 0xFFFF), (int)0xFFFFFD66);
 		return;
 	}
