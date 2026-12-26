@@ -367,6 +367,7 @@ int CSearchCtx_IsNotEqual(struct CSearchCtx *a, struct CSearchCtx *b); // 0x004C
 void CMulti_Free(CMultiComponent *mc);
 int IntLessThan(void *a, void *b, int cmp);
 
+int CMultiManager_LiesOnMap(int typeId, CLocation *loc); // CUSTOM
 void Multi_DestroyPools(void); // CUSTOM
 
 #endif /* MULTI_H_ */

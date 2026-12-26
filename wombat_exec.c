@@ -15465,24 +15465,13 @@ Script_makeDice(CString *out, CString *base, int numDice, int faces, CString *se
  * Creates a multi of bodyType anchored at loc and returns its
  * serial (0 on failure). The flags script arg is ignored, matching
  * the binary.
- *
- * FIXED: makes no building that lies partly off the map. The binary links such
- * a part into a block that does not exist.
  */
 uint32_t
 Script_makeMultiInst(CLocation *loc, uint32_t bodyType, int flags)
 {
-	CLocation first, last;
 	CItem *result;
 
 	USED(flags);
-	if (!CMultiManager_GetExtents(&g_MultiManager, (int)bodyType, &first, &last))
-		return 0;
-	if (!CBlockManager_IsValidCoord(&g_SpatialGrid, (int16_t)(loc->x + first.x), (int16_t)(loc->y + first.y)))
-		return 0;
-	if (!CBlockManager_IsValidCoord(&g_SpatialGrid, (int16_t)(loc->x + last.x), (int16_t)(loc->y + last.y)))
-		return 0;
-
 	result = CMultiManager_MakeMulti(&g_MultiManager, (int)bodyType, loc, 0);
 	if (result == NULL)
 		return 0;

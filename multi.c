@@ -864,6 +864,10 @@ CMultiSlave_CollectItemSerials(CMultiSlave *slave, CVector *outSerials)
  *
  * Moves the multi owner to loc and relocates carried items to maintain
  * their relative positions.
+ *
+ * FIXED: returns 0 without a move if a part of the multi would lie off
+ * the map. The binary links such a part into a block that does not
+ * exist.
  */
 int
 CMultiSlave_Move(CMultiSlave *slave, CLocation *loc)
@@ -872,6 +876,9 @@ CMultiSlave_Move(CMultiSlave *slave, CLocation *loc)
 	CLocation savedLoc;
 	CItem *ownerItem;
 	char typeFlag = 0;
+
+	if (!CMultiManager_LiesOnMap(CMultiSlave_GetTypeId(slave), loc))
+		return 0;
 
 	CVector_Constructor(&itemList, &typeFlag);
 
@@ -1882,6 +1889,9 @@ CMultiManager_BuildComponents(CResManager *this, uint32_t typeId, int serverOnly
  * at feet, and has its scripts attached. After placement, the owner
  * is detached from the spatial grid, marked valid, and ComputeRange
  * is invoked.
+ *
+ * FIXED: returns NULL if a part of the multi would lie off the map. The
+ * binary links such a part into a block that does not exist.
  */
 CItem *
 CMultiManager_Create(CResManager *this, int typeId, CLocation *loc, int flags, CItem *ownerItem)
@@ -1910,6 +1920,8 @@ CMultiManager_Create(CResManager *this, int typeId, CLocation *loc, int flags, C
 	CSearchCtx_Add(&ctx, &searchArea);
 
 	if (!CSearchCtx_Find(&ctx))
+		return NULL;
+	if (!CMultiManager_LiesOnMap(typeId, loc))
 		return NULL;
 
 	def = (CMultiDef *)CResManager_GetResult_Defines(this, &ctx);
@@ -2082,6 +2094,10 @@ CMultiManager_MakeMultiCheck(CResManager *this, int typeId, CLocation *loc, int 
  * Replaces the components of an existing multi with those of bodyType:
  * existing items are repurposed where possible, new items are spawned
  * for any extras, and any leftover old components are deleted.
+ *
+ * FIXED: returns 0 without a change if a part of the new multi would
+ * lie off the map. The binary links such a part into a block that does
+ * not exist.
  */
 int
 CMultiManager_RecycleMulti(CResManager *this, int bodyType, CMultiSlave *slave, int flags)
@@ -2117,7 +2133,7 @@ CMultiManager_RecycleMulti(CResManager *this, int bodyType, CMultiSlave *slave, 
 	CResManager_FindByInt(this, &searchArea, &key, 1);
 	CSearchCtx_Add(&ctx, &searchArea);
 
-	if (!CSearchCtx_Find(&ctx)) {
+	if (!CSearchCtx_Find(&ctx) || !CMultiManager_LiesOnMap(bodyType, CEntity_GetLocation(&((CItem *)slave->base.ownerItem)->resourceEntity.entity))) {
 		CVector_Destructor(&oldSerials);
 		return 0;
 	}
@@ -5195,6 +5211,24 @@ CMulti_Free(CMultiComponent *mc)
 }
 
 /*
+ * Custom - CMultiManager_LiesOnMap
+ *
+ * Returns 1 if every part of a multi of typeId whose owner stands at
+ * loc lies on the map.
+ */
+int
+CMultiManager_LiesOnMap(int typeId, CLocation *loc)
+{
+	CLocation first, last;
+
+	if (!CMultiManager_GetExtents(&g_MultiManager, typeId, &first, &last))
+		return 0;
+	CLocation_Add(&first, loc);
+	CLocation_Add(&last, loc);
+	return CBlockManager_IsValidCoord(&g_SpatialGrid, (int16_t)first.x, (int16_t)first.y) && CBlockManager_IsValidCoord(&g_SpatialGrid, (int16_t)last.x, (int16_t)last.y);
+}
+
+/*
  * Custom - CMultiSlave_MapSwitchMove_Wrap
  *
  * FEAT_BOAT_MAPSWITCH completion of CMultiSlave::MapSwitchMove. The
@@ -5205,7 +5239,8 @@ CMulti_Free(CMultiComponent *mc)
  * carried items and players follow, then fires the serverswitch
  * script trigger (0x32) on each carried player so shipnakedhack.m
  * can schedule its sendPlayerZmoveStuff callback. Returns 1, the
- * same value as the binary stub.
+ * same value as the binary stub, or -1 without a move if a part of
+ * the boat would lie off the map, as CMultiSlave_CanExistAt does.
  */
 static int
 CMultiSlave_MapSwitchMove_Wrap(CMultiSlave *slave, CLocation *loc)
@@ -5242,7 +5277,10 @@ CMultiSlave_MapSwitchMove_Wrap(CMultiSlave *slave, CLocation *loc)
 	}
 	CVector_Destructor(&tmpItems);
 
-	CMultiSlave_Move(slave, &wrappedLoc);
+	if (!CMultiSlave_Move(slave, &wrappedLoc)) {
+		CVector_Destructor(&playerSerials);
+		return -1;
+	}
 
 	for (p = (uintptr_t *)playerSerials.begin; p != (uintptr_t *)playerSerials.end; p++) {
 		CItem *player = CWorld_FindBySerial(g_World, (uint32_t)*p);
