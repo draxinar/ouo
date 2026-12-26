@@ -10,6 +10,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 
+#include "dat.h"
 #include "egg.h"
 #include "entitymanager.h"
 #include "help_queue.h"
@@ -169,6 +170,9 @@ GetLandTileFlags(uint16_t tileID, int moveType)
  * and re-schedules itself, dropping out of murderer status at count 4;
  * lawfullyDamaged for players notifies the previously-damaged list; the
  * rest simply detach the ObjVar and broadcast an appearance update.
+ *
+ * FIXED: does nothing for another number, which a script (callbackAdvanced) or a
+ * saved world can name. The binary reads a name from behind its table.
  */
 void
 CEntity_ProcessNotorietyTimer(CItem *this, int timerType)
@@ -183,6 +187,8 @@ CEntity_ProcessNotorietyTimer(CItem *this, int timerType)
 	const char *varName;
 	uint32_t serial;
 
+	if (timerType < 0 || timerType >= (int)nelem(g_notorietyVarNames))
+		return;
 	varName = g_notorietyVarNames[timerType];
 	serial = this->serial;
 
