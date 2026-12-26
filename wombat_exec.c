@@ -9192,6 +9192,8 @@ Script_getCappedSkillTotal(uint32_t serial)
  * 0x00413FAE - getHPLevel
  *
  * Returns the mobile's HP as a percentage of its maximum.
+ *
+ * FIXED: 0 for one whose maximum is 0. The binary divides by it.
  */
 int
 Script_getHPLevel(uint32_t serial)
@@ -9203,6 +9205,8 @@ Script_getHPLevel(uint32_t serial)
 	if (ent == NULL)
 		return 0;
 	mob = (CMobile *)ent;
+	if (CMobile_GetMaxHp(mob) == 0)
+		return 0;
 	return (int)(CMobile_GetHp(mob) * 100) / (int)CMobile_GetMaxHp(mob);
 }
 
@@ -9210,6 +9214,8 @@ Script_getHPLevel(uint32_t serial)
  * 0x00413FF2 - getFatigueLevel
  *
  * Returns the mobile's stamina as a percentage of its maximum.
+ *
+ * FIXED: 0 for one whose maximum is 0. The binary divides by it.
  */
 int
 Script_getFatigueLevel(uint32_t serial)
@@ -9221,6 +9227,8 @@ Script_getFatigueLevel(uint32_t serial)
 	if (ent == NULL)
 		return 0;
 	mob = (CMobile *)ent;
+	if (CMobile_GetMaxStamina(mob) == 0)
+		return 0;
 	return (int)(CMobile_GetStamina(mob) * 100) / (int)CMobile_GetMaxStamina(mob);
 }
 
@@ -9228,6 +9236,8 @@ Script_getFatigueLevel(uint32_t serial)
  * 0x00414036 - getManaLevel
  *
  * Returns the mobile's mana as a percentage of its maximum.
+ *
+ * FIXED: 0 for one whose maximum is 0. The binary divides by it.
  */
 int
 Script_getManaLevel(uint32_t serial)
@@ -9239,6 +9249,8 @@ Script_getManaLevel(uint32_t serial)
 	if (ent == NULL)
 		return 0;
 	mob = (CMobile *)ent;
+	if (CMobile_GetMaxMana(mob) == 0)
+		return 0;
 	return (int)(CMobile_GetMana(mob) * 100 / CMobile_GetMaxMana(mob));
 }
 

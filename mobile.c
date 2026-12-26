@@ -3695,6 +3695,9 @@ CMobile_GetStamina_VT(CMobile *self)
  * Charges per-step stamina based on movement weight plus encumbrance.
  * Mounted riders drain 1/3 and recursively drain the mount, warning
  * the rider the first time mount stamina crosses 10%.
+ *
+ * FIXED: a mount whose maximum is 0 brings no warning. The binary
+ * divides by it.
  */
 void
 CMobile_HandleStaminaDrain(CMobile *this, int movementWeight)
@@ -3717,14 +3720,16 @@ CMobile_HandleStaminaDrain(CMobile *this, int movementWeight)
 		if (mount == NULL) {
 			CMobile_Dismount(this);
 		} else {
-			int beforePct, afterPct;
+			uint32_t maxStamina = CMobile_GetMaxStamina(mount);
+			int beforePct = 0, afterPct = 0;
 
-			// GetStamina * 100 / GetMaxStamina (binary has no div-by-zero guard)
-			beforePct = CMobile_GetStamina(mount) * 100 / CMobile_GetMaxStamina(mount);
+			if (maxStamina != 0)
+				beforePct = CMobile_GetStamina(mount) * 100 / maxStamina;
 
 			((void (*)(void *, int))VT_FN((CItem *)mount, VT_HANDLE_STAM_DRAIN))(mount, movementWeight);
 
-			afterPct = CMobile_GetStamina(mount) * 100 / CMobile_GetMaxStamina(mount);
+			if (maxStamina != 0)
+				afterPct = CMobile_GetStamina(mount) * 100 / maxStamina;
 
 			// If crossed below 10%, warn rider via vtable[0x18] IsPlayer
 			if (beforePct > 10 && afterPct <= 10) {
