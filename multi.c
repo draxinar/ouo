@@ -651,7 +651,9 @@ CLocation_KeepOnMap(CLocation *loc)
  * Repositions each component item to loc plus its multi offset.
  *
  * FIXED: a component whose place lies off the map stands at its edge. The
- * binary links it into a block that does not exist.
+ * binary links it into a block that does not exist. One that is in the world
+ * already leaves its place first. The binary links it a second time, and the
+ * next walk over the block never ends.
  */
 void
 CMultiSlave_UpdateComponents(CMultiSlave *slave, CLocation *loc, int flag)
@@ -684,6 +686,8 @@ CMultiSlave_UpdateComponents(CMultiSlave *slave, CLocation *loc, int flag)
 			CLocation_Add(&tmpLoc, CMulti_GetOffset(mc));
 			CLocation_KeepOnMap(&tmpLoc);
 
+			if (!ent->resourceEntity.entity.removedFromWorld)
+				((void (*)(void *))VT_FN(ent, VT_DETACH_SPATIAL))(ent);
 			((void (*)(void *, CLocation *))VT_FN(ent, VT_DROP_AT_FEET))(ent, &tmpLoc);
 		}
 
