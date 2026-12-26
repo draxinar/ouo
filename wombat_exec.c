@@ -7195,6 +7195,9 @@ Script_putMobContainer(uint32_t thingSerial, uint32_t containerSerial)
  * Equips the item on the target mobile at the given layer. On
  * failure the item is returned to its tracked location; on success
  * any nearby clients are notified.
+ *
+ * FIXED: returns 0 for a layer that no mobile has. The binary writes behind
+ * the last slot for one from 30 to 255.
  */
 int
 Script_equipObj(uint32_t itemSerial, uint32_t targetSerial, int layer)
@@ -7215,6 +7218,8 @@ Script_equipObj(uint32_t itemSerial, uint32_t targetSerial, int layer)
 		return 0;
 
 	layerByte = (uint8_t)layer;
+	if (layerByte >= nelem(((CMobile *)target)->equipment))
+		return 0;
 
 	CVector_Constructor(&vec, &typeFlag);
 
@@ -7302,6 +7307,10 @@ Script_run(uint32_t serial, int dir)
  * re-seeded with the new body type's resource nodes scaled by the
  * old fill ratio. The entity is detached and re-attached so the
  * new appearance reaches clients.
+ *
+ * FIXED: does nothing for a typeID below 0 and for 0x4000, the first behind
+ * the tiledata. With the binary every look at the entity's type then reads
+ * past the tables.
  */
 void
 Script_setType(uint32_t serial, int typeID)
@@ -7315,7 +7324,7 @@ Script_setType(uint32_t serial, int typeID)
 	entity = FindEntityValidated(serial, "setType");
 	if (entity == NULL)
 		return;
-	if (typeID > 0x4000)
+	if (typeID < 0 || typeID >= TILEDATA_MAX_ITEMS)
 		return;
 
 	if (VT_IsPlayer(entity)) {
@@ -10098,7 +10107,10 @@ Script_getEquipSlot(uint32_t serial)
  * 0x00414F70 - getItemAtSlot
  *
  * Returns the serial of the item equipped on the mobile in slot,
- * or 0 when the slot is empty or out of range [1, 30].
+ * or 0 when the slot is empty or out of range [1, 29].
+ *
+ * FIXED: takes 30 for out of range. The binary reads the word behind the
+ * last slot for it.
  */
 uint32_t
 Script_getItemAtSlot(uint32_t serial, int slot)
@@ -10110,7 +10122,7 @@ Script_getItemAtSlot(uint32_t serial, int slot)
 	if (ent == NULL)
 		return 0;
 	mob = (CMobile *)ent;
-	if (slot < 1 || slot > 0x1e)
+	if (slot < 1 || (size_t)slot >= nelem(mob->equipment))
 		return 0;
 	if (mob->equipment[slot] == NULL)
 		return 0;
@@ -11513,6 +11525,9 @@ Script_getBackpack(uint32_t serial)
  * containers and drops the resulting stack into container. Vendors
  * fall back to SubtractGold for itemType 0xEED. Returns the new
  * stack's serial, or 0 when the move fails.
+ *
+ * FIXED: returns 0 for an itemType outside the tiledata. The binary reads
+ * the flags of any number.
  */
 uint32_t
 Script_transferGenericToContainer(uint32_t containerSerial, uint32_t mobileSerial, uint32_t itemType, uint32_t count)
@@ -11530,7 +11545,8 @@ Script_transferGenericToContainer(uint32_t containerSerial, uint32_t mobileSeria
 	if (container == NULL || mob == NULL)
 		return 0;
 
-	// Check TF_STACKABLE flag (binary: no NULL/bounds check)
+	if (itemType >= TILEDATA_MAX_ITEMS)
+		return 0;
 	flags = g_ItemTileData[itemType].flags;
 	if (!(flags & TF_STACKABLE))
 		return 0;
@@ -11561,6 +11577,9 @@ Script_transferGenericToContainer(uint32_t containerSerial, uint32_t mobileSeria
  * Removes count units of itemType from the mobile's equipment
  * containers and drops the resulting stack at loc. Returns the new
  * stack's serial, or 0 when the move fails.
+ *
+ * FIXED: returns 0 for an itemType outside the tiledata. The binary reads
+ * the flags of any number.
  */
 uint32_t
 Script_transferGenericToWorld(CLocation *loc, uint32_t mobileSerial, uint32_t itemType, uint32_t count)
@@ -11580,7 +11599,8 @@ Script_transferGenericToWorld(CLocation *loc, uint32_t mobileSerial, uint32_t it
 	if (mob == NULL)
 		return 0;
 
-	// Check TF_STACKABLE flag (binary: no NULL/bounds check)
+	if (itemType >= TILEDATA_MAX_ITEMS)
+		return 0;
 	flags = g_ItemTileData[itemType].flags;
 	if (!(flags & TF_STACKABLE))
 		return 0;
@@ -12762,13 +12782,15 @@ Script_getQuality(uint32_t serial)
  *
  * Returns the tile height (tiledata quantity byte) for body type
  * type, or 0 when type is out of range.
+ *
+ * FIXED: takes 0x4000 for out of range. The tiledata ends before it.
  */
 int
 Script_getTileHeight(int type)
 {
 	char buf[128];
 
-	if (type < 0 || type > 0x4000) {
+	if (type < 0 || type >= TILEDATA_MAX_ITEMS) {
 		// Dead code: binary sprintf's error message into local buffer,
 		// never uses it, then returns 0.
 		sprintf(buf, "getTileHeight: Invalid type: %d\n", type);
@@ -13812,13 +13834,15 @@ Script_isValid(uint32_t serial)
  *
  * Stores the tiledata name for typeId in dest, or "BUG!" when
  * typeId is out of range. Returns dest.
+ *
+ * FIXED: takes 0x4000 for out of range. The tiledata ends before it.
  */
 CString *
 Script_getNameByType(CString *dest, int typeId)
 {
 	char buf[128];
 
-	if (typeId < 0 || typeId > 0x4000) {
+	if (typeId < 0 || typeId >= TILEDATA_MAX_ITEMS) {
 		sprintf(buf, "getNameByType: Invalid objectType: %d\n", typeId);
 		CString_Constructor(dest, "BUG!");
 		return dest;
@@ -14779,6 +14803,8 @@ Script_doLookAt(uint32_t playerSerial, uint32_t targetSerial)
  * only A -> "a", and "" for the other two - the AN-only branch has its
  * own call site but points at a zeroed .data slot, as the fall-through
  * does. Out-of-range typeId stores "BUG!".
+ *
+ * FIXED: takes 0x4000 for out of range. The tiledata ends before it.
  */
 CString *
 Script_getArticle(CString *dest, int typeId)
@@ -14786,7 +14812,7 @@ Script_getArticle(CString *dest, int typeId)
 	char buf[128];
 	uint32_t flags;
 
-	if (typeId < 0 || typeId > 0x4000) {
+	if (typeId < 0 || typeId >= TILEDATA_MAX_ITEMS) {
 		sprintf(buf, "cf_getarticle(): Invalid objectType: %d\n", typeId);
 		CString_Constructor(dest, "BUG!");
 		return dest;
@@ -17952,6 +17978,9 @@ Script_createNoResObjectIn(int artId, uint32_t containerSerial)
  * Like Script_createGlobalObjectAt, but routes through the
  * resource bank's per-region cap (CItem_Setup type=0). Returns 0
  * when the region's resource budget is full.
+ *
+ * FIXED: returns 0 for an artId below 0 and for 0x4000, the first behind
+ * the table of resources. The binary reads the table there.
  */
 uint32_t
 Script_requestCreateObjectAt(int artId, CLocation *loc)
@@ -17960,7 +17989,7 @@ Script_requestCreateObjectAt(int artId, CLocation *loc)
 	ResEntitySlot *resSlot;
 	uint16_t bodyType;
 
-	if (artId > 0x4000)
+	if (artId < 0 || artId >= TILEDATA_MAX_ITEMS)
 		return 0;
 
 	if (!CBlockManager_IsValidCoord(&g_SpatialGrid, (int)(int16_t)loc->x, (int)(int16_t)loc->y))
@@ -18001,6 +18030,9 @@ Script_requestCreateObjectAt(int artId, CLocation *loc)
  * Like Script_createGlobalObjectIn, but routes through the
  * resource bank's per-region cap. Returns 0 when the region's
  * resource budget is full.
+ *
+ * FIXED: returns 0 for an artId below 0 and for 0x4000, the first behind
+ * the table of resources. The binary reads the table there.
  */
 uint32_t
 Script_requestCreateObjectIn(int artId, uint32_t containerSerial)
@@ -18012,7 +18044,7 @@ Script_requestCreateObjectIn(int artId, uint32_t containerSerial)
 	uint16_t bodyType;
 	uint32_t savedSerial;
 
-	if (artId > 0x4000)
+	if (artId < 0 || artId >= TILEDATA_MAX_ITEMS)
 		return 0;
 
 	container = CWorld_FindBySerial(g_World, containerSerial);
