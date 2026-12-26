@@ -17693,44 +17693,46 @@ Script_transferResources(uint32_t dstSerial, uint32_t srcSerial, int amount, CSt
 /*
  * 0x0041DB70 - transferGeneric [682]
  *
- * Moves stackable items of body type bodyType from src into dst.
- * No-op when src and dst match or bodyType is zero. On a failed
- * transfer, the original dst contents are restored.
+ * Moves what amount pieces of the receiver's type are made of from one
+ * thing into another. Does nothing when both are the same or amount is
+ * 0. A giver with too little left for one of its own pieces goes, and
+ * what stood on it comes to the ground.
+ *
+ * FIXED: a receiver that is a part of the giver goes with it. The
+ * binary puts the freed part back into the world.
  */
 void
-Script_transferGeneric(uint32_t srcSerial, uint32_t dstSerial, int bodyType)
+Script_transferGeneric(uint32_t toSerial, uint32_t fromSerial, int amount)
 {
-	CItem *src, *dst;
+	CItem *to, *from;
 	CVector list;
 	char typeFlag;
-	int result;
 
-	if (srcSerial == dstSerial || bodyType == 0)
+	if (toSerial == fromSerial || amount == 0)
 		return;
-	src = FindEntityValidated(srcSerial, "transferGeneric");
-	dst = FindEntityValidated(dstSerial, "transferGeneric");
-	if (src == NULL || dst == NULL)
+	to = FindEntityValidated(toSerial, "transferGeneric");
+	from = FindEntityValidated(fromSerial, "transferGeneric");
+	if (to == NULL || from == NULL)
 		return;
 
 	typeFlag = 0;
 	CVector_Constructor(&list, &typeFlag);
 
-	if (!((int (*)(void *))VT_FN(dst, VT_HAS_CONTAINER))(dst))
-		CItem_GetContainerItems(dst, &list);
+	if (!((int (*)(void *))VT_FN(from, VT_HAS_CONTAINER))(from))
+		CItem_GetContainerItems(from, &list);
 
-	((void (*)(void *))VT_FN(dst, VT_HIDE))(dst);
-	((void (*)(void *))VT_FN(src, VT_HIDE))(src);
+	((void (*)(void *))VT_FN(from, VT_HIDE))(from);
+	((void (*)(void *))VT_FN(to, VT_HIDE))(to);
 
-	// Transfer items of the given bodyType.
-	result = CItem_ConsumeAmount(dst, src, bodyType);
-
-	if (result) {
-		((void (*)(void *))VT_FN(dst, VT_RETURN_TO_TRACKED))(dst);
+	if (CItem_ConsumeAmount(from, to, amount)) {
+		((void (*)(void *))VT_FN(from, VT_RETURN_TO_TRACKED))(from);
 	} else {
 		CBlockManager_RestoreItems(&g_SpatialGrid, &list);
+		to = CWorld_FindBySerial(g_World, toSerial);
 	}
 
-	((void (*)(void *))VT_FN(src, VT_RETURN_TO_TRACKED))(src);
+	if (to != NULL)
+		((void (*)(void *))VT_FN(to, VT_RETURN_TO_TRACKED))(to);
 	CVector_Destructor(&list);
 }
 

@@ -705,7 +705,7 @@ void Script_addGlobalQuantity(uint32_t serial, int quantity); // 0x0041D8B2
 int Script_requestAddQuantity(uint32_t serial, int quantity); // 0x0041D90C
 void Script_transferAllResources(uint32_t dstSerial, uint32_t srcSerial); // 0x0041D992
 void Script_transferResources(uint32_t dstSerial, uint32_t srcSerial, int amount, CString *resName); // 0x0041DA18
-void Script_transferGeneric(uint32_t srcSerial, uint32_t dstSerial, int bodyType); // 0x0041DB70
+void Script_transferGeneric(uint32_t toSerial, uint32_t fromSerial, int amount); // 0x0041DB70
 void Script_returnAllResourcesToBank(uint32_t serial); // 0x0041DC7B
 void Script_returnResourcesToBank(uint32_t serial, int amount, CString *resName); // 0x0041DCC0
 uint32_t Script_createGlobalObjectAt(int artId, CLocation *loc); // 0x0041DDE4
