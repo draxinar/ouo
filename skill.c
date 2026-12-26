@@ -1389,6 +1389,9 @@ CMobile_DirectUse(CMobile *mob, int8_t skillId, void *target, int difficulty)
  * Blends raw skill value with stat-weighted contribution.
  * The binary computes float versions of the skill value and stat weight
  * in dead locals (never read); the actual computation uses integer math.
+ *
+ * FIXED: a skill that does not exist has the value 0. The binary takes its
+ * weights from outside the table.
  */
 int
 CMobile_GetSkillValue(CMobile *this, int8_t skillId, int useBaseOnly)
@@ -1400,6 +1403,9 @@ CMobile_GetSkillValue(CMobile *this, int8_t skillId, int useBaseOnly)
 	float deadFloat;        // Written but never read.
 	float deadFloat1;       // Written but never read.
 	float deadFloat2;       // Written but never read.
+
+	if (skillId < 0 || skillId >= CSkillManager_GetMaxSkills(&g_SkillManager))
+		return 0;
 
 	entry = CSkillManager_GetSkillEntry(&g_SkillManager, skillId);
 
