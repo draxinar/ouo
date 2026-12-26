@@ -21300,6 +21300,9 @@ cleanup:
  * [x-range..x+range], walks the spatial grid block at each tile,
  * collects entity serials matching the exact tile into a CVector,
  * and fires event 0x16 on each.
+ *
+ * FIXED: tries the tiles of the map alone. The binary tries every tile
+ * within range, for years if a script asks for 1,000,000,000 tiles.
  */
 static void
 DispatchMultiByRange(uint32_t callerSerial, uint8_t *buf, int totalSize)
@@ -21314,6 +21317,7 @@ DispatchMultiByRange(uint32_t callerSerial, uint8_t *buf, int totalSize)
 	char *listDataPtr;
 	CVector vec;
 	char type;
+	int minX, maxX, minY, maxY;
 	int cx, cy;
 	int blockIdx;
 	CItem *cur;
@@ -21348,11 +21352,21 @@ DispatchMultiByRange(uint32_t callerSerial, uint8_t *buf, int totalSize)
 	type = 0;
 	CVector_Constructor(&vec, &type);
 
-	for (cy = (int)y - range; cy <= (int)y + range; cy++) {
-		for (cx = (int)x - range; cx <= (int)x + range; cx++) {
-			if (!CBlockManager_IsValidCoord(&g_SpatialGrid, cx, cy))
-				continue;
+	minX = (int)x - range;
+	maxX = (int)x + range;
+	minY = (int)y - range;
+	maxY = (int)y + range;
+	if (minX < g_mapStartX)
+		minX = g_mapStartX;
+	if (maxX >= g_mapStartX + g_mapWidth)
+		maxX = g_mapStartX + g_mapWidth - 1;
+	if (minY < g_mapStartY)
+		minY = g_mapStartY;
+	if (maxY >= g_mapStartY + g_mapHeight)
+		maxY = g_mapStartY + g_mapHeight - 1;
 
+	for (cy = minY; cy <= maxY; cy++) {
+		for (cx = minX; cx <= maxX; cx++) {
 			blockIdx = CBlockManager_GetBlockIndex(&g_SpatialGrid, cx, cy, 0);
 			if (blockIdx == -1)
 				continue;

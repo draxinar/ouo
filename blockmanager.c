@@ -385,6 +385,9 @@ CBlockManager_GetBlockIndexFromLoc(CBlockManager *this, CLocation *loc, int extr
  *
  * Fills blockBuf[] with block indices of all cells within 'range'
  * tiles of 'loc'. Terminates with -1 sentinel. Column-major layout.
+ *
+ * FIXED: tries the cells of the map alone. The binary tries every cell
+ * within range, for years if a script asks for 1,000,000,000 tiles.
  */
 void
 CBlockManager_GetNearbyBlocks(CBlockManager *this, CLocation *loc, int range, int *blockBuf, int maxBlocks)
@@ -396,15 +399,18 @@ CBlockManager_GetNearbyBlocks(CBlockManager *this, CLocation *loc, int range, in
 	maxCellX = ((int)loc->x + range - g_mapStartX) >> 3;
 	minCellY = ((int)loc->y - range - g_mapStartY) >> 3;
 	maxCellY = ((int)loc->y + range - g_mapStartY) >> 3;
+	if (minCellX < 0)
+		minCellX = 0;
+	if (maxCellX >= this->gridWidth)
+		maxCellX = this->gridWidth - 1;
+	if (minCellY < 0)
+		minCellY = 0;
+	if (maxCellY >= this->gridHeight)
+		maxCellY = this->gridHeight - 1;
 
 	count = 0;
 	for (cellY = minCellY; cellY <= maxCellY; cellY++) {
 		for (cellX = minCellX; cellX <= maxCellX; cellX++) {
-			if (cellY < 0 || cellY >= this->gridHeight)
-				continue;
-			if (cellX < 0 || cellX >= this->gridWidth)
-				continue;
-
 			idx = cellX * this->gridHeight + cellY;
 			blockBuf[count] = idx;
 			count++;

@@ -1409,6 +1409,9 @@ CEntity_CanSee(CItem *entityA, CItem *entityB, int flags)
  *
  * Spiral-searches outward from loc for a walkable spawn position
  * within [zMin, zMax] rings, using a shuffled direction table.
+ *
+ * FIXED: looks no farther than the map is long. The binary tries every
+ * ring up to zMax, for years if a script asks for 1,000,000,000 tiles.
  */
 static int
 CBlockManager_FindSpawnSpot(CLocation *loc, int walkZMin, int walkZMax, int zMin, int zMax, int height, int moveType, CItem *mob)
@@ -1420,6 +1423,8 @@ CBlockManager_FindSpawnSpot(CLocation *loc, int walkZMin, int walkZMax, int zMin
 	int i, j, tmp;
 
 	CLocation_SetLoc(&origLoc, loc);
+	if (zMax > g_mapWidth && zMax > g_mapHeight)
+		zMax = g_mapWidth > g_mapHeight ? g_mapWidth : g_mapHeight;
 
 	if (zMin <= 0) {
 		if (!CBlockManager_IsValidCoord(&g_SpatialGrid, (int)(int16_t)loc->x, (int)(int16_t)loc->y))
