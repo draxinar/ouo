@@ -625,9 +625,33 @@ CMultiSlave_AddComponentItems(CMultiSlave *slave, CItem *container, int flag)
 }
 
 /*
+ * Custom - CLocation_KeepOnMap
+ *
+ * Moves a place that lies off the map to the nearest tile of it.
+ */
+static void
+CLocation_KeepOnMap(CLocation *loc)
+{
+	int x = (int16_t)loc->x;
+	int y = (int16_t)loc->y;
+
+	if (x < g_mapStartX)
+		loc->x = (uint16_t)g_mapStartX;
+	if (x >= g_mapStartX + g_mapWidth)
+		loc->x = (uint16_t)(g_mapStartX + g_mapWidth - 1);
+	if (y < g_mapStartY)
+		loc->y = (uint16_t)g_mapStartY;
+	if (y >= g_mapStartY + g_mapHeight)
+		loc->y = (uint16_t)(g_mapStartY + g_mapHeight - 1);
+}
+
+/*
  * 0x00474914 - CMultiSlave::UpdateComponents
  *
  * Repositions each component item to loc plus its multi offset.
+ *
+ * FIXED: a component whose place lies off the map stands at its edge. The
+ * binary links it into a block that does not exist.
  */
 void
 CMultiSlave_UpdateComponents(CMultiSlave *slave, CLocation *loc, int flag)
@@ -658,6 +682,7 @@ CMultiSlave_UpdateComponents(CMultiSlave *slave, CLocation *loc, int flag)
 		if (CItem_HasMulti_Filter(ent)) {
 			CMultiComponent *mc = CItem_GetMulti(ent);
 			CLocation_Add(&tmpLoc, CMulti_GetOffset(mc));
+			CLocation_KeepOnMap(&tmpLoc);
 
 			((void (*)(void *, CLocation *))VT_FN(ent, VT_DROP_AT_FEET))(ent, &tmpLoc);
 		}
