@@ -7045,16 +7045,35 @@ Script_deleteObjectNoFall(uint32_t serial)
 }
 
 /*
+ * Custom - isOrHolds
+ *
+ * Returns 1 if place is thing or lies in it, at any depth. The parts of a ship
+ * lie in the ship, its hold among them.
+ */
+static int
+isOrHolds(CItem *thing, CItem *place)
+{
+	for (; place != NULL; place = place->parent) {
+		if (place == thing || (place->multiPtr != NULL && place->multiPtr->serial == thing->serial))
+			return 1;
+	}
+	return 0;
+}
+
+/*
  * 0x00411E64 - putObjContainer
  *
  * Moves the item into the named container. Refuses mobiles, locked
  * containers, and self-containment. Returns 1 on success, 0 on a
  * rejected move.
+ *
+ * FIXED: returns 0 for a container that is the thing or lies in it. The
+ * binary asks whether the thing lies in itself, and then hangs.
  */
 int
 Script_putObjContainer(uint32_t thingSerial, uint32_t containerSerial)
 {
-	CItem *thing, *container, *p;
+	CItem *thing, *container;
 
 	thing = FindEntityValidated(thingSerial, "putObjContainer (thing)");
 	if (thing == NULL)
@@ -7068,15 +7087,8 @@ Script_putObjContainer(uint32_t thingSerial, uint32_t containerSerial)
 	if (VT_IsContainer(thing) && ((CContainer *)thing)->lockOwner != NULL)
 		return 0;
 
-	p = thing->parent;
-	while (p != NULL) {
-		if (p == thing)
-			return 0;
-		p = p->parent;
-	}
-
 	container = FindContainerValidated(containerSerial, "putObjContainer (container)");
-	if (container == NULL)
+	if (container == NULL || isOrHolds(thing, container))
 		return 0;
 
 	{
@@ -7108,11 +7120,14 @@ Script_putObjContainer(uint32_t thingSerial, uint32_t containerSerial)
  *
  * Equips the item on the target mobile, applying the same checks
  * as putObjContainer. Returns 1 on success, 0 on a rejected move.
+ *
+ * FIXED: returns 0 for a mobile that lies in the thing. The binary asks
+ * whether the thing lies in itself, and then hangs.
  */
 int
 Script_toMobile(uint32_t thingSerial, uint32_t mobileSerial)
 {
-	CItem *thing, *mobile, *p;
+	CItem *thing, *mobile;
 
 	thing = FindEntityValidated(thingSerial, "toMobile (thing)");
 	if (thing == NULL)
@@ -7126,15 +7141,8 @@ Script_toMobile(uint32_t thingSerial, uint32_t mobileSerial)
 	if (VT_IsContainer(thing) && ((CContainer *)thing)->lockOwner != NULL)
 		return 0;
 
-	p = thing->parent;
-	while (p != NULL) {
-		if (p == thing)
-			return 0;
-		p = p->parent;
-	}
-
 	mobile = FindMobileValidated(mobileSerial, "toMobile (mobile)");
-	if (mobile == NULL)
+	if (mobile == NULL || isOrHolds(thing, mobile))
 		return 0;
 
 	{
@@ -7162,6 +7170,9 @@ Script_toMobile(uint32_t thingSerial, uint32_t mobileSerial)
  *
  * Moves a mobile into another mobile's container without the safety
  * checks performed by putObjContainer.
+ *
+ * FIXED: returns 0 for a container that is the thing or lies in it. The
+ * binary hangs.
  */
 int
 Script_putMobContainer(uint32_t thingSerial, uint32_t containerSerial)
@@ -7173,7 +7184,7 @@ Script_putMobContainer(uint32_t thingSerial, uint32_t containerSerial)
 		return 0;
 
 	container = FindMobileEntityValidated(containerSerial, "putMobContainer (container)");
-	if (container == NULL)
+	if (container == NULL || isOrHolds(thing, container))
 		return 0;
 
 	{
@@ -7196,8 +7207,9 @@ Script_putMobContainer(uint32_t thingSerial, uint32_t containerSerial)
  * failure the item is returned to its tracked location; on success
  * any nearby clients are notified.
  *
- * FIXED: returns 0 for a layer that no mobile has. The binary writes behind
- * the last slot for one from 30 to 255.
+ * FIXED: returns 0 for a layer that no mobile has, and for a mobile that
+ * lies in the item. The binary writes behind the last slot for a layer from
+ * 30 to 255, and hangs with such a mobile.
  */
 int
 Script_equipObj(uint32_t itemSerial, uint32_t targetSerial, int layer)
@@ -7218,7 +7230,7 @@ Script_equipObj(uint32_t itemSerial, uint32_t targetSerial, int layer)
 		return 0;
 
 	layerByte = (uint8_t)layer;
-	if (layerByte >= nelem(((CMobile *)target)->equipment))
+	if (layerByte >= nelem(((CMobile *)target)->equipment) || isOrHolds(item, target))
 		return 0;
 
 	CVector_Constructor(&vec, &typeFlag);
@@ -11648,6 +11660,9 @@ Script_destroyGeneric(uint32_t mobileSerial, uint32_t itemType, uint32_t count)
  * Skips non-container equipment and self-references. On success,
  * removes the item from its current world position and inserts it
  * into the found container. Returns the container's serial, or 0.
+ *
+ * FIXED: returns 0 for an item that is the mobile or holds it. The binary
+ * hangs.
  */
 uint32_t
 Script_giveItem(uint32_t mobSerial, uint32_t itemSerial)
@@ -11682,6 +11697,8 @@ Script_giveItem(uint32_t mobSerial, uint32_t itemSerial)
 		return 0;
 
 	equip = target->equipment[i];
+	if (isOrHolds(item, equip))
+		return 0;
 
 	((void (*)(void *))VT_FN(item, VT_HIDE))(item);
 
@@ -16015,6 +16032,9 @@ Script_withdrawAndDestroy(uint32_t serial, uint32_t amount)
  *
  * Script handler [206]. Deposits an item into a mobile's bank box.
  * Returns 2 on invalid args, passes through CMobile_PutMoneyInBank result.
+ *
+ * FIXED: returns 2 for an item that is the mobile, holds it or is its bank
+ * box. The binary hangs.
  */
 int
 Script_depositIntoBank(uint32_t mobileSerial, uint32_t entitySerial, int amount)
@@ -16026,7 +16046,7 @@ Script_depositIntoBank(uint32_t mobileSerial, uint32_t entitySerial, int amount)
 	if (mob == NULL)
 		return 2;
 	entity = FindEntityValidated(entitySerial, "depositIntoBank");
-	if (entity == NULL)
+	if (entity == NULL || isOrHolds(entity, mob) || entity == ((CMobile *)mob)->equipment[29])
 		return 2;
 	return CMobile_PutMoneyInBank((CMobile *)mob, entity, amount);
 }
