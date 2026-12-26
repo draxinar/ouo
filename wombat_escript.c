@@ -544,6 +544,9 @@ CEScript_CmdAssign(CEScript *ctx, char *line)
  * and drops it at that location. Non-static entities also run CItem_Setup
  * and ValidateInWorld. Updates the _OBJHEIGHT, _OBJTYPE, _OBJX, _OBJY, and
  * _OBJZ script variables from the resulting entity.
+ *
+ * FIXED: refuses a place off the map, as the commands for terrain do.
+ * The binary links the entity into a block that does not exist.
  */
 void
 CEScript_CmdNewObj(CEScript *ctx, char *line)
@@ -606,6 +609,15 @@ CEScript_CmdNewObj(CEScript *ctx, char *line)
 	line = CEScript_ParseToken(ctx, line, typeBuf, &delim);
 	val = CEScript_EvalExpression(ctx, delim, typeBuf);
 	obj->resourceEntity.entity.location.z = (int16_t)val;
+
+	if (!CBlockManager_IsValidCoord(&g_SpatialGrid, (int16_t)obj->resourceEntity.entity.location.x, (int16_t)obj->resourceEntity.entity.location.y)) {
+		CEScript_ErrorLog(ctx, "tried to create object off map");
+		if (isDynamic)
+			((void (*)(void *))VT_FN(obj, VT_DELETE))(obj);
+		else
+			FreeStaticItem(obj);
+		return;
+	}
 
 	((void (*)(void *, CLocation *))VT_FN(obj, VT_DROP_AT_FEET))(obj, &obj->resourceEntity.entity.location);
 
