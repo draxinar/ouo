@@ -3594,7 +3594,8 @@ GetCanHoldFailReason(int code)
  * container lookup fails, fall back to CWorld_FindBySerial so the GM
  * can drop into a container the binary's spatial scan would miss
  * (e.g. a remote bank box parented to a far-away mobile, opened via
- * the custom .bank <name|0xSERIAL> command).
+ * the custom .bank <name|0xSERIAL> command). A far-away mobile itself
+ * stays out of reach, since a drop on a player opens a trade.
  */
 void
 HandlePacket_REQ_DROPOBJ(CPlayer *this, uint8_t *buf)
@@ -3661,6 +3662,8 @@ HandlePacket_REQ_DROPOBJ(CPlayer *this, uint8_t *buf)
 		// mobile outside the spatial-grid scan from the GM's tile.
 		if (contEntity == NULL && CPlayer_IsEditing(this)) {
 			contEntity = CWorld_FindBySerial(g_World, contSerial);
+			if (contEntity != NULL && VT_IsMobile(contEntity))
+				contEntity = NULL;
 		}
 
 		if (contEntity == NULL) {
