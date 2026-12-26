@@ -7341,6 +7341,10 @@ restore_location:
  * mode 0x0D: create/query trigger (5 DWords + optional child lookup)
  * mode 0x0C: delete triggers by serial (count + serial loop)
  * mode 0x01-0x0B: trigger operations via jump table (11 cases)
+ *
+ * FIXED: a building, a ship or a part of one that mode 0x0E cannot move goes
+ * back to its place. The binary hides it before, and leaves it out of the
+ * world.
  */
 void
 HandlePacket_TriggerEdit(CPlayer *this, uint8_t *buf)
@@ -7448,6 +7452,7 @@ HandlePacket_TriggerEdit(CPlayer *this, uint8_t *buf)
 		int32_t newLocX, newLocY, newLocZ;
 		int32_t newBoundX, newBoundY, newBoundZ;
 		int32_t newTemplateIdx, newExtra;
+		int inWorld;
 		CLocation newLoc;
 
 		findSerial = ReadInt32LE(&readCur);
@@ -7468,7 +7473,8 @@ HandlePacket_TriggerEdit(CPlayer *this, uint8_t *buf)
 		USED(newTemplateIdx);
 		USED(newExtra);
 
-		if (editEnt->resourceEntity.entity.removedFromWorld == 0) {
+		inWorld = editEnt->resourceEntity.entity.removedFromWorld == 0;
+		if (inWorld) {
 			((void (*)(CItem *))VT_FN(editEnt, VT_HIDE))(editEnt);
 		}
 
@@ -7486,6 +7492,8 @@ HandlePacket_TriggerEdit(CPlayer *this, uint8_t *buf)
 
 		if (editEnt->multiPtr != NULL) {
 			TriggerEdit_MultiUpdate(editEnt, &newLoc);
+			if (inWorld && editEnt->resourceEntity.entity.removedFromWorld)
+				((void (*)(CItem *, CLocation *))VT_FN(editEnt, VT_DROP_AT_FEET))(editEnt, &editEnt->resourceEntity.entity.location);
 		} else {
 			if (CBlockManager_IsValidCoord(&g_SpatialGrid, newLocX, newLocY)) {
 				((void (*)(CItem *, CLocation *))VT_FN(editEnt, VT_DROP_AT_FEET))(editEnt, &newLoc);
