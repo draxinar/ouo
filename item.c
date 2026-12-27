@@ -139,6 +139,10 @@ CItem_GetFlags_VT(CItem *item)
  * this branch, on every client era the rider keeps a stale copy of
  * the mount mob at its dismount-time location through every
  * re-mount cycle.
+ *
+ * FIXED: an item that holds the container, since a script has put that into
+ * the item, goes back to where it was. The binary puts each into the other,
+ * and runs around them for ever.
  */
 void
 CItem_AddToContainerVT(CItem *item, CItem *container, CLocation *loc)
@@ -152,6 +156,11 @@ CItem_AddToContainerVT(CItem *item, CItem *container, CLocation *loc)
 	CItem *topMob;
 
 	if (((int (*)(void *))VT_FN(item, VT_ITEM_CHECK_9C))(item)) {
+		return;
+	}
+
+	if (CItem_IsOrHolds(item, container)) {
+		((int (*)(void *))VT_FN(item, VT_RETURN_TO_TRACKED))(item);
 		return;
 	}
 
@@ -3898,6 +3907,9 @@ CItem_SetCampfireTimestamp(CItem *entity)
  * on the tracked mobile, then to place inside the tracked container
  * (merging for non-container owners), and finally falls back to
  * dropping at the tracked world coordinates.
+ *
+ * FIXED: does without a container that lies in the item, as
+ * CItem_AddToContainerVT does.
  */
 int
 CItem_ReturnToTracked(CItem *item)
@@ -3929,7 +3941,7 @@ CItem_ReturnToTracked(CItem *item)
 		goto check_succeeded;
 
 	owner = CWorld_FindBySerial(g_World, tr->lastCont);
-	if (owner == NULL)
+	if (owner == NULL || CItem_IsOrHolds(item, owner))
 		goto check_succeeded;
 
 	if (VT_IsContainer(owner)) {
