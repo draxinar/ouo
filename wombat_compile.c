@@ -1132,7 +1132,8 @@ CoerceCheckFunc(ResultNode **chainPtr, int targetType)
  * FIXED: the binary only frees a block on the `(i & 0xFF) == 0xFF`
  * boundary, so when `g_scriptCreationCount` is not a multiple of 256
  * the final partial block is processed but never released. Free the
- * remaining block (if any) after the loop.
+ * remaining block (if any) after the loop. When the count is a multiple of
+ * 256, the binary reads in front of the vector.
  */
 void
 ScriptCreation_FlushDeferred(void)
@@ -1175,7 +1176,8 @@ ScriptCreation_FlushDeferred(void)
 			oldBlock = (ScriptCreationBlock *)((uintptr_t *)vec.begin)[idx];
 			OperatorDelete(oldBlock);
 			idx--;
-			node = (ScriptCreationBlock *)((uintptr_t *)vec.begin)[idx];
+			if (idx >= 0)
+				node = (ScriptCreationBlock *)((uintptr_t *)vec.begin)[idx];
 		}
 	}
 
