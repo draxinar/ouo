@@ -93,6 +93,7 @@ static void SaveMulti_SortInt(void *first, void *last, uint8_t cmpVal); // 0x004
 static void CollectEntities_SortDist(void *first, void *last, CLocation cmpLoc); // 0x0047AE70
 static void *AttachScriptsFromVector(void *output, char *first, char *last, uintptr_t entity); // 0x0047AEB0
 static void AttachScript_Single(uintptr_t *this, CString *element); // 0x0047AEF0
+static void runRecycleEvent(CItem *item, CItem *owner, uint32_t oldType, uint32_t newType); // Custom
 static void *RotateAndRelocateItems(void *output, uintptr_t *first, uintptr_t *last, CLocationPair *params); // 0x0047AF20
 static void RotateAndRelocateItem_Single(CLocationPair *this, CItem *item); // 0x0047AF60
 static void RotateLocation(CRotationTable *this, int16_t *x, int16_t *y, int rotation); // 0x0047AFD0
@@ -700,6 +701,10 @@ CMultiSlave_UpdateComponents(CMultiSlave *slave, CLocation *loc, int flag)
  *
  * Walks the component vector in reverse, detaching and deleting each
  * component (other than the owner) and popping it off the vector.
+ *
+ * FIXED: takes the vector away from the slave first. A script of a component
+ * may turn or move the whole in its DeleteEntity event. The binary follows the
+ * NULL of the component that it has detached.
  */
 void
 CMultiSlave_RemoveAllComponents(CMultiSlave *slave, uint32_t unused)
@@ -707,13 +712,17 @@ CMultiSlave_RemoveAllComponents(CMultiSlave *slave, uint32_t unused)
 	uintptr_t *iter;
 	CItem *comp;
 	uint32_t serial;
+	CVector components;
+	char typeFlag = 0;
 
 	USED(unused);
 
-	iter = (uintptr_t *)slave->components.end;
+	CVector_Constructor(&components, &typeFlag);
+	CVector_Swap16(&components, &slave->components);
+	iter = (uintptr_t *)components.end;
 
 	for (;;) {
-		if (iter == (uintptr_t *)slave->components.begin)
+		if (iter == (uintptr_t *)components.begin)
 			break;
 
 		serial = (uint32_t)*(iter - 1);
@@ -730,8 +739,10 @@ CMultiSlave_RemoveAllComponents(CMultiSlave *slave, uint32_t unused)
 
 		iter--;
 
-		CVector_EraseBack(&slave->components);
+		CVector_EraseBack(&components);
 	}
+
+	CVector_Destructor(&components);
 }
 
 /*
@@ -2126,7 +2137,8 @@ CMultiManager_MakeMultiCheck(CResManager *this, int typeId, CLocation *loc, int 
  *
  * FIXED: returns 0 without a change if a part of the new multi would
  * lie off the map. The binary links such a part into a block that does
- * not exist.
+ * not exist. A script may delete a part or the whole in the MultiRecycle
+ * event, where the binary goes on with freed memory.
  */
 int
 CMultiManager_RecycleMulti(CResManager *this, int bodyType, CMultiSlave *slave, int flags)
@@ -2251,7 +2263,7 @@ CMultiManager_RecycleMulti(CResManager *this, int bodyType, CMultiSlave *slave, 
 			((void (*)(void *, void *))VT_FN(item, VT_DROP_AT_FEET))(item, &tmpLoc);
 
 			// Fire event 0x30
-			Entity_ExecuteEvent((CEntity *)item, 0x30, (int)oldBodyType, (int)defPtr->bodyType);
+			runRecycleEvent(item, (CItem *)slave->base.ownerItem, oldBodyType, defPtr->bodyType);
 
 			// VT_HIDE (binary calls hide after drop in recycle)
 			((void (*)(void *))VT_FN(item, VT_HIDE))(item);
@@ -2290,6 +2302,9 @@ CMultiManager_RecycleMulti(CResManager *this, int bodyType, CMultiSlave *slave, 
  * Worker for MoveMulti: reuses existing components where possible,
  * spawns new ones for extras, deletes leftover serials, then detaches
  * the owner from the spatial grid and recomputes its range.
+ *
+ * FIXED: a script may delete a part or the whole in the MultiRecycle event.
+ * The binary goes on with freed memory.
  */
 static int
 CMultiManager_MoveMultiInternal(CResManager *this, uint16_t typeId, CMultiSlave *slave, CLocation *loc, CItem *owner)
@@ -2410,7 +2425,7 @@ CMultiManager_MoveMultiInternal(CResManager *this, uint16_t typeId, CMultiSlave 
 			((void (*)(void *, void *))VT_FN(item, VT_DROP_AT_FEET))(item, &tmpLoc);
 
 			// Fire event 0x30
-			Entity_ExecuteEvent((CEntity *)item, 0x30, (int)oldBodyType, (int)defPtr->bodyType);
+			runRecycleEvent(item, (CItem *)slave->base.ownerItem, oldBodyType, defPtr->bodyType);
 
 			CItem_SetServerOnly(item, defPtr->invisible);
 		}
@@ -4285,6 +4300,24 @@ AttachScript_Single(uintptr_t *this, CString *element)
 	CItem_Hold(&held, multi != NULL ? CWorld_FindBySerial(g_World, multi->serial) : NULL);
 	Entity_AttachHeld(item, buf);
 	CItem_LetGo(&held);
+}
+
+/*
+ * Custom - runRecycleEvent
+ *
+ * Tells item, a part of owner, that its type has changed. Both outlive the
+ * event, and so do the passengers of a ship.
+ */
+static void
+runRecycleEvent(CItem *item, CItem *owner, uint32_t oldType, uint32_t newType)
+{
+	HeldItem heldItem, heldOwner;
+
+	CItem_Hold(&heldItem, item);
+	CItem_HoldAll(&heldOwner, owner);
+	Entity_ExecuteEvent(&item->resourceEntity.entity, 0x30, (int)oldType, (int)newType);
+	CItem_LetGo(&heldOwner);
+	CItem_LetGo(&heldItem);
 }
 
 /*
