@@ -7198,9 +7198,10 @@ Script_putMobContainer(uint32_t thingSerial, uint32_t containerSerial)
  * failure the item is returned to its tracked location; on success
  * any nearby clients are notified.
  *
- * FIXED: returns 0 for a layer that no mobile has, and for a mobile that
- * lies in the item. The binary writes behind the last slot for a layer from
- * 30 to 255, and hangs with such a mobile.
+ * FIXED: returns 0 for a layer that no mobile has, for a mobile that lies in
+ * the item, and for an item that is hidden, since the server is moving it. The
+ * binary writes behind the last slot for a layer from 30 to 255, hangs with
+ * such a mobile, and leaves such an item in two places.
  */
 int
 Script_equipObj(uint32_t itemSerial, uint32_t targetSerial, int layer)
@@ -7217,7 +7218,7 @@ Script_equipObj(uint32_t itemSerial, uint32_t targetSerial, int layer)
 
 	if (target == NULL || !VT_IsMobile(target))
 		return 0;
-	if (item == NULL)
+	if (item == NULL || item->resourceEntity.entity.removedFromWorld)
 		return 0;
 
 	layerByte = (uint8_t)layer;
