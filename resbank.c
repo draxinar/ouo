@@ -5004,6 +5004,9 @@ ProcessDynamicItems(void)
  * it normalizes door bodyTypes (0xDFA/0xDFB/0x1020-0x1021 -> 0x1BD1
  * "closed door"; 0x1022-0x1025 -> 0x1BD4 "open door") and reseats
  * out-of-bounds items in their parent.
+ *
+ * FIXED: goes on with the next item when a script deletes one that is made
+ * anew. The binary follows a NULL.
  */
 static void
 ProcessBlockItemsForSpawn(CItem *head)
@@ -5063,8 +5066,10 @@ ProcessBlockItemsForSpawn(CItem *head)
 				((void (*)(void *, CLocation *))VT_FN(cur, VT_DROP_AT_FEET))(cur, &savedLoc);
 			}
 
-			if (!ValidateInWorld(cur))
-				cur = NULL;
+			if (!ValidateInWorld(cur)) {
+				cur = next;
+				continue;
+			}
 
 			USED(savedLayer);
 			USED(savedAmount);
@@ -5103,8 +5108,10 @@ ProcessBlockItemsForSpawn(CItem *head)
 				((void (*)(void *, CLocation *))VT_FN(cur, VT_DROP_AT_FEET))(cur, &savedLoc);
 			}
 
-			if (!ValidateInWorld(cur))
-				cur = NULL;
+			if (!ValidateInWorld(cur)) {
+				cur = next;
+				continue;
+			}
 
 			USED(savedLayer);
 			USED(savedAmount);

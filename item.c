@@ -6730,7 +6730,7 @@ CItem_Hold(HeldItem *held, CItem *item)
  *
  * Is a CItem_Hold for events that come in the middle of functions whose items
  * the caller cannot know. Whatever else a script deletes leaves the world at
- * once then, and its memory is freed by CItem_DeleteLate.
+ * once then, and its memory is freed by CItem_DeleteLate. item may be NULL.
  */
 void
 CItem_HoldAll(HeldItem *held, CItem *item)

@@ -1307,21 +1307,22 @@ Entity_AttachHeld(CItem *entity, const char *scriptName)
 /*
  * 0x00425FD2 - ValidateInWorld
  *
- * For body types flagged in g_ValidateInWorldBitmap, attaches a
- * script named after the body type id and fires its creation
- * event. Returns 0 when the script destroyed the entity, 1
- * otherwise. The demo build leaves the bitmap empty, so this
- * always returns 1.
+ * For body types flagged in g_ValidateInWorldBitmap, which are those of
+ * objscr.txt, attaches a script named after the body type id and fires its
+ * creation event. Returns 0 when the script destroyed the entity, 1
+ * otherwise.
+ *
+ * FIXED: the script may delete others too, for example the creature that
+ * bleeds. The binary's callers go on with their freed memory.
  */
 int
 ValidateInWorld(CItem *item)
 {
-	uint32_t serial;
+	HeldItem held;
 	uint16_t artID;
 	char nameBuf[16];
 	CScript *script;
 
-	serial = item->serial;
 	artID = item->resourceEntity.entity.bodyType;
 
 	// Check bitmap: if bit not set, item is valid
@@ -1338,13 +1339,12 @@ ValidateInWorld(CItem *item)
 		return 1;
 
 	// Attach script with fireCreation = 1
+	CItem_HoldAll(&held, NULL);
 	Entity_AttachScript(item, nameBuf, 1);
+	CItem_LetGo(&held);
 
 	// Re-validate: script may have destroyed the entity
-	if (CWorld_FindBySerial(g_World, serial) != (CItem *)item)
-		return 0;
-
-	return 1;
+	return !CItem_IsGoing(item);
 }
 
 /*
