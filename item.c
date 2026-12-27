@@ -3118,6 +3118,9 @@ CItem_AddWeightToParent(CItem *item, CItem *parent)
  * FIXED: a script may delete or move the item in its Unequip event. The
  * binary goes on with freed memory after the first. For the second it runs
  * the event again, up to 64 deep, and then follows a NULL parent.
+ *
+ * FIXED: clears the slot of a worn item also when it is the window of a trade.
+ * The binary leaves it there.
  */
 void
 CItem_HideVT(CItem *item)
@@ -3196,23 +3199,23 @@ CItem_HideVT(CItem *item)
 				SendPacketInRange(buf, &localLoc, 0x12);
 			}
 		}
+	}
 
-		if (equipSlot != -1) {
-			parentMob = item->parent;
+	if (equipSlot != -1) {
+		parentMob = item->parent;
 
-			((CMobile *)parentMob)->equipment[equipSlot] = NULL;
+		((CMobile *)parentMob)->equipment[equipSlot] = NULL;
 
-			item->parent = NULL;
+		item->parent = NULL;
 
-			item->resourceEntity.entity.removedFromWorld = 1;
+		item->resourceEntity.entity.removedFromWorld = 1;
 
-			if (topContainerMobile != NULL) {
-				if (VT_IsPlayer(topContainerMobile)) {
-					SendStatusToPlayer((CMobile *)topContainerMobile, (CPlayer *)topContainerMobile, topContainerMobile->serial, 1);
-				}
+		if (topContainerMobile != NULL) {
+			if (VT_IsPlayer(topContainerMobile)) {
+				SendStatusToPlayer((CMobile *)topContainerMobile, (CPlayer *)topContainerMobile, topContainerMobile->serial, 1);
 			}
-			return;
 		}
+		return;
 	}
 
 	if (item->spatialNext != NULL)
