@@ -1969,10 +1969,14 @@ Mobile_SendKarmaFameChangeMessage(CMobile *this, int oldValue, int newValue, cha
 
 /*
  * 0x0046EA87 - CMobile::ChangeFame
+ *
+ * FIXED: what the event's script deletes goes later. The binary's callers go
+ * on with freed memory, for example a fight.
  */
 void *
 CMobile_ChangeFame(CMobile *this, int fameChange)
 {
+	HeldItem held;
 	int currentFame;
 	void *result;
 	int newFame;
@@ -1993,7 +1997,10 @@ CMobile_ChangeFame(CMobile *this, int fameChange)
 	}
 	Mobile_SendKarmaFameChangeMessage(this, (uint16_t)this->fame, newFame, "fame");
 	CMobile_SetFame(this, newFame);
-	return Entity_ExecuteEvent(&this->container.item.resourceEntity.entity, FameChanged);
+	CItem_HoldAll(&held, &this->container.item);
+	result = Entity_ExecuteEvent(&this->container.item.resourceEntity.entity, FameChanged);
+	CItem_LetGo(&held);
+	return result;
 }
 
 /*
@@ -2064,10 +2071,13 @@ CMobile_GetKarmaLevel(CMobile *this)
 
 /*
  * 0x0046EC6D - CMobile::ChangeKarma
+ *
+ * FIXED: what the event's script deletes goes later, as in CMobile_ChangeFame.
  */
 void *
 CMobile_ChangeKarma(CMobile *this, int karmaChange)
 {
+	HeldItem held;
 	void *result;
 	int newKarma;
 
@@ -2086,7 +2096,10 @@ CMobile_ChangeKarma(CMobile *this, int karmaChange)
 		newKarma++;
 	Mobile_SendKarmaFameChangeMessage(this, this->karma, newKarma, "karma");
 	CMobile_SetKarma(this, newKarma);
-	return Entity_ExecuteEvent(&this->container.item.resourceEntity.entity, KarmaChanged);
+	CItem_HoldAll(&held, &this->container.item);
+	result = Entity_ExecuteEvent(&this->container.item.resourceEntity.entity, KarmaChanged);
+	CItem_LetGo(&held);
+	return result;
 }
 
 /*
