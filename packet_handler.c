@@ -3212,6 +3212,8 @@ Steal_CheckAndResolve(CItem *item, CPlayer *player, CItem *owner)
  *
  * MODIFIED: uses GetNearbyPlayers-based spatial queries instead of the
  * CItemMap spatial grid.
+ * FIXED: a script may take the item out of what holds it and delete that, in
+ * the WasGotten event. The binary goes on with freed memory.
  */
 void
 HandlePacket_REQ_GETOBJ(CPlayer *this, uint8_t *buf)
@@ -3227,6 +3229,7 @@ HandlePacket_REQ_GETOBJ(CPlayer *this, uint8_t *buf)
 	uint16_t amount;
 	uint32_t playerSerial;  // var_48h
 	uint32_t itemSerial;    // var_6ch
+	uint32_t topSerial;
 	CItem *item;            // var_10h
 	CItem *held;            // var_80h
 	CItem *topMobile;       // var_60h
@@ -3400,6 +3403,7 @@ HandlePacket_REQ_GETOBJ(CPlayer *this, uint8_t *buf)
 	topContainer = item;
 	while (topContainer->parent != NULL)
 		topContainer = topContainer->parent;
+	topSerial = topContainer->serial;
 
 	if (isStealing != 0 && !CPlayer_IsEditing(this)) {
 		int acc = (int)(intptr_t)Entity_ExecuteEvent((CEntity *)topContainer, 0x3D, 5, CMobile_GetSerial(mob), item->serial);
@@ -3434,6 +3438,7 @@ HandlePacket_REQ_GETOBJ(CPlayer *this, uint8_t *buf)
 		}
 	}
 
+	topContainer = World_ValidateEntity(topContainer, topSerial);
 	if (!CPlayer_IsEditing(this)) {
 		int acc = (int)(intptr_t)Entity_ExecuteEvent((CEntity *)topContainer, 0x3D, 4, CMobile_GetSerial(mob), item->serial);
 		if (acc == 0) {
@@ -3604,6 +3609,8 @@ GetCanHoldFailReason(int code)
  * (e.g. a remote bank box parented to a far-away mobile, opened via
  * the custom .bank <name|0xSERIAL> command). A far-away mobile itself
  * stays out of reach, since a drop on a player opens a trade.
+ * FIXED: a script may delete the item, or what it is dropped on, in the
+ * ObjAccess and WasDropped events. The binary goes on with freed memory.
  */
 void
 HandlePacket_REQ_DROPOBJ(CPlayer *this, uint8_t *buf)
@@ -3711,7 +3718,9 @@ HandlePacket_REQ_DROPOBJ(CPlayer *this, uint8_t *buf)
 			if (topParent != contEntity && topParent != (CItem *)this) {
 				if (VT_IsMobile(topParent)) {
 					int acc = (int)(intptr_t)Entity_ExecuteEvent(&topParent->resourceEntity.entity, 0x3D, 7, CMobile_GetSerial(&this->mobile), serialItem);
-					if (acc != 0) {
+					if (World_ValidateEntity(item, serialItem) == NULL)
+						return;
+					if (acc != 0 || World_ValidateEntity(contEntity, contSerial) == NULL) {
 						DropObj_Bounce((CItem *)this, item, &dropLoc);
 						return;
 					}
@@ -3784,7 +3793,8 @@ ground_drop_main:
 
 		Entity_ExecuteEvent(&item->resourceEntity.entity, 0x1B, ((CItem *)this)->serial);
 
-		PlayDropSound(item, NULL, (CItem *)this);
+		if (World_ValidateEntity(item, serialItem) != NULL)
+			PlayDropSound(item, NULL, (CItem *)this);
 
 		goto success;
 	}
@@ -4024,8 +4034,13 @@ non_container:
 
 		eventResult = (int)(intptr_t)Entity_ExecuteEvent(&item->resourceEntity.entity, 0x1B, ((CItem *)this)->serial);
 
-		if (eventResult != 0)
+		if (eventResult != 0) {
+			if (World_ValidateEntity(contEntity, contSerial) == NULL) {
+				DropObj_Bounce((CItem *)this, item, &dropLoc);
+				return;
+			}
 			CItem_MergeIntoWrapper(item, contEntity);
+		}
 
 		if (CWorld_FindBySerial(g_World, tmpSerial) != item)
 			item = NULL;
@@ -9355,11 +9370,14 @@ OpenSpellbook(CPlayer *player, uint32_t playerSerial, CItem *spellbook)
  * signpost / map, writable book, mobile, spellbook, book, game board
  * (0xFA6), scroll case, container (with snoop check), or the default
  * UseItem fallback.
+ *
+ * FIXED: a script may take the entity out of what holds it and delete that,
+ * in one of these events. The binary goes on with freed memory.
  */
 static void
 DoDoubleClick(CPlayer *this, uint32_t playerSerial, CLocation *playerLoc, CItem *entity, int isPaperdoll)
 {
-	uint32_t serial;
+	uint32_t serial, parentSerial;
 	CItem *parentItem;
 	CItem *tmpEntity;
 	int dist;
@@ -9388,6 +9406,7 @@ DoDoubleClick(CPlayer *this, uint32_t playerSerial, CLocation *playerLoc, CItem 
 
 	serial = entity->serial;
 	parentItem = NULL;
+	parentSerial = 0;
 
 	if (CPlayer_IsEditing(this))
 		goto event_0x17;
@@ -9439,6 +9458,7 @@ parent_walk:
 	if (parentItem != NULL) {
 		while (parentItem->parent != NULL)
 			parentItem = parentItem->parent;
+		parentSerial = parentItem->serial;
 	}
 
 	if (VT_IsContainer(entity)) {
@@ -9458,6 +9478,7 @@ parent_walk:
 
 	if (!World_ValidateEntity(entity, serial))
 		return;
+	parentItem = World_ValidateEntity(parentItem, parentSerial);
 
 event_0x3d_8:
 	if (parentItem != NULL) {
@@ -9473,6 +9494,7 @@ event_0x17:
 
 	if (!World_ValidateEntity(entity, serial))
 		return;
+	parentItem = World_ValidateEntity(parentItem, parentSerial);
 
 	// Type dispatch
 
@@ -9611,19 +9633,26 @@ UseItem_Default(CPlayer *player, CItem *entity)
  * Script-callable UseItem path. Fires UseObject (0x33) and UseItem (0x17)
  * events on the entity, then falls back to UseItem_Default for tile flags.
  * Called from Script_useItem (0x0041A30F).
+ *
+ * FIXED: a script may delete a creature that uses the entity in the UseObject
+ * event. The binary takes the serial of the other event from freed memory.
  */
 void
 UseItemDispatch(CItem *player, CItem *entity)
 {
+	uint32_t playerSerial;
+
 	if (entity == NULL)
 		return;
 
+	playerSerial = player->serial;
+
 	// Fire UseObject event (0x33)
-	if (!Entity_ExecuteEvent(&entity->resourceEntity.entity, UseObject, (uintptr_t)player->serial))
+	if (!Entity_ExecuteEvent(&entity->resourceEntity.entity, UseObject, (uintptr_t)playerSerial))
 		return;
 
 	// Fire UseItem event (0x17)
-	if (!Entity_ExecuteEvent(&entity->resourceEntity.entity, UseItem, (uintptr_t)player->serial))
+	if (!Entity_ExecuteEvent(&entity->resourceEntity.entity, UseItem, (uintptr_t)playerSerial))
 		return;
 
 	// Fallback: UseItem_Default (tile flags: door/light)
