@@ -15815,6 +15815,12 @@ Script_scriptTrig(uint32_t serial, int trigType, uint32_t objArgSerial)
  *   CLocation::ChebyshevDistance (0x00420EC0): distance filter < 15
  *   CEntity::ExecuteEvent (0x0042B92F): fire event 0x16 on targets
  *   strcmp (0x004E8910): match ObjVar name for the 'c' conditional case
+ *
+ * FIXED: gives its depth back when a target deletes the thing whose script
+ * calls. The binary keeps it (0x0041BD7C jumps over the decrement), so after 33
+ * such calls no command is carried out until the server starts again. Also leaves
+ * a property alone that the source would copy onto itself. The binary frees its
+ * value and then copies it.
  */
 void
 Script_processTriggerCmds(uint32_t serial, CString *cmdStr)
@@ -15910,6 +15916,7 @@ Script_processTriggerCmds(uint32_t serial, CString *cmdStr)
 				found = CWorld_FindBySerial(g_World, callerSerial);
 				if (found != callerEntity) {
 					ThreadList_FinishCurrent(&g_activeThreadList, 0);
+					g_TrigCmdDepth--;
 					return;
 				}
 			}
@@ -15965,6 +15972,8 @@ Script_processTriggerCmds(uint32_t serial, CString *cmdStr)
 
 				for (i = 0; i < nearbyCount; i++) {
 					CItem *tgt = CWorld_FindBySerial(g_World, nearbySerials[i]);
+					if (tgt == srcEnt && strcmp(srcNode->name, varBuf) == 0)
+						continue;
 					if (tgt != NULL) {
 						CString nameStr;
 						CString_Constructor(&nameStr, varBuf);
