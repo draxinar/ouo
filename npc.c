@@ -1184,7 +1184,9 @@ CResourceMobile_SetBodyAndPlace(CMobile *mob, uint16_t bodyType, uint8_t flag, C
  *
  * FIXED: the binary leaves the two states that follow a walk, ltype and
  * stateInfo2, as it finds them in the new memory, and saves them. Ours are
- * IDLE, the state that HandleStates makes of a number it does not know.
+ * IDLE, the state that HandleStates makes of a number it does not know. It
+ * leaves scanTimer so too, the time until the creature looks around, and what
+ * it is after, resourceType and resourceAITarget.
  */
 void
 CNPC_InitFields(CNPC *npc)
@@ -1212,6 +1214,9 @@ CNPC_InitFields(CNPC *npc)
 	npc->prevAIState = NPC_STATE_IDLE;
 	npc->ltype = NPC_STATE_IDLE;
 	npc->stateInfo2 = NPC_STATE_IDLE;
+	npc->scanTimer = 0;
+	npc->resourceType = 0;
+	npc->resourceAITarget = NPC_RESTGT_NONE;
 	// Overwritten later to 0xC8
 	npc->npcInfo1_0 = 0;
 	npc->actionTarget = 0;
