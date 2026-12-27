@@ -266,6 +266,10 @@ Server_Loop(void)
 	// 0x004681C2: GetDlgItem(hwnd, 2) and, when it resolves, a second
 	// ShowWindow(SW_HIDE)                      - Win32-only. CUSTOM: skipped.
 
+	// CUSTOM: the watch starts with the loop, for a world may take longer
+	// to load than a tick may take.
+	Watchdog_Init();
+
 	while (!g_shutdown) {
 		// 0x004681F2: ClientWindowPoll(&localBuf), which sets the
 		// shutdown flag when the Win32 client window is gone.
@@ -609,9 +613,6 @@ Server_Init(void)
 	// CUSTOM: chat system - seed the default conference.
 	if (feat(FEAT_CHAT))
 		Chat_Init();
-
-	// CUSTOM: watchdog subsystem.
-	Watchdog_Init();
 
 	return 0;
 }
