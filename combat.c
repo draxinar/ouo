@@ -2875,6 +2875,9 @@ ScoreWitness(CMobile *witness, CLocation crimeLoc, CMobile *criminal, CMobile *v
  * shout (prefixing "Guards!" inside guard zones); player witnesses get
  * system messages. Flags the perpetrator criminal and calls guards if
  * any witness detected the act. Returns the accumulated witness score.
+ *
+ * FIXED: the script of the law may delete the criminal in its Creation event.
+ * The binary's callers go on with freed memory.
  */
 int
 ProcessCrimeWitness(CLocation crimeLoc, CMobile *criminal, CMobile *victim, const char *callbackName, int delay, int priority, int crimeType)
@@ -3030,7 +3033,7 @@ no_victim_msg:
 			npcAwareness = 1000;
 		CString_Constructor(&_n, "npcAwareness");
 		ObjVar_SetStr(&criminal->container.item, &_n, 0, (uint32_t)npcAwareness);
-		Entity_AttachScript(&criminal->container.item, "crimeaware", 1);
+		Entity_AttachHeld(&criminal->container.item, "crimeaware");
 	}
 
 	CVector_Destructor(&playerList);

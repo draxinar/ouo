@@ -4269,14 +4269,22 @@ AttachScriptsFromVector(void *output, char *first, char *last, uintptr_t entity)
  * 0x0047AEF0 - AttachScript_Single
  *
  * Attaches one script (by name) to the current entity with fireCreation=1.
+ *
+ * FIXED: that script may delete the entity or the building or ship that it is
+ * a part of. The binary's callers go on with freed memory.
  */
 static void
 AttachScript_Single(uintptr_t *this, CString *element)
 {
+	CItem *item = (CItem *)*this;
+	CMultiComponent *multi = CItem_GetMulti(item);
+	HeldItem held;
 	const char *buf;
 
 	buf = CString_GetBuffer(element);
-	Entity_AttachScript((CItem *)*this, buf, 1);
+	CItem_Hold(&held, multi != NULL ? CWorld_FindBySerial(g_World, multi->serial) : NULL);
+	Entity_AttachHeld(item, buf);
+	CItem_LetGo(&held);
 }
 
 /*

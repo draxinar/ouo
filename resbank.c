@@ -5212,7 +5212,9 @@ ParseAlignment(char *text)
  * like every other qualifier. The binary at 0x004BB837 jumps to
  * 0x004BB89B (isSelfContained check), not to after_placement; 308
  * AT-qualified entities (mostly companion NPCs) were losing their
- * poi_cleanup scripts and staying permanent.
+ * poi_cleanup scripts and staying permanent. The entry's script may also
+ * delete the entity in its Creation event, where the binary goes on with
+ * freed memory.
  */
 int
 CTemplateManager_SpawnVendorStock(CItem *mob, char *dataCursor, int *counter, CLocation loc, void *manager, int *colorPtr, uint32_t limit, int depth)
@@ -5756,7 +5758,7 @@ contained_done:;
 	}
 
 	if (strlen(scriptName) != 0) {
-		Entity_AttachScript(newEntity, scriptName, 1);
+		Entity_AttachHeld(newEntity, scriptName);
 	}
 
 	if (isMagic == 1) {

@@ -1287,6 +1287,24 @@ Entity_AttachScript(CItem *entity, const char *scriptName, int fireCreation)
 }
 
 /*
+ * Custom - Entity_AttachHeld
+ *
+ * Attaches a script and runs its creation event, for a function that goes on
+ * with entity and with others even if that event deletes them (CItem_HoldAll).
+ */
+const char *
+Entity_AttachHeld(CItem *entity, const char *scriptName)
+{
+	HeldItem held;
+	const char *fault;
+
+	CItem_HoldAll(&held, entity);
+	fault = Entity_AttachScript(entity, scriptName, 1);
+	CItem_LetGo(&held);
+	return fault;
+}
+
+/*
  * 0x00425FD2 - ValidateInWorld
  *
  * For body types flagged in g_ValidateInWorldBitmap, attaches a

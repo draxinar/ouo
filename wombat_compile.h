@@ -42,6 +42,7 @@ void ScriptCreation_RecordDeferred(CItem *entity, uint32_t scriptInstance); // 0
 void TriggerEdit_DetachScript(CItem *ent, const char *data); // 0x00425ECE
 void ObjVar_SetStr(CItem *entity, CString *name, int type, uintptr_t value); // 0x00425EDF
 const char *Entity_AttachScript(CItem *entity, const char *scriptName, int fireCreation); // 0x00425F34
+const char *Entity_AttachHeld(CItem *entity, const char *scriptName); // Custom
 int ValidateInWorld(CItem *item); // 0x00425FD2
 CScriptManager *CScriptManager_Init(CScriptManager *this); // 0x00426097
 void CScriptManager_AddScript(CScriptManager *mgr, CScript *script); // 0x004260E3

@@ -2314,7 +2314,10 @@ CMagicItemFactory_Create(CMagicItemList *magicList, int minLevel, int maxLevel, 
  * 0x0043D4CE - CMagicItemFactory::AttachGlobalScripts
  *
  * Attaches every script in factory->globalScripts to entity via
- * Entity_AttachScript. Returns 0 if any script failed to attach.
+ * Entity_AttachHeld. Returns 0 if any script failed to attach.
+ *
+ * FIXED: such a script may delete the entity in its Creation event. The binary
+ * goes on with freed memory.
  */
 int
 CMagicItemFactory_AttachGlobalScripts(CMagicItemFactory *factory, CItem *entity)
@@ -2326,7 +2329,7 @@ CMagicItemFactory_AttachGlobalScripts(CMagicItemFactory *factory, CItem *entity)
 
 	iter = CResList_Begin(globalScripts);
 	while (CResList_IsValid(globalScripts, iter)) {
-		err = Entity_AttachScript(entity, CString_GetBuffer((CString *)CResList_GetData(globalScripts, iter)), 1);
+		err = Entity_AttachHeld(entity, CString_GetBuffer((CString *)CResList_GetData(globalScripts, iter)));
 		if (err != NULL)
 			result = 0;
 		iter = CResList_Next(globalScripts, iter);

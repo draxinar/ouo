@@ -7217,7 +7217,8 @@ TriggerEdit_FindTagDef(CItem *entity, const char *name)
  * FIXED: cuts a tag's name that is too long, leaves the scripts attached whose
  * names have no room in _scripts, and ignores an _objectType that is no number
  * and a _scripts that is no text. The binary writes past both buffers, and takes
- * any value for a type or a text.
+ * any value for a type or a text. It also goes on with freed memory when a
+ * script deletes the entity in its Creation event.
  */
 static void
 TriggerEdit_DeleteEntity(CItem *entity)
@@ -7309,7 +7310,7 @@ TriggerEdit_DeleteEntity(CItem *entity)
 		CVector_Destructor(&tagDefVec);
 
 item_attach_placehld:
-		Entity_AttachScript(entity, "placehld", 1);
+		Entity_AttachHeld(entity, "placehld");
 	} else {
 		// Mobile path: "undelete" - restore state from saved props
 		TagNode *tagDef;
@@ -7337,10 +7338,10 @@ item_attach_placehld:
 			while (1) {
 				if (rawStr[pos] == '+') {
 					rawStr[pos] = '\0';
-					Entity_AttachScript(entity, &rawStr[start], 1);
+					Entity_AttachHeld(entity, &rawStr[start]);
 					start = pos + 1;
 				} else if (rawStr[pos] == '\0') {
-					Entity_AttachScript(entity, &rawStr[start], 1);
+					Entity_AttachHeld(entity, &rawStr[start]);
 					break;
 				}
 				pos++;
@@ -8271,7 +8272,8 @@ epilogue: {
  *  13. ValidateInWorld(newItem); if 0, newItem = NULL.
  *
  * FIXED: ignores a _scripts that is no text, whose value the binary follows as
- * a pointer.
+ * a pointer. A script of step 9 may delete newItem in its Creation event, where
+ * the binary goes on with freed memory.
  */
 void
 Script_createPlaceHolder(uint32_t serial)
@@ -8328,10 +8330,10 @@ Script_createPlaceHolder(uint32_t serial)
 			if (scriptsStr[pos] == '+') {
 				// Null-terminate segment in-place (binary does this)
 				scriptsStr[pos] = '\0';
-				Entity_AttachScript(newItem, &scriptsStr[startPos], 1);
+				Entity_AttachHeld(newItem, &scriptsStr[startPos]);
 				startPos = pos + 1;
 			} else if (scriptsStr[pos] == '\0') {
-				Entity_AttachScript(newItem, &scriptsStr[startPos], 1);
+				Entity_AttachHeld(newItem, &scriptsStr[startPos]);
 				break;
 			}
 			pos++;

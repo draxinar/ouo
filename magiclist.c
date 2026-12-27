@@ -257,6 +257,9 @@ CMagicItemList_EquipOnMobile(CMagicItemList *obj, uint32_t serial, uint8_t layer
  * effect's scripts, records its objvar, concatenates display name
  * and suffix, then stores MagicItemName and EffectObjVars on the
  * entity and applies the factory's global scripts.
+ *
+ * FIXED: a script of an effect may delete the item in its Creation event. The
+ * binary goes on with freed memory.
  */
 void
 CMagicItemList_AddItem(CMagicItemList *obj, CItem *entity)
@@ -320,7 +323,7 @@ CMagicItemList_AddItem(CMagicItemList *obj, CItem *entity)
 		effScripts = &((CItemEffectDef *)effectEntry)->sublist2;
 		innerIter = CResList_Begin(effScripts);
 		while (CResList_IsValid(effScripts, innerIter)) {
-			Entity_AttachScript(entity, CString_GetBuffer((CString *)CResList_GetData(effScripts, innerIter)), 1);
+			Entity_AttachHeld(entity, CString_GetBuffer((CString *)CResList_GetData(effScripts, innerIter)));
 			innerIter = CResList_Next(effScripts, innerIter);
 		}
 
