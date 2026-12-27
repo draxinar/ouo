@@ -5058,7 +5058,8 @@ CItem_EmoteHuedCUString_VT(CItem *self, CItem *target, uint32_t serial, uint16_t
  * swap the farthest entry for the incoming item when it is closer.
  *
  * FIXED: skips an entity that the script of another one has deleted, where
- * the binary speaks to freed memory.
+ * the binary speaks to freed memory. Keeps the text, which may be a member
+ * variable that a script changes meanwhile.
  */
 int
 Convo_NotifyNearbyNPCs(uint32_t speakerSerial, CLocation *loc, const char *text, int range)
@@ -5071,7 +5072,9 @@ Convo_NotifyNearbyNPCs(uint32_t speakerSerial, CLocation *loc, const char *text,
 	int i, j, bestIdx, bestDist, dist;
 	int maxDist = 0;
 	int maxIdx = 0;
+	int result = 1;
 	CItem *tmp;
+	CString heard;
 
 	if (text[0] == '@')
 		return 0;
@@ -5128,13 +5131,14 @@ Convo_NotifyNearbyNPCs(uint32_t speakerSerial, CLocation *loc, const char *text,
 
 	for (i = 0; i < count; i++)
 		serials[i] = scriptItems[i]->serial;
-	for (i = 0; i < count; i++) {
-		if (World_ValidateEntity(scriptItems[i], serials[i]) == NULL)
+	CString_Constructor(&heard, text);
+	for (i = 0; i < count && result; i++) {
+		if (World_ValidateEntity(scriptItems[i], serials[i]) == NULL || CItem_IsGoing(scriptItems[i]))
 			continue;
-		if (!Entity_ExecuteEvent(&scriptItems[i]->resourceEntity.entity, 0, speakerSerial, text))
-			return 0;
+		result = Entity_ExecuteEvent(&scriptItems[i]->resourceEntity.entity, 0, speakerSerial, CString_GetBuffer(&heard)) != NULL;
 	}
-	return 1;
+	CString_Destructor(&heard);
+	return result;
 }
 
 /*
