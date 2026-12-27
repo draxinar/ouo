@@ -4546,7 +4546,8 @@ final_check:
  * MODIFIED: Binary is a stub that iterates the container and returns 0;
  * the food identification logic was never implemented. With
  * FEAT_ECOLOGY enabled we scan mob's container for items producing
- * MEAT or CARNIVOREMEAT and feed the first match to feeder.
+ * MEAT or CARNIVOREMEAT and feed the first match to feeder, unless its
+ * stomach is full.
  */
 static int
 CNPC_FindFoodInPack(CMobile *mob, CMobile *feeder)
@@ -4554,36 +4555,37 @@ CNPC_FindFoodInPack(CMobile *mob, CMobile *feeder)
 	CItem *item;
 	CItem *next;
 	CResourceNode *node;
+	int cap;
+	int want;
+	int bite;
+
+	cap = (int)((CNPC *)feeder)->hungerCapacity;
+	if (cap > 255)
+		cap = 255; // stomach is uint8
+	want = cap - (int)(uint8_t)feeder->stomach;
 
 	item = mob->container.contents;
 	while (item != NULL) {
 		next = item->spatialNext;
 
-		if (feat(FEAT_ECOLOGY)) {
+		if (feat(FEAT_ECOLOGY) && want > 0) {
 			node = NULL;
 			if (g_ResTypeId_Meat != 0)
 				node = CResourceEntity_FindNode(item, (uint16_t)g_ResTypeId_Meat, 3);
 			if (node == NULL && g_ResTypeId_CarnivoreMeat != 0)
 				node = CResourceEntity_FindNode(item, (uint16_t)g_ResTypeId_CarnivoreMeat, 3);
 
-			if (node != NULL) {
+			if (node != NULL && node->value1 > 0) {
+				bite = want;
+				if (bite > node->value1)
+					bite = node->value1;
+				// CUSTOM (FEAT_ECOLOGY): ConsumeFood stays as in
+				// the binary. It stows the item, which is freed
+				// when it goes into an equal pile. The stomach
+				// fills here, and CNPC_TryEatFood calls again
+				// until this returns 0.
 				if (CNPC_ConsumeFood((CNPC *)feeder, item)) {
-					// CUSTOM (FEAT_ECOLOGY): ConsumeFood
-					// (binary-faithful) only stows the meat item;
-					// the documented stomach refill lives here so
-					// ConsumeFood stays exact. This is what makes
-					// CNPC_TryEatFood's while (stomach <
-					// hungerCapacity) top-off loop terminate.
-					// stomach is uint8 (0x31C): compute in int and
-					// clamp to capacity and the byte range.
-					int cap = (int)((CNPC *)feeder)->hungerCapacity;
-					int gain = (int)node->value1;
-					int s = (int)(uint8_t)feeder->stomach + (gain > 0 ? gain : 0);
-					if (s > cap)
-						s = cap;
-					if (s > 255)
-						s = 255;
-					feeder->stomach = (uint8_t)s;
+					feeder->stomach = (uint8_t)((int)(uint8_t)feeder->stomach + bite);
 					return 1;
 				}
 			}
