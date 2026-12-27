@@ -890,12 +890,12 @@ BookContent_open(CItem *player, CItem *item)
 /*
  * 0x004358E4 - RemoveBookTag
  *
- * Cdecl wrapper around CResourceEntity::DetachScript.
+ * Cdecl wrapper around CResourceEntity::RemoveObjVar.
  */
 void
 RemoveBookTag(CItem *item, const char *name)
 {
-	CResourceEntity_DetachScript(item, name);
+	CResourceEntity_RemoveObjVar(item, name);
 }
 
 /*

@@ -6784,7 +6784,7 @@ Script_removeObjVar(uint32_t serial, CString *varname)
 		return;
 	if (ent->resourceEntity.entity.removedFromWorld)
 		return;
-	CResourceEntity_DetachScript(ent, CString_GetData(varname));
+	CResourceEntity_RemoveObjVar(ent, CString_GetData(varname));
 }
 
 /*
@@ -6921,7 +6921,7 @@ Script_teleport(uint32_t serial, CLocation *loc)
 
 	if (VT_IsPlayer(ent)) {
 		if (CResourceEntity_HasTag(ent, "bankOpenLoc", 3))
-			CResourceEntity_DetachScript(ent, "bankOpenLoc");
+			CResourceEntity_RemoveObjVar(ent, "bankOpenLoc");
 	}
 
 	// lockOwner (0x54) set: refuse
@@ -6962,7 +6962,7 @@ Script_teleportNoFall(uint32_t serial, CLocation *loc)
 
 	if (VT_IsPlayer(ent)) {
 		if (CResourceEntity_HasTag(ent, "bankOpenLoc", 3))
-			CResourceEntity_DetachScript(ent, "bankOpenLoc");
+			CResourceEntity_RemoveObjVar(ent, "bankOpenLoc");
 	}
 
 	// lockOwner (0x54) set: refuse
@@ -19522,7 +19522,7 @@ Script_copyControllerInfo(uint32_t controlledSerial, uint32_t controllerSerial)
 		CEntity_SetObjVar(controlled, "controllerGuildType", 0, (uint32_t)guildType);
 
 	// Detach "defensive" script from controlled entity
-	CResourceEntity_DetachScript(controlled, "defensive");
+	CResourceEntity_RemoveObjVar(controlled, "defensive");
 	CString_Destructor(&nameStr);
 }
 
@@ -21097,7 +21097,7 @@ check_IsOrderGuard(CItem *ent)
 	if (CResourceEntity_HasTag(ent, "order", 0)) {
 		if (CEntity_HasTimerEx(ent, 0x13, 0))
 			return 1;
-		CResourceEntity_DetachScript(ent, "order");
+		CResourceEntity_RemoveObjVar(ent, "order");
 	}
 	return 0;
 }
@@ -21117,7 +21117,7 @@ check_IsChaosGuard(CItem *ent)
 	if (CResourceEntity_HasTag(ent, "chaos", 0)) {
 		if (CEntity_HasTimerEx(ent, 0x12, 0))
 			return 1;
-		CResourceEntity_DetachScript(ent, "chaos");
+		CResourceEntity_RemoveObjVar(ent, "chaos");
 	}
 	return 0;
 }

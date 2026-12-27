@@ -3037,7 +3037,7 @@ LoadDynamic0_ParseBlock(int blockIdx, char *data, int dataLen, CItem *recursiveP
 					uint32_t wasSerial;
 					CResourceEntity_GetTagObj(obj, "wasFollowing", &wasSerial);
 					if (CWorld_FindBySerial(g_World, wasSerial) != NULL) {
-						CResourceEntity_DetachScript(obj, "wasFollowing");
+						CResourceEntity_RemoveObjVar(obj, "wasFollowing");
 						Script_followNpc(obj->serial, wasSerial, 0);
 						CNPC_Heartbeat((CNPC *)obj);
 					}

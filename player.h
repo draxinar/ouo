@@ -233,7 +233,7 @@ void CPlayer_ToggleDirectionFlag(CPlayer *this, int direction); // 0x00454B02
 int CPlayer_GetDirectionFlag(CPlayer *this, int direction); // 0x00454B95
 char *CPlayer_SpeakSysMsg_VT(CItem *self, int flag); // 0x00454BE5
 void CPlayer_AddToGMCallQueue(CPlayer *this); // 0x00454D31
-int CPlayer_RemoveFromGMCallQueue(CPlayer *this); // 0x00454DC0
+int CPlayer_UnmakeGameMaster(CPlayer *this); // 0x00454DC0
 int CPlayer_IsGameMaster(CPlayer *this); // 0x00454E03
 int CPlayer_HasGMBody(CPlayer *this); // 0x00454E22
 int CPlayer_CancelTrade(CPlayer *player); // 0x00454E46

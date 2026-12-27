@@ -914,7 +914,7 @@ CounselorDeleteChar(CItem *self, CPlayer *entity)
 	((void (*)(void *, int))VT_FN((CItem *)entity, VT_SET_NOTORIETY))(entity, 0);
 
 	if (CResourceEntity_HasTag((CItem *)entity, "counType", 0))
-		CResourceEntity_DetachScript((CItem *)entity, "counType");
+		CResourceEntity_RemoveObjVar((CItem *)entity, "counType");
 
 	((int (*)(void *))VT_FN((CItem *)entity, VT_RETURN_TO_TRACKED))((CItem *)entity);
 
@@ -5306,7 +5306,7 @@ GM_TargetUnlock(CPlayer *player, uint8_t type, uint32_t serial, uint16_t x, uint
 		CPlayer_SystemMessage(player, "Entity not found");
 		return;
 	}
-	CResourceEntity_DetachScript(target, "isLocked");
+	CResourceEntity_RemoveObjVar(target, "isLocked");
 	char msg[80];
 	snprintf(msg, sizeof(msg), "Unlocked 0x%08X", serial);
 	CPlayer_SystemMessage(player, msg);

@@ -218,7 +218,7 @@ CEntity_ProcessNotorietyTimer(CItem *this, int timerType)
 					*iter = 0;
 			}
 
-			CResourceEntity_DetachScript(this, varName);
+			CResourceEntity_RemoveObjVar(this, varName);
 
 			for (iter = (uintptr_t *)players.begin; iter != (uintptr_t *)players.end; iter++) {
 				if (*iter != 0) {
@@ -229,7 +229,7 @@ CEntity_ProcessNotorietyTimer(CItem *this, int timerType)
 
 			CVector_Destructor(&players);
 		} else {
-			CResourceEntity_DetachScript(this, varName);
+			CResourceEntity_RemoveObjVar(this, varName);
 		}
 	} else if (timerType == 3) {
 		int count = 0;
@@ -238,7 +238,7 @@ CEntity_ProcessNotorietyTimer(CItem *this, int timerType)
 		count--;
 
 		if (count <= 0) {
-			CResourceEntity_DetachScript(this, varName);
+			CResourceEntity_RemoveObjVar(this, varName);
 		} else {
 			ScheduleEvent(0x1c200, serial, 0x11, timerType, 0);
 
@@ -256,7 +256,7 @@ CEntity_ProcessNotorietyTimer(CItem *this, int timerType)
 	} else {
 		CVector vec;
 
-		CResourceEntity_DetachScript(this, varName);
+		CResourceEntity_RemoveObjVar(this, varName);
 
 		CVector_Constructor(&vec, "\x01");
 		GetNearbyPlayers(&vec, ((CLocation * (*)(CItem *)) VT_FN(this, VT_GET_LOCATION))(this), 0x12);

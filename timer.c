@@ -195,12 +195,12 @@ TimerHandler_ControllerTimeout(CItem *entity, int timerType, char *extraData)
 	USED(extraData);
 	if (!CResourceEntity_HasTag(entity, "controllerTimeout", 0))
 		return;
-	CResourceEntity_DetachScript(entity, "controller");
-	CResourceEntity_DetachScript(entity, "controllerName");
-	CResourceEntity_DetachScript(entity, "controllerGuild");
-	CResourceEntity_DetachScript(entity, "controllerGuildType");
-	CResourceEntity_DetachScript(entity, "controllerTimeout");
-	CResourceEntity_DetachScript(entity, "defensive");
+	CResourceEntity_RemoveObjVar(entity, "controller");
+	CResourceEntity_RemoveObjVar(entity, "controllerName");
+	CResourceEntity_RemoveObjVar(entity, "controllerGuild");
+	CResourceEntity_RemoveObjVar(entity, "controllerGuildType");
+	CResourceEntity_RemoveObjVar(entity, "controllerTimeout");
+	CResourceEntity_RemoveObjVar(entity, "defensive");
 }
 
 /*

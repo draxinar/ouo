@@ -87,7 +87,7 @@ uint32_t g_PlayerCreateCount;
 StdPtrList g_loginScriptList;
 
 // 0x006999A0 - GM player list, a CResList in the base of a CEditorObj.
-// Used by AddToGMCallQueue/RemoveFromGMCallQueue to track online GMs.
+// MakeGameMaster and UnmakeGameMaster keep the online GMs in it.
 CEditorObj g_GMPlayerList;
 
 /*
@@ -1117,7 +1117,7 @@ CPlayer_Destructor(CPlayer *this)
 		g_LastCreatedPlayer = NULL;
 
 	if (CPlayer_IsGameMaster(this))
-		CPlayer_RemoveFromGMCallQueue(this);
+		CPlayer_UnmakeGameMaster(this);
 
 	g_PlayerCreateCount--;
 
@@ -2256,7 +2256,7 @@ CPlayer_LogOut(CPlayer *this, int save)
 	CHelpQueue_UpdateLevel(&g_HelpQueue, CMobile_GetSerial(&this->mobile), 100);
 
 	if (CPlayer_IsGameMaster(this)) {
-		CPlayer_RemoveFromGMCallQueue(this);
+		CPlayer_UnmakeGameMaster(this);
 		save = 0;
 	}
 
@@ -3516,13 +3516,13 @@ CPlayer_MakeGameMaster(CPlayer *this)
 }
 
 /*
- * 0x00454DC0 - CPlayer::RemoveFromGMCallQueue
+ * 0x00454DC0 - CPlayer::UnmakeGameMaster
  *
  * Clears the GameMaster flag and drops the player from the GM list.
  * Returns 1 if removed, 0 if the player was not a GM.
  */
 int
-CPlayer_RemoveFromGMCallQueue(CPlayer *this)
+CPlayer_UnmakeGameMaster(CPlayer *this)
 {
 	if (!CPlayer_IsGameMaster(this))
 		return 0;
@@ -4698,15 +4698,15 @@ CPlayer_FameKarmaChange_VT(CPlayer *self, int fame, int karma)
  *
  * After HP regen, checks vtable[0x228] (VT_STAT_CHECK). If true
  * (murder report has expired), deletes "canReportIdList" and
- * "canReportNameList" ObjVar tags via CResourceEntity_DetachScript
+ * "canReportNameList" ObjVar tags via CResourceEntity_RemoveObjVar
  * (0x004CDEAC).
  */
 void
 CPlayer_MurderReportCleanup(CPlayer *this)
 {
 	if (((int (*)(void *))VT_FN((CItem *)this, VT_STAT_CHECK))(this)) {
-		CResourceEntity_DetachScript(&this->mobile.container.item, "canReportIdList");
-		CResourceEntity_DetachScript(&this->mobile.container.item, "canReportNameList");
+		CResourceEntity_RemoveObjVar(&this->mobile.container.item, "canReportIdList");
+		CResourceEntity_RemoveObjVar(&this->mobile.container.item, "canReportNameList");
 	}
 }
 

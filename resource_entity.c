@@ -1134,12 +1134,13 @@ CResourceEntity_RemoveScriptNode(CItem *entity, ScriptAttachNode *node)
 }
 
 /*
- * 0x004CDEAC - CResourceEntity::DetachScript
+ * 0x004CDEAC - CResourceEntity::RemoveObjVar
  *
- * Removes the tag by name and frees the tag-list manager when empty.
+ * Removes the object variable by name and frees the tag-list manager when
+ * empty.
  */
 void
-CResourceEntity_DetachScript(CItem *entity, const char *name)
+CResourceEntity_RemoveObjVar(CItem *entity, const char *name)
 {
 	if (entity->tagList == NULL)
 		return;

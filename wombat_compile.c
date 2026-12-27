@@ -1220,13 +1220,13 @@ ScriptCreation_RecordDeferred(CItem *entity, uint32_t scriptInstance)
 /*
  * 0x00425ECE - TriggerEdit_DetachScript
  *
- * Cdecl wrapper: calls CResourceEntity::DetachScript (0x004CDEAC)
+ * Cdecl wrapper: calls CResourceEntity::RemoveObjVar (0x004CDEAC)
  * which removes named tag from entity->tagList.
  */
 void
 TriggerEdit_DetachScript(CItem *ent, const char *data)
 {
-	CResourceEntity_DetachScript(ent, data);
+	CResourceEntity_RemoveObjVar(ent, data);
 }
 
 /*

@@ -824,7 +824,7 @@ __extension__ typedef struct CItem CItem;
  * Per-entity script attachment functions:
  *   CScriptManager::AttachScript    (0x00425F34)
  *   CResourceEntity::HasScript      (0x004CDF4B)
- *   CResourceEntity::DetachScript   (0x004CDEAC)
+ *   CResourceEntity::RemoveScript   (0x004CDDF7)
  *
  * Binary: each CResourceEntity has a linked list of script instances
  * at field 0x48. Scripts are attached/detached dynamically at runtime

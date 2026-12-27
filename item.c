@@ -2512,7 +2512,7 @@ CItem_GetAfterShopScript(CItem *item, CString *out)
 		return 0;
 	CString_Assign(out, val);
 	if (CString_CompareStr(out, "")) {
-		CResourceEntity_DetachScript(item, "afterShopScript");
+		CResourceEntity_RemoveObjVar(item, "afterShopScript");
 		return 0;
 	}
 	return 1;
@@ -2687,7 +2687,7 @@ CItem_SetSerial(CItem *item, uint32_t newSerial)
 void
 CItem_DetachHomeScript(CItem *item)
 {
-	CResourceEntity_DetachScript(item, "home");
+	CResourceEntity_RemoveObjVar(item, "home");
 }
 
 /*
@@ -4534,7 +4534,7 @@ CItem_MergeInto(CItem *source, CItem *target)
 
 	if (CResourceEntity_HasTag(target, "valueless", 0)) {
 		if (!CResourceEntity_HasTag(source, "valueless", 0)) {
-			CResourceEntity_DetachScript(target, "valueless");
+			CResourceEntity_RemoveObjVar(target, "valueless");
 		}
 	}
 

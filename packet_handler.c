@@ -596,7 +596,7 @@ int
 SetCountVictim(CItem *entity, uint32_t serial)
 {
 	if (CResourceEntity_HasTag(entity, "counVictim", 4))
-		CResourceEntity_DetachScript(entity, "couvVictim");
+		CResourceEntity_RemoveObjVar(entity, "couvVictim");
 	CEntity_SetObjVar(entity, "counVictim", 4, serial);
 	return 1;
 }
@@ -612,7 +612,7 @@ ClearCountVictim(CItem *entity)
 {
 	if (!CResourceEntity_HasTag(entity, "counVictim", 4))
 		return 0;
-	CResourceEntity_DetachScript(entity, "counVictim");
+	CResourceEntity_RemoveObjVar(entity, "counVictim");
 	return 1;
 }
 
@@ -728,7 +728,7 @@ GetUnjailLocation(CItem *victim, CLocation *outLoc)
 	CResourceEntity_RemoveScript(victim, "jailcheck");
 	if (CResourceEntity_HasTag(victim, "UnJailLoc", 3)) {
 		CResourceEntity_GetTagLoc(victim, "UnJailLoc", outLoc);
-		CResourceEntity_DetachScript(victim, "UnJailLoc");
+		CResourceEntity_RemoveObjVar(victim, "UnJailLoc");
 		return 1;
 	}
 	return 0;
@@ -3714,7 +3714,7 @@ HandlePacket_REQ_GETOBJ(CPlayer *this, uint8_t *buf)
 						CLocation_Init(&bankLoc);
 						CResourceEntity_GetTagLoc((CItem *)this, "bankOpenLoc", &bankLoc);
 						if (CLocation_NotEqual(&bankLoc, CEntity_GetLocation(&mob->container.item.resourceEntity.entity))) {
-							CResourceEntity_DetachScript((CItem *)this, "bankOpenLoc");
+							CResourceEntity_RemoveObjVar((CItem *)this, "bankOpenLoc");
 							PacketManager_MakePacket_GETOBJ_FAILED(obuf, 0x00);
 							SendToClient((CItem *)this, obuf, -1);
 							return;
@@ -4210,7 +4210,7 @@ ground_drop_main:
 				CLocation_Init(&bankLoc);
 				CResourceEntity_GetTagLoc((CItem *)this, "bankOpenLoc", &bankLoc);
 				if (CLocation_NotEqual(&bankLoc, CEntity_GetLocation(&((CItem *)this)->resourceEntity.entity))) {
-					CResourceEntity_DetachScript((CItem *)this, "bankOpenLoc");
+					CResourceEntity_RemoveObjVar((CItem *)this, "bankOpenLoc");
 					CPlayer_SystemMessage(this, "Access to bank not allowed "
 					                            "anymore.");
 					DropObj_Bounce((CItem *)this, item, &dropLoc);

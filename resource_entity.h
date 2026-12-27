@@ -108,7 +108,7 @@ CString *CResourceEntity_GetTagString(CItem *self, const char *name); // 0x004CD
 CList *CResourceEntity_GetTagEntity(CItem *entity, const char *name); // 0x004CDDCE
 void CResourceEntity_RemoveScript(CItem *entity, const char *scriptName); // 0x004CDDF7
 void CResourceEntity_RemoveScriptNode(CItem *entity, ScriptAttachNode *node); // 0x004CDE35
-void CResourceEntity_DetachScript(CItem *entity, const char *name); // 0x004CDEAC
+void CResourceEntity_RemoveObjVar(CItem *entity, const char *name); // 0x004CDEAC
 int CResourceEntity_HasScriptClass(CItem *entity, void *scriptClassPtr); // 0x004CDF4B
 int CResourceEntity_GetTemplateIndex(CItem *ent); // 0x004E04A0
 
