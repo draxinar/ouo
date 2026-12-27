@@ -6690,7 +6690,7 @@ CPlayer_AddTestCenterKit(CPlayer *this, CItem *backpack)
 {
 	static const uint16_t reagents[] = { 0x0F7A, 0x0F7B, 0x0F84, 0x0F85, 0x0F86, 0x0F88, 0x0F8C, 0x0F8D };
 	CItem *bank;
-	uint32_t goldSer, bookSer, bagSer;
+	uint32_t packSer = backpack->serial, goldSer, bookSer, bagSer;
 	int g, i;
 
 	// 10000 gold pile into the bank box (FixBank creates it if needed)
@@ -6703,14 +6703,14 @@ CPlayer_AddTestCenterKit(CPlayer *this, CItem *backpack)
 	}
 
 	// Filled spellbook (graphic 0x0EFA, spells 0x1F2D..0x1F6C - 64 spells)
-	bookSer = Script_createGlobalObjectIn(0x0EFA, backpack->serial);
+	bookSer = Script_createGlobalObjectIn(0x0EFA, packSer);
 	if (bookSer != 0) {
 		for (g = 0x1F2D; g <= 0x1F6C; g++)
 			Script_createGlobalObjectIn(g, bookSer);
 	}
 
 	// Reagent bag (100 of each)
-	bagSer = Script_createGlobalObjectIn(0x0E76, backpack->serial);
+	bagSer = Script_createGlobalObjectIn(0x0E76, packSer);
 	if (bagSer != 0) {
 		for (i = 0; i < (int)(sizeof(reagents) / sizeof(reagents[0])); i++) {
 			uint32_t ser = Script_createGlobalObjectIn(reagents[i], bagSer);

@@ -467,6 +467,7 @@ static void
 GM_ApplySet(CItem *target, int type, int skillId, int value, int hasValue, const char *strArg, char *outMsg, int outMsgSize)
 {
 	CMobile *mob = (CMobile *)target;
+	HeldItem held;
 
 	switch (type) {
 	case SET_STR:
@@ -678,7 +679,9 @@ GM_ApplySet(CItem *target, int type, int skillId, int value, int hasValue, const
 			snprintf(outMsg, outMsgSize, "Usage: .set cfame <delta>");
 			return;
 		}
+		CItem_Hold(&held, target);
 		CMobile_ChangeFame(mob, value);
+		CItem_LetGo(&held);
 		snprintf(outMsg, outMsgSize, "Fame changed by %d, now %d", value, mob->fame);
 		return;
 	case SET_CHANGEKARMA:
@@ -686,7 +689,9 @@ GM_ApplySet(CItem *target, int type, int skillId, int value, int hasValue, const
 			snprintf(outMsg, outMsgSize, "Usage: .set ckarma <delta>");
 			return;
 		}
+		CItem_Hold(&held, target);
 		CMobile_ChangeKarma(mob, value);
+		CItem_LetGo(&held);
 		snprintf(outMsg, outMsgSize, "Karma changed by %d, now %d", value, mob->karma);
 		return;
 	case SET_NAC:
@@ -4937,7 +4942,7 @@ GM_TargetFillSpellbook(CPlayer *player, uint8_t type, uint32_t serial, uint16_t 
 	int added = 0;
 	int graphic;
 	for (graphic = 0x1F2D; graphic <= 0x1F6C; graphic++) {
-		uint32_t ser = Script_createGlobalObjectIn(graphic, target->serial);
+		uint32_t ser = Script_createGlobalObjectIn(graphic, serial);
 		if (ser != 0)
 			added++;
 	}
