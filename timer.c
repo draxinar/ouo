@@ -260,6 +260,9 @@ TimerHandler_NPCTick(CItem *entity, int timerType, char *extraData)
  * Corpse/container decay. For a mobile corpse, moves its non-hair
  * contents to the corpse location and deletes hair items, then
  * deletes the corpse itself.
+ *
+ * FIXED: a script of the hair may delete the next thing in the corpse in its
+ * Destroyed event. The binary goes on with freed memory.
  */
 static void
 TimerHandler_DecayContainer(CItem *entity, int timerType, char *extraData)
@@ -267,6 +270,7 @@ TimerHandler_DecayContainer(CItem *entity, int timerType, char *extraData)
 	CItem *child, *next;
 	CLocation savedLoc;
 	CItem *mob;
+	HeldItem held;
 
 	USED(timerType);
 	USED(extraData);
@@ -279,12 +283,14 @@ TimerHandler_DecayContainer(CItem *entity, int timerType, char *extraData)
 	child = ((CContainer *)mob)->contents;
 	while (child != NULL) {
 		next = child->spatialNext;
+		CItem_Hold(&held, next);
 		if (VT_IsHair(child)) {
 			if (child != NULL)
 				((void (*)(void *))VT_FN(child, VT_DELETE))(child);
 		} else {
 			((void (*)(void *, CLocation *))VT_FN(child, VT_MOVE_TO))(child, &savedLoc);
 		}
+		CItem_LetGo(&held);
 		child = next;
 	}
 final_delete:

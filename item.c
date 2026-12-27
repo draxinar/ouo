@@ -1504,16 +1504,23 @@ CItem_DeleteCheck2(CItem *item)
  *
  * Marks the item for deletion and fires the DeleteEntity script event,
  * unless it is already deleted or already flagged.
+ *
+ * FIXED: a script may delete something else in that event, which comes in the
+ * middle of many functions. The binary goes on with that in freed memory.
  */
 void
 CItem_PrepareDelete(CItem *item)
 {
+	HeldItem held;
+
 	if (CItem_IsDeleted(item))
 		return;
 	if (CItem_HasDeleteFlag(item))
 		return;
 	CItem_SetDeleteFlag(item, 1);
+	CItem_HoldAll(&held, item);
 	Entity_ExecuteEvent(&item->resourceEntity.entity, DeleteEntity);
+	CItem_LetGo(&held);
 }
 
 /*
