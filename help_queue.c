@@ -2607,6 +2607,7 @@ GmCommandDispatch(CHelpQueue *q, CPlayer *player, const char *text)
 	// world
 	if (strcmp(cmd, "save") == 0 && CPlayer_IsEditing(player)) {
 		Account_SaveAll();
+		CItem_DeleteLate();
 		if (SaveDynamic0() == 0)
 			CPlayer_SystemMessage(player, "World saved");
 		return;

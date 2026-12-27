@@ -6859,7 +6859,11 @@ CItem_LetOut(CItem *item)
  * Custom - CItem_DeleteLate
  *
  * Deletes what scripts have deleted while it was held, as Script_deleteObject
- * does. Server_Loop calls it between two passes, when nothing is held.
+ * does. Runs between two passes of Server_Loop and before a save, when nothing
+ * is held.
+ *
+ * What scripts delete meanwhile goes in the next round. After the last one it
+ * waits for the next pass: a script can make a new thing each time.
  */
 void
 CItem_DeleteLate(void)
@@ -6868,25 +6872,25 @@ CItem_DeleteLate(void)
 	CVector above;
 	uintptr_t *serial;
 	char type = 0;
-	int i, n;
+	int i, n, round;
 
-	n = (int)CVector_GetCount(&g_lateDeletes);
-	if (n == 0)
-		return;
-	for (i = 0; i < n; i++) {
-		serial = (uintptr_t *)g_lateDeletes.begin + i;
-		item = CWorld_FindBySerial(g_World, (uint32_t)*serial);
-		*serial = 0;
-		if (item == NULL)
-			continue;
-		CVector_Constructor(&above, &type);
-		if (!item->resourceEntity.entity.removedFromWorld && !((int (*)(void *))VT_FN(item, VT_HAS_CONTAINER))(item))
-			CItem_GetContainerItems(item, &above);
-		((void (*)(void *))VT_FN(item, VT_DELETE))(item);
-		CBlockManager_RestoreItems(&g_SpatialGrid, &above);
-		CVector_Destructor(&above);
+	for (round = 0; round < 0x40 && CVector_GetCount(&g_lateDeletes) > 0; round++) {
+		n = (int)CVector_GetCount(&g_lateDeletes);
+		for (i = 0; i < n; i++) {
+			serial = (uintptr_t *)g_lateDeletes.begin + i;
+			item = CWorld_FindBySerial(g_World, (uint32_t)*serial);
+			*serial = 0;
+			if (item == NULL)
+				continue;
+			CVector_Constructor(&above, &type);
+			if (!item->resourceEntity.entity.removedFromWorld && !((int (*)(void *))VT_FN(item, VT_HAS_CONTAINER))(item))
+				CItem_GetContainerItems(item, &above);
+			((void (*)(void *))VT_FN(item, VT_DELETE))(item);
+			CBlockManager_RestoreItems(&g_SpatialGrid, &above);
+			CVector_Destructor(&above);
+		}
+		CVector_Erase(&g_lateDeletes, g_lateDeletes.begin, (uintptr_t *)g_lateDeletes.begin + n);
 	}
-	CVector_Erase(&g_lateDeletes, g_lateDeletes.begin, (uintptr_t *)g_lateDeletes.begin + n);
 }
 
 /*
