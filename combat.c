@@ -1439,8 +1439,9 @@ Combat_CalcArmorAbsorption(CItem *attacker, CItem *defender, CItem **weapon_ptr,
  * halves damage, fires the washit script event and handles HP/stamina
  * drain or death. Returns 0 when target died, 1 otherwise.
  *
- * FIXED: a script may delete the target or the attacker when a fame or a
- * karma changes. The binary goes on with freed memory.
+ * FIXED: a script may delete the target or the attacker when the master of
+ * the attacker hears of the damage, or when a fame or a karma changes. The
+ * binary goes on with freed memory.
  *
  * CUSTOM: a target that CItem_DeleteLate is to delete takes no more damage.
  */
@@ -1545,6 +1546,10 @@ Combat_DamageResolve(CMobile *attacker, CMobile *target, int damage, CItem *weap
 
 	if (damage > 0)
 		((void (*)(CItem *, CMobile *, int))VT_FN((CItem *)target, VT_NOTIFY_DAMAGE))((CItem *)target, attacker, 1);
+	if (CItem_IsGoing((CItem *)target))
+		return 0;
+	if (attacker != NULL && CItem_IsGoing((CItem *)attacker))
+		attacker = NULL;
 
 	if (prevHP - damage < 0) {
 		// TARGET KILLED
@@ -2098,9 +2103,10 @@ Combat_BarkTaunt(CItem *speaker)
  * fires the target's ongetattacked (1) event, and updates the NPC AI
  * and attacker/target lists on both sides.
  *
- * FIXED: what the event's script deletes goes later. The binary's callers go
- * on with freed memory: an NPC at its turn, the round of those near a player who
- * arrives, a pack, a ship that puts its passengers down.
+ * FIXED: what a script deletes in the event, or when the master of attacker
+ * hears of the attack, goes later. The binary's callers go on with freed memory:
+ * an NPC at its turn, the round of those near a player who arrives, a pack, a
+ * ship that puts its passengers down.
  */
 void
 CombatInitiate(CMobile *attacker, CMobile *target, int flag)
@@ -2111,7 +2117,11 @@ CombatInitiate(CMobile *attacker, CMobile *target, int flag)
 	uint32_t targetSerial;
 	CItem *found;
 
+	CItem_Hold(&heldAttacker, (CItem *)attacker);
 	((void (*)(void *, CMobile *, int))VT_FN((CItem *)target, VT_NOTIFY_DAMAGE))(target, attacker, 0);
+	CItem_LetGo(&heldAttacker);
+	if (CItem_IsGoing((CItem *)attacker) || CItem_IsGoing((CItem *)target))
+		return;
 
 	if (VT_IsDead((CItem *)attacker))
 		return;

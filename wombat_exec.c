@@ -21192,10 +21192,14 @@ DispatchMultiBySerial(uint32_t callerSerial, uint8_t *buf, int totalSize)
  *   [0x08] char[nameLen] msgName (NUL-terminated)
  *   [0x08+nameLen] uint32_t listCount
  *   [0x0C+nameLen] char[] serialized list data (NUL-terminated)
+ *
+ * FIXED: what the event's script deletes goes later. In the binary a fight goes
+ * on with freed memory when the master of a creature deletes one of the two.
  */
 void
 SendMultiMessage(uint32_t serial, uint32_t callerSerial, CString *msgName, intptr_t listArgs)
 {
+	HeldItem held;
 	CDataBuffer buf;
 	int nameLen;
 	int listCount;
@@ -21226,7 +21230,9 @@ SendMultiMessage(uint32_t serial, uint32_t callerSerial, CString *msgName, intpt
 	memcpy(flatBuf + 8 + nameLen, &listCount, 4);
 	memcpy(flatBuf + nameLen + 0xc, buf.data, dataLen);
 
+	CItem_HoldAll(&held, NULL);
 	DispatchMultiBySerial(callerSerial, flatBuf, totalSize);
+	CItem_LetGo(&held);
 
 	OperatorDelete(flatBuf);
 	CDataBuffer_Destructor(&buf);
