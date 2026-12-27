@@ -205,6 +205,9 @@ CTradeSession_CreateSession(CTradeSession *this, CPlayer *player1, CPlayer *play
  * Cancels a trade: returns each container's contents to its owner
  * (equip or drop at feet, gold always to pack), unlinks the session,
  * sends TRADE_CLOSE to both players, and deletes both containers.
+ *
+ * FIXED: leaves a container alone that is being deleted, since its destructor
+ * cancels the trade. The binary deletes it twice.
  */
 void
 CTradeSession_ReturnItems(CTradeSession *session)
@@ -255,12 +258,12 @@ CTradeSession_ReturnItems(CTradeSession *session)
 	SendToClient((CItem *)session->player2, obuf, -1);
 
 	((CContainer *)session->container1)->lockOwner = 0;
-	if (session->container1 != NULL)
+	if (session->container1 != NULL && !CItem_HasDeleteFlag(session->container1))
 		((void (*)(CItem *))VT_FN(session->container1, VT_DELETE))(session->container1);
 	session->container1 = NULL;
 
 	((CContainer *)session->container2)->lockOwner = 0;
-	if (session->container2 != NULL)
+	if (session->container2 != NULL && !CItem_HasDeleteFlag(session->container2))
 		((void (*)(CItem *))VT_FN(session->container2, VT_DELETE))(session->container2);
 	session->container2 = NULL;
 }

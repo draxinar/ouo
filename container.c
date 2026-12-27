@@ -235,14 +235,16 @@ CContainer_PreDeleteCleanup(CItem *item)
  * Cancels any active trade first; then, for a container still indexed in
  * the world hash, hides it, clears scripts/tags, and decrements the
  * global count before chaining to CItem's dtor.
+ *
+ * FIXED: goes on after a trade, as CTradeSession_ReturnItems leaves the container
+ * alone. The binary has that delete it, and then goes on with freed memory.
  */
 void
 CContainer_Destructor(CItem *item)
 {
 	item->resourceEntity.entity.vtable = &g_vtable_CContainer;
 
-	if (CItem_CancelTrade(item))
-		goto chain;
+	CItem_CancelTrade(item);
 
 	if (CWorld_FindBySerial(g_World, item->serial) != item)
 		goto chain;
