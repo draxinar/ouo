@@ -59,48 +59,58 @@ static void GameCentMon_BuildEntityList(GCMEntityListBuilder *builder, char *res
  * 0x004B37D1 - GameCentMon_TickAllNPCs
  *
  * Deletes every non-player entity in the NPC hash.
+ *
+ * FIXED: goes on behind an NPC that goes together with the one that carries it,
+ * as CNPCHash_HeartbeatTick does. The binary goes on with the freed one.
  */
 void
 GameCentMon_TickAllNPCs(void)
 {
 	int i;
-	CNPC *npc, *next;
+	CNPC *npc;
 
 	for (i = 0; i <= 0x3F; i++) {
 		npc = g_NPCHash[i];
 		while (npc != NULL) {
-			next = npc->npcHashNext;
-			if (!VT_IsPlayer((CItem *)npc)) {
-				if (npc != NULL) {
-					((void (*)(void *))VT_FN((CItem *)npc, VT_DELETE))((CItem *)npc);
-				}
-			}
-			npc = next;
+			g_NPCHashIterNext = npc->npcHashNext;
+			if (!VT_IsPlayer((CItem *)npc))
+				((void (*)(void *))VT_FN((CItem *)npc, VT_DELETE))((CItem *)npc);
+			npc = g_NPCHashIterNext;
 		}
 	}
+	g_NPCHashIterNext = NULL;
 }
+
 /*
  * 0x004B3AC9 - GameCentMon_DeleteTemplateChain
  *
  * Deletes every entity in the given template chain. Returns for
  * out-of-range ids (>= 0x1000).
+ *
+ * FIXED: deletes those that are in the chain when it begins. The binary takes
+ * the first one until there is none, which is for ever when a script makes a
+ * new one for each that goes.
  */
 void
 GameCentMon_DeleteTemplateChain(int templateId)
 {
 	CItem *entity;
+	CVector serials;
+	uintptr_t *serial;
+	char type = 0;
 
 	if (templateId >= 0x1000)
 		return;
 
-	for (;;) {
-		if (g_TemplateChain[templateId] == NULL)
-			return;
-		if (g_TemplateChain[templateId] != NULL) {
-			entity = g_TemplateChain[templateId];
+	CVector_Constructor(&serials, &type);
+	for (entity = g_TemplateChain[templateId]; entity != NULL; entity = entity->templateChainNext)
+		CVector_PushBack(&serials, entity->serial);
+	for (serial = (uintptr_t *)serials.begin; serial != (uintptr_t *)serials.end; serial++) {
+		entity = CWorld_FindBySerial(g_World, (uint32_t)*serial);
+		if (entity != NULL)
 			((void (*)(void *))VT_FN(entity, VT_DELETE))(entity);
-		}
 	}
+	CVector_Destructor(&serials);
 }
 
 /*
@@ -756,18 +766,30 @@ GameCentMon_BuildEntityList(GCMEntityListBuilder *builder, char *responseBuf, ui
  *
  * Resets decay counters on every item-type entity in the world hash
  * (vtable classifications 2, 4, 8, 0x1000) and runs one DecayTick.
+ *
+ * FIXED: takes down the serials of a bucket first, as CWorld_ScanAndDecay does.
+ * The binary goes on with freed memory when a script of the Decay event deletes
+ * the next entity in the bucket.
  */
 static void
 GameCentMon_ResetDecay(void)
 {
 	int i;
-	CItem *entity, *next;
+	CItem *entity;
+	CVector serials;
+	uintptr_t *serial;
+	char type = 0;
 	int classification;
 
+	CVector_Constructor(&serials, &type);
 	for (i = 0; i < 0x10000; i++) {
-		entity = g_World->hashTable[i];
-		while (entity != NULL) {
-			next = entity->hashNext;
+		CVector_Erase(&serials, serials.begin, serials.end);
+		for (entity = g_World->hashTable[i]; entity != NULL; entity = entity->hashNext)
+			CVector_PushBack(&serials, entity->serial);
+		for (serial = (uintptr_t *)serials.begin; serial != (uintptr_t *)serials.end; serial++) {
+			entity = CWorld_FindBySerial(g_World, (uint32_t)*serial);
+			if (entity == NULL)
+				continue;
 			classification = CItem_ClassifyEntityByVtable(entity);
 			if (classification == 8) {
 				CItem_SetDecayCount(entity, CItem_GetGlobalDecayMax(entity));
@@ -781,9 +803,9 @@ GameCentMon_ResetDecay(void)
 				CItem_SetDecayCount(entity, CItem_GetGlobalDecayMax(entity));
 				((void (*)(void *))VT_FN(entity, VT_DECAY_TICK))(entity);
 			}
-			entity = next;
 		}
 	}
+	CVector_Destructor(&serials);
 }
 
 /*

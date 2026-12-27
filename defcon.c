@@ -210,18 +210,19 @@ CDefcon_FindNextNPC(CNPC *npc, int startBucket, int *curBucket)
  *
  * Deletes up to killCount NPCs whose @armageddon trigger fires,
  * starting from a random hash bucket.
+ *
+ * FIXED: goes on behind an NPC that goes together with the one that carries it,
+ * as GameCentMon_TickAllNPCs does.
  */
 static int
 CDefcon_KillNPCs(int killCount)
 {
 	int killed;
 	CNPC *npc;
-	CNPC *savedNext;
 	int startBucket;
 	int curBucket;
 
 	killed = 0;
-	savedNext = NULL;
 	startBucket = GetRandomRange(0, 63);
 	curBucket = startBucket;
 	npc = g_NPCHash[startBucket];
@@ -230,12 +231,13 @@ CDefcon_KillNPCs(int killCount)
 		npc = CDefcon_FindNextNPC(npc, startBucket, &curBucket);
 		if (npc == NULL)
 			break;
-		savedNext = npc->npcHashNext;
+		g_NPCHashIterNext = npc->npcHashNext;
 		if (npc != NULL)
 			((void (*)(void *))VT_FN((CItem *)npc, VT_DELETE))(npc);
 		killed++;
-		npc = savedNext;
+		npc = g_NPCHashIterNext;
 	}
+	g_NPCHashIterNext = NULL;
 
 	return killed;
 }
