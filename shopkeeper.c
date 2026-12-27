@@ -1284,7 +1284,8 @@ CShopkeeper_mobileWillBuy(CMobile *vendor, CItem *item)
  * the player's container, plays coin sound, computes sold-items fee.
  *
  * FIXED: a vendor without equipment[27] buys nothing. The binary puts the item
- * into it all the same.
+ * into it all the same. The gold is left alone once it has gone into a pile of
+ * the player. The binary goes on with its freed memory.
  */
 void
 CShopkeeper_SellItemFromPlayer(CNPC *npc, CItem *player, CItem *item)
@@ -1294,6 +1295,7 @@ CShopkeeper_SellItemFromPlayer(CNPC *npc, CItem *player, CItem *item)
 	int templateFound;
 	uint16_t price;
 	CItem *goldItem;
+	uint32_t goldSerial;
 	CItem *foundContainer;
 	int slot;
 	char buf[512];
@@ -1358,6 +1360,7 @@ CShopkeeper_SellItemFromPlayer(CNPC *npc, CItem *player, CItem *item)
 		foundContainer = ((CMobile *)player)->equipment[slot];
 	}
 
+	goldSerial = goldItem->serial;
 	if (foundContainer != NULL) {
 		loc.x = (uint16_t)0xFFFF;
 		loc.y = (uint16_t)0xFFFF;
@@ -1366,8 +1369,10 @@ CShopkeeper_SellItemFromPlayer(CNPC *npc, CItem *player, CItem *item)
 		((void (*)(void *, CLocation *))VT_FN(goldItem, VT_DROP_AT_FEET))(goldItem, &((CItem *)player)->resourceEntity.entity.location);
 	}
 
-	if (!ValidateInWorld(goldItem))
-		goldItem = NULL;
+	if (CWorld_FindBySerial(g_World, goldSerial) == goldItem) {
+		if (!ValidateInWorld(goldItem))
+			goldItem = NULL;
+	}
 
 	if ((int)(price & 0xFFFF) <= 1)
 		SendSoundToEntity(player, 0x35, 0);

@@ -11541,7 +11541,8 @@ Script_getBackpack(uint32_t serial)
  * stack's serial, or 0 when the move fails.
  *
  * FIXED: returns 0 for an itemType outside the tiledata. The binary reads
- * the flags of any number.
+ * the flags of any number, and the serial of a stack that has gone into
+ * another one from its freed memory.
  */
 uint32_t
 Script_transferGenericToContainer(uint32_t containerSerial, uint32_t mobileSerial, uint32_t itemType, uint32_t count)
@@ -11549,6 +11550,7 @@ Script_transferGenericToContainer(uint32_t containerSerial, uint32_t mobileSeria
 	CItem *container;
 	CItem *mob;
 	CItem *result;
+	uint32_t resultSerial;
 	uint32_t flags;
 
 	if (count == 0)
@@ -11576,13 +11578,14 @@ Script_transferGenericToContainer(uint32_t containerSerial, uint32_t mobileSeria
 	if (result == NULL)
 		return 0;
 
+	resultSerial = result->serial;
 	{
 		CLocation tmpLoc;
 		CLocation_Constructor3D(&tmpLoc, -1, -1, 0);
 		((void (*)(void *, CItem *, CLocation *))VT_FN(result, VT_ADD_TO_CONTAINER))(result, container, &tmpLoc);
 	}
 
-	return result->serial;
+	return resultSerial;
 }
 
 /*

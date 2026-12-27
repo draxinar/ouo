@@ -3213,7 +3213,8 @@ Steal_CheckAndResolve(CItem *item, CPlayer *player, CItem *owner)
  * MODIFIED: uses GetNearbyPlayers-based spatial queries instead of the
  * CItemMap spatial grid.
  * FIXED: a script may take the item out of what holds it and delete that, in
- * the WasGotten event. The binary goes on with freed memory.
+ * the WasGotten event. The binary goes on with freed memory, and with that of a
+ * part of a pile that has gone back into the pile.
  */
 void
 HandlePacket_REQ_GETOBJ(CPlayer *this, uint8_t *buf)
@@ -3491,6 +3492,7 @@ HandlePacket_REQ_GETOBJ(CPlayer *this, uint8_t *buf)
 
 		if (savedOrigItem != NULL) {
 			CItem_MergeIntoWrapper(item, savedOrigItem);
+			didSplit = 0;
 		} else {
 			if (!((int (*)(void *))VT_FN(item, VT_RETURN_TO_TRACKED))(item)) {
 				CLocation *loc = ((CLocation * (*)(void *)) VT_FN(&mob->container.item, VT_GET_LOCATION))(mob);
