@@ -52,8 +52,17 @@ static int CItem_GetSortKey(CItem *item); // 0x00490C6D
 static int Hint_WakeCarriedMagic(CItem *item); // Custom (FEAT_HINT_RUMORS)
 static int deleteLater(CItem *thing);          // Custom
 
-// Custom - the innermost one
+/* A thing whose Unequip event is at work. */
+typedef struct TakeOff TakeOff;
+struct TakeOff {
+	CItem *item;
+	int done; // by the script itself
+	TakeOff *outer;
+};
+
+// Custom - the innermost of each
 static HeldItem *g_heldItems;
+static TakeOff *g_takeOffs;
 
 // Custom - the serials of what CItem_DeleteLate is to delete
 static CVector g_lateDeletes;
@@ -3085,8 +3094,9 @@ CItem_AddWeightToParent(CItem *item, CItem *parent)
  * DESTROY_OBJECT broadcast (secured-ancestor or spatial) and the final
  * unlink from equipment/container/spatial grid.
  *
- * FIXED: a script may delete the item or its wearer in the Unequip event.
- * The binary goes on with freed memory.
+ * FIXED: a script may delete or move the item in its Unequip event. The
+ * binary goes on with freed memory after the first. For the second it runs
+ * the event again, up to 64 deep, and then follows a NULL parent.
  */
 void
 CItem_HideVT(CItem *item)
@@ -3115,8 +3125,10 @@ CItem_HideVT(CItem *item)
 
 	if (!CItem_IsDeleted(item)) {
 		if (savedParent != NULL) {
-			if (CItem_CanFireEquipEvent(equipSlot) == 1)
-				CItem_RunWornEvent(item, savedParent, Unequip);
+			if (CItem_CanFireEquipEvent(equipSlot) == 1) {
+				if (CItem_TakeOff(item, savedParent))
+					return;
+			}
 		}
 	}
 
@@ -6834,4 +6846,37 @@ CItem_RunWornEvent(CItem *item, CItem *mob, int event)
 	Entity_ExecuteEvent(&item->resourceEntity.entity, event, mob->serial);
 	CItem_LetGo(&heldMob);
 	CItem_LetGo(&heldItem);
+}
+
+/*
+ * Custom - CItem_TakeOff
+ *
+ * Runs the Unequip event of item for a function that takes it off mob, whose
+ * weight it has lowered already. Returns 1 if the script has moved the item
+ * itself. It is off mob and out of the world then.
+ *
+ * Such a script comes here again, through the function that moves the item.
+ * The event is at work then and does not run a second time.
+ */
+int
+CItem_TakeOff(CItem *item, CItem *mob)
+{
+	TakeOff *t;
+	TakeOff off = { item, 0, g_takeOffs };
+
+	for (t = g_takeOffs; t != NULL; t = t->outer) {
+		if (t->item == item) {
+			if (!t->done)
+				CItem_AddWeightToParent(item, mob);
+			t->done = 1;
+			return 0;
+		}
+	}
+
+	g_takeOffs = &off;
+	CItem_RunWornEvent(item, mob, Unequip);
+	if (off.done && !item->resourceEntity.entity.removedFromWorld)
+		((void (*)(void *))VT_FN(item, VT_HIDE))(item);
+	g_takeOffs = off.outer;
+	return off.done;
 }

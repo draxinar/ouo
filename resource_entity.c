@@ -714,8 +714,8 @@ CResourceEntity_CopyNodeScaled(CItem *entity, CResourceNode *src, int zeroFlag, 
  * dispatch, decay-timer removal for valueless items, and clearing the
  * parent mobile's equipment slot when the item was equipped.
  *
- * FIXED: a script may delete the item or its wearer in the Unequip event, as
- * in CItem_HideVT.
+ * FIXED: a script may delete or move the item in its Unequip event, as in
+ * CItem_HideVT.
  */
 void
 CResourceEntity_DetachFromSpatial(CItem *item)
@@ -730,8 +730,10 @@ CResourceEntity_DetachFromSpatial(CItem *item)
 	parent = item->parent;
 
 	if (!CItem_IsDeleted(item) && parent != NULL) {
-		if (CItem_CanFireEquipEvent(eqSlot) == 1)
-			CItem_RunWornEvent(item, parent, Unequip);
+		if (CItem_CanFireEquipEvent(eqSlot) == 1) {
+			if (CItem_TakeOff(item, parent))
+				return;
+		}
 	}
 
 	if (CItem_IsValueless(item)) {
