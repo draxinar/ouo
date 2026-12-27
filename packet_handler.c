@@ -4186,7 +4186,8 @@ HandlePacket_ATTACK(CPlayer *this, uint8_t *buf)
  * the skill (0x24), the spell (0x56) or the combat bytes (0x5C). There is no
  * such skill or spell here, and the bytes stay. Subtype 0x57 toggles one of
  * 256 flags where only 24 have their place, and the others lie in the next
- * fields, the account number among them. Those are refused.
+ * fields, the account number among them. Those are refused. OpenDoor (0x58) goes
+ * on from a door whose script may have deleted it. Ours takes the serials down.
  */
 void
 HandlePacket_GODCOMMAND(CPlayer *this, uint8_t *buf)
@@ -4382,6 +4383,9 @@ castspell_done:
 		int dir;
 		int blockIdx;
 		CItem *cur;
+		CVector serials;
+		uintptr_t *serial;
+		char type = 0;
 
 		CLocation_Init(&targetLoc);
 		dir = ((int (*)(void *))VT_FN(&this->mobile.container.item, VT_GET_DIRECTION))(&this->mobile.container.item) & 7;
@@ -4396,8 +4400,13 @@ castspell_done:
 		if (blockIdx < 0)
 			break;
 
-		cur = g_SpatialGrid.cells[blockIdx].itemHead;
-		while (cur != NULL) {
+		CVector_Constructor(&serials, &type);
+		for (cur = g_SpatialGrid.cells[blockIdx].itemHead; cur != NULL; cur = cur->spatialNext)
+			CVector_PushBack(&serials, cur->serial);
+		for (serial = (uintptr_t *)serials.begin; serial != (uintptr_t *)serials.end; serial++) {
+			cur = CWorld_FindBySerial(g_World, (uint32_t)*serial);
+			if (cur == NULL || cur->parent != NULL || CItem_IsGoing(cur))
+				continue;
 			if (((int (*)(void *))VT_FN(cur, VT_GET_FLAGS))(cur) & 0x20000000) {
 				if ((int16_t)CEntity_GetLocation((CEntity *)cur)->x == (int16_t)targetLoc.x &&
 				        (int16_t)CEntity_GetLocation((CEntity *)cur)->y == (int16_t)targetLoc.y &&
@@ -4407,8 +4416,8 @@ castspell_done:
 					DispatchDoubleClick(this, cur, 0);
 				}
 			}
-			cur = cur->spatialNext;
 		}
+		CVector_Destructor(&serials);
 		break;
 	}
 	case 0x59:
