@@ -1260,6 +1260,10 @@ CExecThread_StoreResultFirst(CExecThread *thread, void *data, int size)
  * Walks the argument chain (from stream->extra) to the index-th node,
  * determines the base address from the node type (2-3 = local scope
  * frame, 4-5 = script scope), then memcpys data to base + varDef offset.
+ *
+ * FIXED: stores nothing when the function has brought about the end of the
+ * script, whose thing is deleted (stream is NULL) or which is detached
+ * (memberScope is 0xABCD). The binary follows either.
  */
 static void
 CExecThread_StoreResult(CExecThread *thread, int index, void *data, int size)
@@ -1268,6 +1272,9 @@ CExecThread_StoreResult(CExecThread *thread, int index, void *data, int size)
 	int varType;
 	char *base;
 	CNamedScopeEntry *varDef;
+
+	if (thread->stream == NULL || (uintptr_t)((ScriptAttachNode *)thread->scriptRef)->memberScope == 0xABCD)
+		return;
 
 	node = (ResultNode *)(uintptr_t)((ResultNode *)thread->stream)->extra;
 	while (index != 0) {
