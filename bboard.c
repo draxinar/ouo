@@ -339,11 +339,15 @@ CBulletinBoard_Constructor(CBulletinBoard *bb)
  * Destructor. Removes every post unless the server is shutting down,
  * unlinks from g_BBoardHead, decrements g_BBoardCount, and chains to
  * CContainer_Destructor.
+ *
+ * FIXED: a script can make posts that answer each other in a circle. The
+ * binary keeps each of them for the others, and never comes to an end.
  */
 void
 CBulletinBoard_Destructor(CBulletinBoard *bb)
 {
 	CItem *item, *next;
+	int isCircle;
 
 	bb->container.item.resourceEntity.entity.vtable = &g_vtable_CBoard;
 
@@ -354,11 +358,15 @@ CBulletinBoard_Destructor(CBulletinBoard *bb)
 		if (bb->container.contents == NULL)
 			goto unlink;
 		item = bb->container.contents;
+		isCircle = 1;
 		while (item != NULL) {
 			next = item->spatialNext;
+			isCircle &= CBulletinBoard_FindByMsgId(bb, item->serial);
 			CBulletinBoard_RemovePost(bb, item, NULL);
 			item = next;
 		}
+		if (isCircle)
+			((void (*)(void *))VT_FN(bb->container.contents, VT_DELETE))(bb->container.contents);
 	}
 
 unlink:
