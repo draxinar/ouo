@@ -6695,7 +6695,8 @@ Noop_4D7D1A(CPlayer *player)
  * 8-direction variant of CNPC_SetupPath for GM .walk command.
  * Same BFS algorithm but tries all 8 directions (including diagonals)
  * instead of just 4 cardinals, and supports longer paths (up to 30
- * tiles instead of 10).
+ * tiles instead of 10). The creature stops beside loc, a tile nearer than
+ * on a path of CNPC_SetupPath.
  */
 void
 CNPC_SetupPath8Dir(CNPC *npc, CLocation *loc, int maxSteps)
@@ -6776,15 +6777,16 @@ CNPC_SetupPath8Dir(CNPC *npc, CLocation *loc, int maxSteps)
 	return;
 
 found_path_8dir:
-	pathSize = parentCost + 2;
+	pathSize = parentCost + 3;
 	pathArray = (PathNode *)malloc(pathSize * sizeof(PathNode));
 
 	npc->pathArray = (uintptr_t)pathArray;
-	npc->pathStepsRemaining = parentCost;
+	npc->pathStepsRemaining = parentCost + 1;
 
-	k = 0;
-	pathArray[k] = resultNode;
-	k++;
+	// The last step is there twice: Path_AdvanceStep frees the path before
+	// the one with the index 0.
+	for (k = 0; k < 2; k++)
+		pathArray[k] = resultNode;
 
 	while (parentCost >= 0) {
 		pathArray[k].x = nodes[i].x;
