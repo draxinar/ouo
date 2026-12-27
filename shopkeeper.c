@@ -403,8 +403,9 @@ Vendor_SplitItem(CItem *srcItem, int amount)
  * equipment[27], so that the price can overflow. The quantity goes up to
  * what is there, as for equipment[26]. The script of a thing may delete
  * another one of the list in its CanBuy event, and that of a new thing may
- * delete the new thing, the thing it is made from, the vendor's box or the
- * player's pack. The binary goes on with a NULL, or with freed memory.
+ * delete the new thing, the thing it is made from, the vendor's box, the
+ * player's pack or the gold in it. The binary goes on with a NULL, or with
+ * freed memory.
  */
 void
 CMobile_ProcessBuyList(CMobile *this, CPlayer *player, int numItems, BuyEntry *entries)
@@ -713,12 +714,12 @@ CMobile_ProcessBuyList(CMobile *this, CPlayer *player, int numItems, BuyEntry *e
 		goldItem = CMobile_FindItemInEquipment((CMobile *)player, 0xEED, totalPrice);
 	}
 
-	putResult = -1;
+	putResult = 0;
 	resRatio = 0;
-	if (goldItem != NULL)
-		CItem_GetMinResourceRatio(goldItem);
-	resRatio = CItem_GetMinResourceRatio(goldItem);
-	putResult = CMobile_PutMoneyInBank(this, goldItem, totalPrice);
+	if (goldItem != NULL) {
+		resRatio = CItem_GetMinResourceRatio(goldItem);
+		putResult = CMobile_PutMoneyInBank(this, goldItem, totalPrice);
+	}
 
 	// CMobile_PutMoneyInBank returns -1 on success; anything else is error.
 	if (putResult != -1) {
