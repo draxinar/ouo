@@ -8129,8 +8129,12 @@ Script_isOnline(uint32_t serial)
 /*
  * 0x004132C7 - removePlayerFromGame
  *
- * Disconnects an offline player slot. Returns 1 when the disconnect
- * happened, 0 if the player is online or not a player.
+ * Disconnects an offline player slot. Returns 1 for that, 0 if the player is
+ * online or not a player.
+ *
+ * FIXED: the binary does it at once, in the middle of the function that runs
+ * the script. See CPlayer_LogOutLater. Somebody whom logOut is about to log out
+ * is offline by then in the binary.
  */
 int
 Script_removePlayerFromGame(uint32_t serial)
@@ -8144,9 +8148,9 @@ Script_removePlayerFromGame(uint32_t serial)
 	if (!VT_IsPlayer(ent))
 		return 0;
 	player = (CPlayer *)ent;
-	if (player->pflags & PlayerIsOnline)
+	if (player->pflags & PlayerIsOnline && !CPlayer_IsLoggingOut(player))
 		return 0;
-	CPlayer_Disconnect(player);
+	CPlayer_LogOutLater(player, -1);
 	return 1;
 }
 
@@ -12867,6 +12871,9 @@ Script_getSurfaceHeight(uint32_t serial)
  * 0x00417E20 - logOut
  *
  * FindPlayerValidated, then CPlayer_LogOut(player, 1).
+ *
+ * FIXED: the binary does it at once, in the middle of the function that runs
+ * the script. See CPlayer_LogOutLater.
  */
 void
 Script_logOut(uint32_t serial)
@@ -12876,13 +12883,16 @@ Script_logOut(uint32_t serial)
 	ent = FindPlayerValidated(serial, "logOut");
 	if (ent == NULL)
 		return;
-	CPlayer_LogOut((CPlayer *)ent, 1);
+	CPlayer_LogOutLater((CPlayer *)ent, 1);
 }
 
 /*
  * 0x00417E4E - safeLogOut
  *
  * FindPlayerValidated, then CPlayer_LogOut(player, 0).
+ *
+ * FIXED: the binary does it at once, in the middle of the function that runs
+ * the script. See CPlayer_LogOutLater.
  */
 void
 Script_safeLogOut(uint32_t serial)
@@ -12892,7 +12902,7 @@ Script_safeLogOut(uint32_t serial)
 	ent = FindPlayerValidated(serial, "safeLogOut");
 	if (ent == NULL)
 		return;
-	CPlayer_LogOut((CPlayer *)ent, 0);
+	CPlayer_LogOutLater((CPlayer *)ent, 0);
 }
 
 /*

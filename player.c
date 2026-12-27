@@ -107,6 +107,10 @@ static uint8_t g_murderPenaltyInitFlag;         // 0x006459B0
 // 0x006459B8 - 256-byte buffer for CPlayer_SpeakSysMsg_VT title+name string
 char g_PlayerSpeakBuf[256];
 
+// Custom - whom CPlayer_LogOutLate is to log out: a serial and a save argument
+// for each.
+static CVector g_lateLogOuts;
+
 // 0x00617270 - newbie script classes checked during death drop (1 entry: "starteq")
 static char *g_DeathDropScripts[1] = { "starteq" };
 
@@ -3929,6 +3933,10 @@ CollectContainerScripts(CItem *container, CVector *vec)
  * entity and keeps dispatching packets into it. Close and detach the
  * socket here. The SocketDestroyed guard in the helper keeps the
  * socket-initiated path (Delete -> LogOut -> Disconnect) unaffected.
+ *
+ * CUSTOM: what scripts have deleted goes before the player does, so it stays
+ * out of the archive (CItem_DeleteLate). The trades end before that, since they
+ * run scripts as well.
  */
 void
 CPlayer_Disconnect(CPlayer *this)
@@ -3966,12 +3974,106 @@ CPlayer_Disconnect(CPlayer *this)
 	PacketManager_MakePacket_DESTROY_OBJECT(obuf, this->mobile.container.item.serial);
 	SendPacketInRange(obuf, &this->mobile.container.item.resourceEntity.entity.location, 0x12);
 
+	((void (*)(void *))VT_FN(&this->mobile.container.item, VT_CANCEL_TRADE))(&this->mobile.container.item);
+	CItem_DeleteLate();
 	BroadcastDestroyAndRemove(&this->mobile.container.item);
 
 	// Close and detach the connection for a server-initiated logout.
 	CUserSock_CloseAndDetachPlayer(this->usersock, this);
 
 	CVector_Destructor(&scriptVec);
+}
+
+/*
+ * Custom - lateLogOut
+ *
+ * Returns what CPlayer_LogOutLate has noted for the player: their serial and a
+ * save argument. NULL if it has nothing to do with them.
+ */
+static uintptr_t *
+lateLogOut(CPlayer *this)
+{
+	uintptr_t *p;
+
+	for (p = (uintptr_t *)g_lateLogOuts.begin; p != (uintptr_t *)g_lateLogOuts.end; p += 2) {
+		if (p[0] == this->mobile.container.item.serial)
+			return p;
+	}
+	return NULL;
+}
+
+/*
+ * Custom - CPlayer_LogOutLater
+ *
+ * Has CPlayer_LogOutLate log the player out for a script. save is that of
+ * CPlayer_LogOut, or -1 for somebody whose connection has ended. A second call
+ * can only take the time away that save 1 gives them.
+ */
+void
+CPlayer_LogOutLater(CPlayer *this, int save)
+{
+	uintptr_t *note = lateLogOut(this);
+
+	if (note == NULL) {
+		CVector_PushBack(&g_lateLogOuts, this->mobile.container.item.serial);
+		CVector_PushBack(&g_lateLogOuts, (uintptr_t)save);
+	} else if (note[1] == 1 && save != 1) {
+		note[1] = 0;
+	}
+}
+
+/*
+ * Custom - CPlayer_IsLoggingOut
+ *
+ * Returns 1 if CPlayer_LogOutLate is to log the player out.
+ */
+int
+CPlayer_IsLoggingOut(CPlayer *this)
+{
+	return lateLogOut(this) != NULL;
+}
+
+/*
+ * Custom - CPlayer_ForgetLogOut
+ *
+ * Has CPlayer_LogOutLate leave the player alone, who enters the game again.
+ */
+void
+CPlayer_ForgetLogOut(CPlayer *this)
+{
+	uintptr_t *note = lateLogOut(this);
+
+	if (note != NULL)
+		CVector_Erase(&g_lateLogOuts, note, note + 2);
+}
+
+/*
+ * Custom - CPlayer_LogOutLate
+ *
+ * Logs out the players whom scripts have logged out. Runs between two passes of
+ * Server_Loop, when no function is at work with them. Those who have left since
+ * are in the archive. A script that runs meanwhile can note a player again, for
+ * the next pass.
+ */
+void
+CPlayer_LogOutLate(void)
+{
+	CPlayer *player;
+	uintptr_t *note;
+	int n, save;
+
+	for (n = (int)CVector_GetCount(&g_lateLogOuts); n > 0; n -= 2) {
+		note = (uintptr_t *)g_lateLogOuts.begin;
+		player = (CPlayer *)CWorld_FindBySerial(g_World, (uint32_t)note[0]);
+		save = (int)note[1];
+		CVector_Erase(&g_lateLogOuts, note, note + 2);
+		if (player == NULL)
+			continue;
+		if (save == -1 && !CPlayer_IsPlayerOnline(player))
+			CPlayer_Disconnect(player);
+		else
+			CPlayer_LogOut(player, save);
+	}
 }
 
 /*

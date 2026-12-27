@@ -2195,12 +2195,13 @@ range_check:
  * account privilege logic (GM/Counselor flags) and debug GM mode.
  *
  * MODIFIED: the account privilege flags, the -gm switch, the -test
- * centre mode and the record of the client's skill lock buttons are
- * custom. The binary has none of them.
+ * centre mode, the record of the client's skill lock buttons and
+ * CPlayer_ForgetLogOut are custom. The binary has none of them.
  */
 void
 Player_Login(CPlayer *this, uint32_t addr)
 {
+	CPlayer_ForgetLogOut(this);
 	Player_LoginSequence(this, addr);
 
 	// Custom: apply account privileges

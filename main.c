@@ -34,6 +34,7 @@
 #include "main.h"
 #include "multi.h"
 #include "nodepool.h"
+#include "player.h"
 #include "region.h"
 #include "resource_entity.h"
 #include "skill.h"
@@ -190,7 +191,8 @@ StaticInit_WeaponManager(void)
  * the binary); shutdown saves world state (no binary equivalent) and
  * closes the files, which the binary leaves to the destructor of g_Config.
  * A stop while the world loads ends the process at once. Each pass deletes
- * what scripts have deleted while it was held (CItem_DeleteLate).
+ * what scripts have deleted while it was held (CItem_DeleteLate), and logs out
+ * the players whom scripts have logged out (CPlayer_LogOutLate).
  * FIXED: 10-second warning threshold (binary has > 0xA).
  *
  * CUSTOM skips (Win32-only, no Linux equivalent): dialog HWND spin-wait,
@@ -277,8 +279,10 @@ Server_Loop(void)
 			Account_ReloadAll();
 		}
 
-		// CUSTOM: what scripts deleted while it was in use.
+		// CUSTOM: what scripts deleted while it was in use, and whom
+		// they logged out.
 		CItem_DeleteLate();
+		CPlayer_LogOutLate();
 
 		if (g_GameTick - lastPeriodicTime >= 0x258) {
 			lastPeriodicTime = g_GameTick;

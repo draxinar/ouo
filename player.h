@@ -242,6 +242,10 @@ void CPlayer_InstantResurrect(CPlayer *this); // 0x00455210
 void CMobile_NotifyNearbyPlayers(CItem *mob); // 0x00455264
 void Player_RegisterEntity(CPlayer *this); // 0x00455573
 void CPlayer_Disconnect(CPlayer *this); // 0x004556B5
+void CPlayer_LogOutLater(CPlayer *this, int save); // Custom
+int CPlayer_IsLoggingOut(CPlayer *this); // Custom
+void CPlayer_ForgetLogOut(CPlayer *this); // Custom
+void CPlayer_LogOutLate(void); // Custom
 void CPlayerList_RemovePlayer(CPlayer *this); // 0x0045580D
 void CPlayerList_AddPlayer(CPlayer *this); // 0x00455895
 void ItemMap_Init(void); // 0x004558DD

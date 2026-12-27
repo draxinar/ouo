@@ -6859,8 +6859,8 @@ CItem_LetOut(CItem *item)
  * Custom - CItem_DeleteLate
  *
  * Deletes what scripts have deleted while it was held, as Script_deleteObject
- * does. Runs between two passes of Server_Loop and before a save, when nothing
- * is held.
+ * does. Runs between two passes of Server_Loop, before a save and before a
+ * player leaves the game, when nothing is held.
  *
  * What scripts delete meanwhile goes in the next round. After the last one it
  * waits for the next pass: a script can make a new thing each time.
@@ -6870,16 +6870,16 @@ CItem_DeleteLate(void)
 {
 	CItem *item;
 	CVector above;
-	uintptr_t *serial;
+	uint32_t serial;
 	char type = 0;
 	int i, n, round;
 
 	for (round = 0; round < 0x40 && CVector_GetCount(&g_lateDeletes) > 0; round++) {
 		n = (int)CVector_GetCount(&g_lateDeletes);
 		for (i = 0; i < n; i++) {
-			serial = (uintptr_t *)g_lateDeletes.begin + i;
-			item = CWorld_FindBySerial(g_World, (uint32_t)*serial);
-			*serial = 0;
+			serial = (uint32_t)((uintptr_t *)g_lateDeletes.begin)[i];
+			((uintptr_t *)g_lateDeletes.begin)[i] = 0;
+			item = CWorld_FindBySerial(g_World, serial);
 			if (item == NULL)
 				continue;
 			CVector_Constructor(&above, &type);
