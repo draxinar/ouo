@@ -5994,7 +5994,8 @@ ExtractEventParams(int eventType, va_list ap, EventParam *params)
  *
  * FIXED: answers 0 when a script has deleted entity, also one that has called
  * setDefaultReturn(1) before, since callers go on with entity at a 1. A message
- * keeps its answer, which messageret hands to the script that has sent it.
+ * keeps its answer, which messageret hands to the script that has sent it. The
+ * other scripts of entity are skipped then, as those that have been detached.
  */
 static int
 DispatchEvent(CItem *entity, int eventType, va_list ap)
@@ -6391,7 +6392,7 @@ DispatchEvent(CItem *entity, int eventType, va_list ap)
 
 		for (i = 0; i < numTriggers; i++) {
 			ScriptAttachNode *script = (ScriptAttachNode *)scriptArr[i];
-			if ((uintptr_t)script->memberScope == 0xABCD) {
+			if ((uintptr_t)script->memberScope == 0xABCD || CItem_IsGoing(entity)) {
 #ifdef DEBUG_SPEECH
 				fprintf(stderr, "DISPATCH: trigger %d SKIP (marker 0xABCD)\n", i);
 #endif
