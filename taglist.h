@@ -66,6 +66,7 @@ __extension__ typedef struct CList CList;
 struct CItem;
 
 void CScriptInstance_Constructor(ScriptAttachNode *inst, CScript *scriptClass); // 0x004245B3
+void CScriptInstance_FreeMembers(void); // Custom
 void CScriptInstance_Clear(ScriptAttachNode *node); // 0x00424818
 void ScriptAttachNode_UnlinkFromGlobal(ScriptAttachNode *node); // 0x00424A68
 void CScriptInstance_AttachToEntity(ScriptAttachNode *inst, CItem *entity); // 0x00424AFD

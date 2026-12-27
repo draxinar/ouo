@@ -434,6 +434,8 @@ CTimeManager_Update(void)
 
 	TagNodePool_FlushA();
 	TagNodePool_FlushB();
+	// CUSTOM: the binary frees these where a script is taken off.
+	CScriptInstance_FreeMembers();
 
 	g_TimeManager.currentTime = GetTickCount_UO();
 

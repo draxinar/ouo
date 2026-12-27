@@ -90,6 +90,84 @@ CScriptInstance_Constructor(ScriptAttachNode *inst, CScript *scriptClass)
 		g_scriptInstanceListHead->globalPrev = inst;
 	g_scriptInstanceListHead = inst;
 }
+
+/*
+ * Custom - LateMember
+ *
+ * A member variable that waits for CScriptInstance_FreeMembers.
+ */
+typedef struct LateMember LateMember;
+struct LateMember {
+	int type; // WTYPE_*, or WTYPE_INT for the block that holds them all
+	void *value;
+	LateMember *next;
+};
+
+static LateMember *lateMembers;
+
+/*
+ * Custom - freeMember
+ *
+ * Frees the value of a member variable, or the block that holds them all.
+ */
+static void
+freeMember(int type, void *value)
+{
+	switch (type) {
+	case WTYPE_STRING:
+		CString_ScalarDelete((CString *)value, 1);
+		break;
+	case WTYPE_USTRING:
+		CUString_ScalarDelete((CUString *)value, 1);
+		break;
+	case WTYPE_LIST:
+		CList_ScalarDelete((CList *)value, 1);
+		break;
+	default:
+		OperatorDelete(value);
+	}
+}
+
+/*
+ * Custom - dropMember
+ *
+ * Is freeMember when no script runs. A script that runs may have called a
+ * function with the variable, so it waits for CScriptInstance_FreeMembers then.
+ */
+static void
+dropMember(int type, void *value)
+{
+	LateMember *late;
+
+	if (ThreadList_GetCurrent(&g_activeThreadList) == NULL) {
+		freeMember(type, value);
+		return;
+	}
+	late = (LateMember *)OperatorNew(sizeof(LateMember));
+	late->type = type;
+	late->value = value;
+	late->next = lateMembers;
+	lateMembers = late;
+}
+
+/*
+ * Custom - CScriptInstance_FreeMembers
+ *
+ * Frees the member variables of the scripts that were taken off while a script
+ * ran. Call it when none runs.
+ */
+void
+CScriptInstance_FreeMembers(void)
+{
+	LateMember *late;
+
+	while ((late = lateMembers) != NULL) {
+		lateMembers = late->next;
+		freeMember(late->type, late->value);
+		OperatorDelete(late);
+	}
+}
+
 /*
  * 0x00424818 - CScriptInstance::Clear
  *
@@ -97,6 +175,9 @@ CScriptInstance_Constructor(ScriptAttachNode *inst, CScript *scriptClass)
  * STRING/USTRING/LIST member vars, frees scope buffer, purges pending
  * events, unregisters timers and light subscriptions, and removes from
  * block tracking, region, and entity's script list.
+ *
+ * FIXED: a script may be taken off in the middle of a function that it has
+ * called with a member variable. The binary frees the variable at once.
  */
 void
 CScriptInstance_Clear(ScriptAttachNode *node)
@@ -117,22 +198,14 @@ CScriptInstance_Clear(ScriptAttachNode *node)
 		for (i = 0; i < sc->namedScope.count; i++) {
 			type = entries[i].typeId;
 
-			if (type == 1) {
+			if (type == WTYPE_STRING || type == WTYPE_USTRING || type == WTYPE_LIST) {
 				memcpy(&val, (char *)node->memberScope + entries[i].offset, sizeof(void *));
 				if (val != NULL)
-					CString_ScalarDelete((CString *)val, 1);
-			} else if (type == 2) {
-				memcpy(&val, (char *)node->memberScope + entries[i].offset, sizeof(void *));
-				if (val != NULL)
-					CUString_ScalarDelete((CUString *)val, 1);
-			} else if (type == 5) {
-				memcpy(&val, (char *)node->memberScope + entries[i].offset, sizeof(void *));
-				if (val != NULL)
-					CList_ScalarDelete((CList *)val, 1);
+					dropMember(type, val);
 			}
 		}
 
-		OperatorDelete(node->memberScope);
+		dropMember(WTYPE_INT, node->memberScope);
 		node->memberScope = NULL;
 	}
 
