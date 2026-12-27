@@ -1795,6 +1795,9 @@ CScriptManager_CreateInstance(CScriptManager *mgr, CScript *scriptClass)
  *
  * The binary asks for strlen + 5 bytes - four for the next pointer plus
  * the NUL. Here the pointer takes its native width.
+ *
+ * FIXED: a letter above 127 is a negative number for the binary, and its
+ * bucket lies in front of the table.
  */
 const char *
 CScriptManager_InternString(CScriptManager *mgr, const char *s)
@@ -1807,7 +1810,7 @@ CScriptManager_InternString(CScriptManager *mgr, const char *s)
 	int bucket;
 	size_t slen;
 
-	bucket = (signed char)s[0];
+	bucket = (uint8_t)s[0];
 	node = (struct InternNode *)mgr->internBuckets[bucket];
 
 	// Walk linked list searching for match
