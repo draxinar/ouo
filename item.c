@@ -4249,6 +4249,9 @@ CItem_IsMoveable_VT(CItem *self, CItem *viewer)
  * Rejects no-draw tiles, items inside inaccessible containers, items
  * owned by a different mobile (with a 0x3D permission event hook),
  * anything further than 3 tiles, and anything CanSee blocks.
+ *
+ * FIXED: a script may delete the item or the viewer in that event. The binary
+ * and its callers go on with freed memory.
  */
 int
 CItem_IsFreelyUsable_VT(CItem *self, CItem *viewer)
@@ -4256,6 +4259,8 @@ CItem_IsFreelyUsable_VT(CItem *self, CItem *viewer)
 	CPlayer *player;
 	CItem *cur, *lastItem;
 	CMobile *mob;
+	HeldItem heldSelf, heldViewer;
+	char *denied;
 
 	// Player viewer checks
 	if (VT_IsPlayer(viewer)) {
@@ -4292,7 +4297,13 @@ skip_mob:
 	if (mob != NULL && mob != (CMobile *)viewer) {
 		uint32_t selfSerial = CMobile_GetSerial((CMobile *)self);
 		uint32_t viewerSerial = CMobile_GetSerial((CMobile *)viewer);
-		if (Entity_ExecuteEvent((CEntity *)mob, 0x3D, 9, viewerSerial, selfSerial) != NULL)
+
+		CItem_Hold(&heldSelf, self);
+		CItem_HoldAll(&heldViewer, viewer);
+		denied = Entity_ExecuteEvent((CEntity *)mob, 0x3D, 9, viewerSerial, selfSerial);
+		CItem_LetGo(&heldViewer);
+		CItem_LetGo(&heldSelf);
+		if (denied != NULL)
 			return 0;
 	}
 
@@ -4380,12 +4391,17 @@ CItem_GetLocationVT(CItem *item)
  * Reports whether source may stack onto target: both must be resource
  * items with matching bodyType and color, positive amounts whose sum
  * stays below 60000, and the IsStackableOn script event must succeed.
+ *
+ * FIXED: that script may delete one of the two. The binary's callers go on
+ * with freed memory.
  */
 int
 CItem_CanStackWith(CItem *this, CItem *target)
 {
 	int thisAmount;
 	int targetAmount;
+	int stacks;
+	HeldItem heldThis, heldTarget;
 
 	if (!((int (*)(void *))VT_FN(this, VT_HAS_RESOURCE_FLAG))(this))
 		return 0;
@@ -4414,7 +4430,12 @@ CItem_CanStackWith(CItem *this, CItem *target)
 	if (thisAmount + targetAmount > 0xEA60)
 		return 0;
 
-	return Entity_ExecuteEvent(&this->resourceEntity.entity, IsStackableOn, target->serial) != 0;
+	CItem_Hold(&heldThis, this);
+	CItem_HoldAll(&heldTarget, target);
+	stacks = Entity_ExecuteEvent(&this->resourceEntity.entity, IsStackableOn, target->serial) != 0;
+	CItem_LetGo(&heldTarget);
+	CItem_LetGo(&heldThis);
+	return stacks;
 }
 
 /*
@@ -4424,10 +4445,14 @@ CItem_CanStackWith(CItem *this, CItem *target)
  * transfers the valueless tag, consumes resources, re-places target
  * via AddToContainer (secured parents) or ReturnToTracked, and
  * deletes source when fully consumed.
+ *
+ * FIXED: a script may delete target in the StackOnto event. The binary goes
+ * on with freed memory.
  */
 int
 CItem_MergeInto(CItem *source, CItem *target)
 {
+	HeldItem held;
 	CItem *savedParentContainer;
 	CItem *savedParent;
 	CLocation tempLoc;
@@ -4446,7 +4471,9 @@ CItem_MergeInto(CItem *source, CItem *target)
 
 	savedSourceSerial = source->serial;
 
+	CItem_HoldAll(&held, target);
 	Entity_ExecuteEvent(&source->resourceEntity.entity, StackOnto, target->serial);
+	CItem_LetGo(&held);
 
 	if (World_ValidateEntity(source, savedSourceSerial) == NULL)
 		return 1;
