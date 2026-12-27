@@ -7530,10 +7530,7 @@ HandlePacket_TriggerEdit(CPlayer *this, uint8_t *buf)
 			((void (*)(CItem *))VT_FN(editEnt, VT_HIDE))(editEnt);
 		}
 
-		// The bound triple is the three shorts at 0x10, 0x12 and 0x14, the
-		// same slots mode 0x0D reads back.
-		editEnt->resourceEntity.nextInContainer = (CItem *)(uintptr_t)(((uint32_t)(uint16_t)newBoundX) | ((uint32_t)(uint16_t)newBoundY << 16));
-		editEnt->resourceEntity.staticPrev = (CItem *)(uintptr_t)((uint16_t)newBoundZ);
+		CLocation_Set((CLocation *)&editEnt->resourceEntity.nextInContainer, (int16_t)newBoundX, (int16_t)newBoundY, (int16_t)newBoundZ);
 
 		CEntity_SetBodyType(editEnt, (uint16_t)newBodyType);
 
@@ -7652,27 +7649,16 @@ HandlePacket_TriggerEdit(CPlayer *this, uint8_t *buf)
 
 		if (hasChild != 0) {
 			CItem *resCur = foundEnt;
+			CLocation *home = (CLocation *)&resCur->resourceEntity.nextInContainer;
 
 			respConnIndex++;
-			// Write entity offset 0x10 (nextInContainer low 16 bits)
-			{
-				int32_t val = (int16_t)(uint16_t)(uintptr_t)resCur->resourceEntity.nextInContainer;
-				WriteInt32LE(&readCur, val);
-			}
+			WriteInt32LE(&readCur, (int16_t)home->x);
 
 			respConnIndex++;
-			// Write entity offset 0x12 (nextInContainer high 16 bits on 32-bit)
-			{
-				int32_t val = (int16_t)(uint16_t)((uintptr_t)resCur->resourceEntity.nextInContainer >> 16);
-				WriteInt32LE(&readCur, val);
-			}
+			WriteInt32LE(&readCur, (int16_t)home->y);
 
 			respConnIndex++;
-			// Write entity offset 0x14 (staticPrev/pad14 union low 16 bits)
-			{
-				int32_t val = (int16_t)(uint16_t)(uintptr_t)resCur->resourceEntity.staticPrev;
-				WriteInt32LE(&readCur, val);
-			}
+			WriteInt32LE(&readCur, (int16_t)home->z);
 
 			respConnIndex++;
 			// Write entity serial (offset 0x40)
