@@ -556,15 +556,20 @@ EntityManager_CheckAccounts(void)
  * Custom - EntityManager_DeletePlayer
  *
  * Deletes a disconnected player with everything that they carry, in the steps of
- * EntityManager_DeleteArchivedEntity.
+ * EntityManager_DeleteArchivedEntity. The stone of their guild gets the message
+ * that guildbase.m sends for a member who resigns.
  */
 void
 EntityManager_DeletePlayer(CPlayer *player)
 {
 	CItem *item = (CItem *)player;
+	CItem *guildstone;
+	uint32_t serial = item->serial;
+	uint32_t guildstoneId = 0;
 
-	if (EntityManager_RestoreFromArchive(item->serial) != item)
+	if (EntityManager_RestoreFromArchive(serial) != item)
 		return;
+	CResourceEntity_GetTagObj(item, "guildstoneId", &guildstoneId);
 	if (CPlayer_IsCounselor(player))
 		CHelpQueue_DecrCounselors(&g_HelpQueue, player);
 	if (g_gcmTarget == item)
@@ -579,4 +584,8 @@ EntityManager_DeletePlayer(CPlayer *player)
 	g_SuppressRespawn = 0;
 	g_WorldActive2 = 1;
 	g_WorldActive = 1;
+
+	guildstone = CWorld_FindBySerial(g_World, guildstoneId);
+	if (guildstone != NULL)
+		Entity_ExecuteEvent(&guildstone->resourceEntity.entity, 0x16, serial, "removeFromGuild", "v");
 }
