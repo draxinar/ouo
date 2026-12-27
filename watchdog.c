@@ -103,7 +103,7 @@ static void *
 Watchdog_ThreadMain(void *arg)
 {
 	struct timespec sleepReq;
-	uint32_t now, ageMs;
+	uint32_t last, ageMs;
 
 	(void)arg;
 
@@ -115,8 +115,10 @@ Watchdog_ThreadMain(void *arg)
 		if (g_WatchdogShouldExit)
 			break;
 
-		now = GetTickCount_UO();
-		ageMs = now - g_WatchdogLastHeartbeatMs;
+		// The heartbeat comes before the clock: a tick that ends between
+		// the two would otherwise be younger than now, and its age wrap.
+		last = g_WatchdogLastHeartbeatMs;
+		ageMs = GetTickCount_UO() - last;
 
 		if (ageMs > g_WatchdogTimeoutMs) {
 			char buf[128];
