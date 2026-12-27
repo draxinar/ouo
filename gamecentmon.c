@@ -792,6 +792,9 @@ GameCentMon_ResetDecay(void)
  * Handles the 11 GCM broadcast events: resource region updates,
  * template reloads, spawn-entry rebuild, decay reset, and entity
  * list queries. Dispatches on eventType-1.
+ *
+ * FIXED: event 4 ignores a region that there is not, and more templates than a
+ * region or its data has. The binary writes past both.
  */
 void
 GameCentMon_BroadcastEvent(char *data, int len)
@@ -807,8 +810,6 @@ GameCentMon_BroadcastEvent(char *data, int len)
 	uint8_t responseBuf[0x2014];
 	CItem *entity;
 	uint16_t dataLen;
-
-	USED(len);
 
 	cursor = data;
 	serial = *(uint32_t *)cursor;
@@ -874,12 +875,14 @@ GameCentMon_BroadcastEvent(char *data, int len)
 		{
 			int32_t regionIndex = *(int32_t *)cursor;
 			cursor += 4;
-			if (regionIndex >= g_ResBankManager.regionCount)
+			if (regionIndex < 0 || regionIndex >= g_ResBankManager.regionCount)
 				break;
 			{
 				CResBankRegion *region = g_ResBankManager.hashTable[regionIndex];
 				int32_t numTemplates = *(int32_t *)cursor;
 				cursor += 4;
+				if (numTemplates < 0 || numTemplates > RESBANK_MAX_TEMPLATES || 6 * 4 + numTemplates * 8 > len)
+					break;
 				int32_t dataBytes = numTemplates * 4;
 				int32_t i;
 				for (i = 0; i < numTemplates; i++) {

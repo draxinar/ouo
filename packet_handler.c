@@ -1115,6 +1115,9 @@ CEditorObj_HandleEdit(CPlayer *player, int type, int16_t x, int16_t y, int8_t z,
  * tile via SetTerrainTile. SuppressUpdates/RestoreUpdates bracket the
  * operation. Special modes: tileGroupIdx == -1 skips tile application,
  * tileGroupIdx == -2 additionally calls RestoreUpdates before starting.
+ *
+ * FIXED: lays nothing for a group past the table, -2 included. The binary reads
+ * what lies there.
  */
 static void
 SIMPED_Apply(uint32_t startX, uint32_t startY, uint32_t data, uint16_t extentX, uint16_t extentY, uint32_t tileGroupIdx)
@@ -1133,11 +1136,11 @@ SIMPED_Apply(uint32_t startX, uint32_t startY, uint32_t data, uint16_t extentX, 
 
 	World_SuppressUpdates();
 
+	if (tileGroupIdx >= nelem(g_EditorTileGroups) || g_EditorTileGroups[tileGroupIdx] == NULL)
+		return;
+
 	for (x = (int)startX; x < (int)(startX + (extentX & 0xFFFF)); x++) {
 		for (y = (int)startY; y < (int)(startY + (extentY & 0xFFFF)); y++) {
-			if (tileGroupIdx == 0xFFFFFFFF)
-				continue;
-
 			groupResult = SIMPED_FindTileGroup(x, y, (int)tileGroupIdx);
 			if (groupResult == -1)
 				continue;
@@ -4552,6 +4555,10 @@ bounce:
  *   3: find entity by serial, walk node list to Nth, remove it (0x00485C53)
  *   0: walk g_ResEntitySlots[tileID].nodeHead to Nth node, remove it
  *      from template slot (0x0045B42C)
+ *
+ * FIXED: refuses a type of thing or a resource that is past its table. The
+ * binary changes the memory behind the slots, and reads behind the resources
+ * later.
  */
 void
 HandlePacket_RESOURCETILEDATA(CPlayer *this, uint8_t *buf)
@@ -4567,6 +4574,9 @@ HandlePacket_RESOURCETILEDATA(CPlayer *this, uint8_t *buf)
 	node = NULL;
 	GetWord(buf, &off, &tileID);
 	GetWord(buf, &off, &mode);
+
+	if (mode <= 1 && tileID >= TILEDATA_MAX_ITEMS)
+		return;
 
 	serial = 0;
 	if ((mode & 0xFFFF) > 1)
@@ -4594,6 +4604,10 @@ HandlePacket_RESOURCETILEDATA(CPlayer *this, uint8_t *buf)
 		GetDWord(buf, &off, &tmpDWord);
 
 		GetWord(buf, &off, &tmpWord);
+		if (tmpWord >= MAX_RESOURCE_TYPES) {
+			ResourceNode_ReturnToPool(node);
+			return;
+		}
 		node->id = tmpWord;
 	}
 
@@ -4866,6 +4880,21 @@ HandlePacket_CLIENTQUERY(CPlayer *this, uint8_t *buf)
 }
 
 /*
+ * Custom - getNameField
+ *
+ * Reads a name of 128 bytes from a packet, and ends it there.
+ */
+static const char *
+getNameField(uint8_t *buf, uint32_t *off)
+{
+	char *name;
+
+	GetString(buf, off, &name, 0x80);
+	name[0x7F] = '\0';
+	return name;
+}
+
+/*
  * 0x00496839 - HandlePacket_AddResource (God Client subcommand 0x35)
  *
  * GM editor tool: creates or updates a resource definition. Reads a
@@ -4877,13 +4906,15 @@ HandlePacket_CLIENTQUERY(CPlayer *this, uint8_t *buf)
  * Packet fields: serial(DWord), internalName(String128), foodName(String128),
  *   shelterName(String128), desireName(String128), productionName(String128),
  *   flag288(DWord), flag28C(DWord)
+ *
+ * FIXED: ends each name at 127 letters. The binary copies one that has no end
+ * past its field.
  */
 void
 HandlePacket_AddResource(CPlayer *this, uint8_t *buf)
 {
 	uint32_t off;
 	uint32_t serial;
-	char *internalName, *foodName, *shelterName, *desireName, *productionName;
 	uint32_t flag288, flag28C;
 
 	int isNew = 0;
@@ -4904,16 +4935,11 @@ HandlePacket_AddResource(CPlayer *this, uint8_t *buf)
 	if (rt == NULL)
 		return;
 
-	GetString(buf, &off, &internalName, 0x80);
-	CResourceType_SetInternalName(rt, internalName);
-	GetString(buf, &off, &foodName, 0x80);
-	CResourceType_SetFoodName(rt, foodName);
-	GetString(buf, &off, &shelterName, 0x80);
-	CResourceType_SetShelterName(rt, shelterName);
-	GetString(buf, &off, &desireName, 0x80);
-	CResourceType_SetDesireName(rt, desireName);
-	GetString(buf, &off, &productionName, 0x80);
-	CResourceType_SetProductionName(rt, productionName);
+	CResourceType_SetInternalName(rt, getNameField(buf, &off));
+	CResourceType_SetFoodName(rt, getNameField(buf, &off));
+	CResourceType_SetShelterName(rt, getNameField(buf, &off));
+	CResourceType_SetDesireName(rt, getNameField(buf, &off));
+	CResourceType_SetProductionName(rt, getNameField(buf, &off));
 	GetDWord(buf, &off, &flag288);
 	CResourceType_SetField288(rt, flag288);
 	GetDWord(buf, &off, &flag28C);
@@ -7171,6 +7197,11 @@ TriggerEdit_FindTagDef(CItem *entity, const char *name)
  *   3. Toggle "link"/"_link" prefixes on string tag names via intern.
  *
  * Saves and restores entity location via VT_HIDE/VT_DROP_AT_FEET.
+ *
+ * FIXED: cuts a tag's name that is too long, leaves the scripts attached whose
+ * names have no room in _scripts, and ignores an _objectType that is no number
+ * and a _scripts that is no text. The binary writes past both buffers, and takes
+ * any value for a type or a text.
  */
 static void
 TriggerEdit_DeleteEntity(CItem *entity)
@@ -7216,8 +7247,7 @@ TriggerEdit_DeleteEntity(CItem *entity)
 				// String tag - check for link prefix
 				if (strncmp("link", entry->name, 4) == 0) {
 					char internBuf[256];
-					internBuf[0] = '_';
-					strcpy(&internBuf[1], entry->name);
+					snprintf(internBuf, sizeof(internBuf), "_%s", entry->name);
 					entry->name = (char *)CScriptManager_InternString(&g_ScriptManager, internBuf);
 				} else if (strncmp("_link", entry->name, 5) == 0) {
 					entry->name = (char *)CScriptManager_InternString(&g_ScriptManager, entry->name + 1);
@@ -7237,10 +7267,12 @@ TriggerEdit_DeleteEntity(CItem *entity)
 			while (p < (uintptr_t *)scriptVec.end) {
 				ScriptAttachNode *node = (ScriptAttachNode *)*p;
 				const char *scriptName;
-				if (scriptsBuf[0] != '\0')
-					strcat(scriptsBuf, "+");
 				// node->scriptClassPtr->name
 				scriptName = *(const char **)node->scriptClassPtr;
+				if (strlen(scriptsBuf) + strlen(scriptName) + 2 > sizeof(scriptsBuf))
+					break;
+				if (scriptsBuf[0] != '\0')
+					strcat(scriptsBuf, "+");
 				strcat(scriptsBuf, scriptName);
 				TriggerEdit_Op545E(entity, scriptName);
 				p++;
@@ -7267,7 +7299,7 @@ item_attach_placehld:
 		TagNode *tagDef;
 
 		tagDef = TriggerEdit_FindTagDef(entity, "_objectType");
-		if (tagDef != NULL) {
+		if (tagDef != NULL && tagDef->type == 0) {
 			uint16_t savedType = (uint16_t)tagDef->value;
 			CEntity_SetBodyType(entity, savedType);
 		} else {
@@ -7280,7 +7312,7 @@ item_attach_placehld:
 		TriggerEdit_Op545E(entity, "placehld");
 
 		tagDef = TriggerEdit_FindTagDef(entity, "_scripts");
-		if (tagDef != NULL && ((TagNode *)tagDef)->value != 0) {
+		if (tagDef != NULL && tagDef->type == 1 && tagDef->value != 0) {
 			CString *cstr = (CString *)(uintptr_t)((TagNode *)tagDef)->value;
 			char *rawStr = CString_GetCStr(cstr);
 			int pos = 0;
@@ -7313,8 +7345,7 @@ item_attach_placehld:
 			if (entry->type == 1) {
 				if (strncmp("link", entry->name, 4) == 0) {
 					char internBuf[256];
-					internBuf[0] = '_';
-					strcpy(&internBuf[1], entry->name);
+					snprintf(internBuf, sizeof(internBuf), "_%s", entry->name);
 					entry->name = (char *)CScriptManager_InternString(&g_ScriptManager, internBuf);
 				} else if (strncmp("_link", entry->name, 5) == 0) {
 					entry->name = (char *)CScriptManager_InternString(&g_ScriptManager, entry->name + 1);
@@ -7328,6 +7359,23 @@ item_attach_placehld:
 
 restore_location:
 	((void (*)(void *, CLocation *))VT_FN(entity, VT_DROP_AT_FEET))(entity, &savedLoc);
+}
+
+/*
+ * Custom - tagBytes
+ *
+ * Returns how many bytes a tag takes at most in the answer to mode 1 of the
+ * script editor: its name, its type and its value.
+ */
+static ptrdiff_t
+tagBytes(TagNode *tag)
+{
+	ptrdiff_t n;
+
+	n = strlen(tag->name) + 1 + 4;
+	if ((int)tag->type == 1)
+		return n + strlen(TriggerEdit_CString_GetCStr((void *)tag->value)) + 1;
+	return n + 3 * 4;
 }
 
 /*
@@ -7345,6 +7393,10 @@ restore_location:
  * FIXED: a building, a ship or a part of one that mode 0x0E cannot move goes
  * back to its place. The binary hides it before, and leaves it out of the
  * world.
+ *
+ * FIXED: ends the names of modes 5 and 7 at 127 letters, takes no more serials
+ * than modes 0x0B and 0x0C bring, and ends the answers of modes 1, 7 and 0x0D
+ * where they are full. The binary goes on in all of them.
  */
 void
 HandlePacket_TriggerEdit(CPlayer *this, uint8_t *buf)
@@ -7655,7 +7707,7 @@ HandlePacket_TriggerEdit(CPlayer *this, uint8_t *buf)
 
 				childCount = 0;
 				childCur = foundEnt->resourceEntity.firstChild;
-				while (childCur != NULL) {
+				while (childCur != NULL && readCur + 7 * 4 <= localBuf + sizeof(localBuf)) {
 					respConnIndex++;
 					// Write child id (CResourceNode.id)
 					WriteInt32LE(&readCur, (int32_t)childCur->id);
@@ -7709,7 +7761,7 @@ HandlePacket_TriggerEdit(CPlayer *this, uint8_t *buf)
 		USED(deleteCount);
 		foundCount = 0;
 
-		for (deleteIdx = 1; (int)(connIndex & 0xFFFF) > deleteIdx; deleteIdx++) {
+		for (deleteIdx = 1; (int)(connIndex & 0xFFFF) > deleteIdx && deleteIdx < dataLen / 4; deleteIdx++) {
 			int32_t delSerial;
 			int blockScanIdx;
 
@@ -7758,7 +7810,7 @@ HandlePacket_TriggerEdit(CPlayer *this, uint8_t *buf)
 		case 10: {
 			int32_t delIdx;
 
-			for (delIdx = 0; delIdx < (int)(connIndex & 0xFFFF); delIdx++) {
+			for (delIdx = 0; delIdx < (int)(connIndex & 0xFFFF) && delIdx < dataLen / 4; delIdx++) {
 				int32_t delSer;
 				CItem *delEnt;
 
@@ -7909,7 +7961,7 @@ next_tag_entity:
 
 			// Check if first byte is non-zero (has prefix name)
 			if ((int8_t)*varCur != 0) {
-				strcpy(nameBuf, varCur);
+				snprintf(nameBuf, sizeof(nameBuf), "%s", varCur);
 				varCur += strlen(varCur) + 1;
 				TriggerEdit_DetachScript(entity, nameBuf);
 			} else {
@@ -7917,7 +7969,7 @@ next_tag_entity:
 			}
 
 			// Copy value name
-			strcpy(nameBuf, varCur);
+			snprintf(nameBuf, sizeof(nameBuf), "%s", varCur);
 			varCur += strlen(varCur) + 1;
 
 			// Inner switch on varSubType (0-4)
@@ -7972,6 +8024,8 @@ next_tag_entity:
 
 			if ((mode & 0xFF) == 7) {
 				uint16_t cpLen = dataLen & 0xFFFF;
+				if (cpLen > sizeof(localBuf))
+					cpLen = sizeof(localBuf);
 				memcpy(writeCur, dataSaved, cpLen);
 				writeCur += cpLen;
 				goto epilogue;
@@ -8039,6 +8093,9 @@ next_tag_entity:
 					uint16_t nameLen = (uint16_t)(strlen(sName) + 1);
 					dataLen = nameLen;
 
+					if (nameLen > localBuf + sizeof(localBuf) - writeCur)
+						break;
+
 					// Copy name to write cursor
 					strcpy(writeCur, sName);
 					writeCur += nameLen;
@@ -8067,6 +8124,9 @@ next_tag_entity:
 					TagNode *tagDefEntry = *tagDefIter;
 					const char *tdName;
 					uint16_t tdNameLen;
+
+					if (tagBytes(tagDefEntry) > localBuf + sizeof(localBuf) - writeCur)
+						break;
 
 					// Get tag name
 					tdName = tagDefEntry->name;

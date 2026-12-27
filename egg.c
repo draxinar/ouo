@@ -775,10 +775,15 @@ CResourceTypeManager_FindByName(const char *name)
  * 0x004A8875 - CResourceTypeManager::GetId
  *
  * Returns entries[index], populated by RegisterType during LoadResTypes.
+ *
+ * FIXED: returns NULL for an index past the table. The binary reads what lies
+ * there.
  */
 CResourceType *
 CResourceTypeManager_GetId(int index)
 {
+	if (index < 0 || index >= MAX_RESOURCE_TYPES)
+		return NULL;
 	return g_ResTypeEntries[index];
 }
 

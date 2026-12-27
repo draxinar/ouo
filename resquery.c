@@ -169,6 +169,9 @@ ResQuery_SessionCleanup(ResQuerySession *session)
  *
  * Selects a region by hash table index. Allocates and populates
  * the session's cached arrays from the selected region's data.
+ *
+ * FIXED: the arrays hold all types. The binary makes them as large as the last
+ * answer to subtype 3 says, and that is 0 before the first.
  */
 static void
 ResQuery_SelectRegion(ResQuerySession *session, int hashIndex)
@@ -179,18 +182,18 @@ ResQuery_SelectRegion(ResQuerySession *session, int hashIndex)
 
 	// First selection: allocate buffers.
 	if (session->regionIndex == -1) {
-		session->regionNames = (int32_t *)OperatorNew(g_ResQueryTypeCount * sizeof(int32_t));
-		session->templateNames = (int32_t *)OperatorNew(g_ResQueryTypeCount * sizeof(int32_t));
-		session->field103D8 = (int32_t *)OperatorNew(g_ResQueryTypeCount * sizeof(int32_t));
+		session->regionNames = (int32_t *)OperatorNew(MAX_RESOURCE_TYPES * sizeof(int32_t));
+		session->templateNames = (int32_t *)OperatorNew(MAX_RESOURCE_TYPES * sizeof(int32_t));
+		session->field103D8 = (int32_t *)OperatorNew(MAX_RESOURCE_TYPES * sizeof(int32_t));
 		session->templateChainCountCache = (int32_t *)OperatorNew(0x4000);
 		memset(session->templateChainCountCache, 0, 0x4000);
 	}
 
 	// Set new region and zero the type arrays.
 	session->regionIndex = hashIndex;
-	memset(session->regionNames, 0, g_ResQueryTypeCount * sizeof(int32_t));
-	memset(session->templateNames, 0, g_ResQueryTypeCount * sizeof(int32_t));
-	memset(session->field103D8, 0, g_ResQueryTypeCount * sizeof(int32_t));
+	memset(session->regionNames, 0, MAX_RESOURCE_TYPES * sizeof(int32_t));
+	memset(session->templateNames, 0, MAX_RESOURCE_TYPES * sizeof(int32_t));
+	memset(session->field103D8, 0, MAX_RESOURCE_TYPES * sizeof(int32_t));
 }
 
 /*
@@ -200,6 +203,10 @@ ResQuery_SelectRegion(ResQuerySession *session, int hashIndex)
  * resourceIndex(Word), param(DWord) and dispatches a 23-case switch on
  * (subtype - 1) covering the resource system. Uses an 8-slot global
  * session context array.
+ *
+ * FIXED: subtype 6 checks the type before it reads its quantity, and subtype 1
+ * lists no more regions than have a number. The binary reads past the table,
+ * and writes past its answer.
  */
 void
 HandlePacket_ResourceQuery(CPlayer *this, uint8_t *buf)
@@ -241,7 +248,7 @@ HandlePacket_ResourceQuery(CPlayer *this, uint8_t *buf)
 		region = g_ResBankManager.first;
 		regionCount = 0;
 
-		while (region != NULL) {
+		while (region != NULL && regionCount < (int)nelem(g_ResBankManager.hashTable)) {
 			char *nameCursor;
 			char *nameEnd;
 
@@ -416,7 +423,7 @@ HandlePacket_ResourceQuery(CPlayer *this, uint8_t *buf)
 		if (region == NULL)
 			return;
 
-		CResBankRegion_SetTemplate(region, resourceIndex & 0xFFFF, region->quantities[resourceIndex & 0xFFFF] + (int32_t)param);
+		CResBankRegion_AddToQuantity(region, resourceIndex & 0xFFFF, (int32_t)param);
 		return;
 	}
 
@@ -798,6 +805,56 @@ case9_done:
 }
 
 /*
+ * Custom - regionAt
+ *
+ * Returns the region with the given number, or NULL.
+ */
+static CResBankRegion *
+regionAt(unsigned index)
+{
+	if (index >= nelem(g_ResBankManager.hashTable))
+		return NULL;
+	return g_ResBankManager.hashTable[index];
+}
+
+/*
+ * Custom - withinMap
+ *
+ * Returns the coordinate, or the edge of the map that lies nearest to it.
+ */
+static int
+withinMap(int coord, int start, int size)
+{
+	if (coord < start)
+		return start;
+	if (coord > start + size)
+		return start + size;
+	return coord;
+}
+
+/*
+ * Custom - readRegion
+ *
+ * Reads the corners and the name of a region from the data of a packet, and
+ * keeps the corners on the map, as LoadResRegions does.
+ */
+static void
+readRegion(CResBankRegion *region, char *data)
+{
+	size_t n;
+
+	region->x1 = withinMap(ReadInt32LE(&data), g_mapStartX, g_mapWidth);
+	region->y1 = withinMap(ReadInt32LE(&data), g_mapStartY, g_mapHeight);
+	region->x2 = withinMap(ReadInt32LE(&data), g_mapStartX, g_mapWidth);
+	region->y2 = withinMap(ReadInt32LE(&data), g_mapStartY, g_mapHeight);
+	n = (uint8_t)*data++;
+	if (n >= sizeof(region->name))
+		n = sizeof(region->name) - 1;
+	memcpy(region->name, data, n);
+	region->name[n] = '\0';
+}
+
+/*
  * 0x004B5043 - HandlePacket_SendResources
  *
  * GM Resource Definition Editor (packet 0x87, no response). Reads
@@ -806,6 +863,11 @@ case9_done:
  * little-endian int32s (x1, y1, x2, y2) and a pascal string (name) from
  * the data blob, then runs RefreshResourceRegions. The binary's
  * SaveResources companion is an empty stub.
+ *
+ * FIXED: ignores a region that there is not, moves corners off the map to its
+ * edge, and ends a name at 127 letters. The binary goes through NULL or past
+ * its table and writes behind the name, and it cuts regions for ever if the
+ * difference of two corners needs more than 32 bits.
  */
 void
 HandlePacket_SendResources(CPlayer *this, uint8_t *buf)
@@ -815,8 +877,6 @@ HandlePacket_SendResources(CPlayer *this, uint8_t *buf)
 	uint16_t resIndex, dataLen;
 	char *data;
 	CResBankRegion *region;
-	char *cursor;
-	int nameLen;
 
 	USED(this);
 
@@ -827,19 +887,11 @@ HandlePacket_SendResources(CPlayer *this, uint8_t *buf)
 	GetString(buf, &off, &data, dataLen & 0xFFFF);
 
 	if ((mode & 0xFF) == 0) {
-		region = g_ResBankManager.hashTable[resIndex & 0xFFFF];
+		region = regionAt(resIndex);
+		if (region == NULL)
+			return;
 
-		cursor = data;
-
-		region->x1 = ReadInt32LE(&cursor);
-		region->y1 = ReadInt32LE(&cursor);
-		region->x2 = ReadInt32LE(&cursor);
-		region->y2 = ReadInt32LE(&cursor);
-
-		nameLen = (uint8_t)*cursor;
-		cursor++;
-		memcpy(region->name, cursor, nameLen);
-		region->name[nameLen] = '\0';
+		readRegion(region, data);
 
 		SaveResources();
 	} else if ((mode & 0xFF) == 1) {
@@ -847,23 +899,15 @@ HandlePacket_SendResources(CPlayer *this, uint8_t *buf)
 		if (region != NULL)
 			CResBankRegion_Constructor(region);
 
-		cursor = data;
-
-		region->x1 = ReadInt32LE(&cursor);
-		region->y1 = ReadInt32LE(&cursor);
-		region->x2 = ReadInt32LE(&cursor);
-		region->y2 = ReadInt32LE(&cursor);
-
-		nameLen = (uint8_t)*cursor;
-		cursor++;
-		memcpy(region->name, cursor, nameLen);
-		region->name[nameLen] = '\0';
+		readRegion(region, data);
 
 		CResBankManager_AddRegion(region);
 
 		SaveResources();
 	} else if ((mode & 0xFF) == 2) {
-		region = g_ResBankManager.hashTable[resIndex & 0xFFFF];
+		region = regionAt(resIndex);
+		if (region == NULL)
+			return;
 
 		CResBankManager_RemoveRegion(region, 1);
 
