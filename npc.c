@@ -3120,19 +3120,25 @@ CNPC_HasBankerScript(CNPC *this)
  *
  * Fires @armageddon (event 0x16) on the NPC with {0, flag} as the sole
  * list entry, then deletes the list.
+ *
+ * FIXED: what the script deletes goes later. The binary goes on from the NPC
+ * to the next one of its list.
  */
 char *
 CNPC_CheckArmageddon(CNPC *npc, int flag)
 {
 	CList *list;
 	char *result;
+	HeldItem held;
 
 	list = (CList *)OperatorNew(sizeof(CList));
 	if (list != NULL)
 		CList_Constructor(list);
 
 	CList_Append(list, 0, flag);
+	CItem_HoldAll(&held, (CItem *)npc);
 	result = Entity_ExecuteEvent(&npc->mobile.container.item.resourceEntity.entity, 0x16, 0, "armageddon", "x", list);
+	CItem_LetGo(&held);
 
 	if (list != NULL)
 		CList_ScalarDelete(list, 1);
@@ -4112,6 +4118,9 @@ CNPC_PostInitBehaviorCheck(CNPC *npc)
  * timeouts, runs the combat patrol, checks idle triggers (hunger,
  * shelter, pack, wander), then dispatches the 14-entry state switch.
  *
+ * FIXED: a script may delete the NPC when it loiters. The binary goes on with
+ * freed memory.
+ *
  * CUSTOM (FEAT_ECOLOGY): adds the idle predator/prey/pack/scavenger scan
  * and the graze, shelter and desire state handlers.
  */
@@ -4251,6 +4260,8 @@ CNPC_HandleStates(CNPC *npc)
 
 		if (((int (*)(void *, int))VT_FN((CItem *)npc, VT_TEST_BEHAVIOR))(npc, 0x20000)) {
 			CNPC_Loiter(npc, 0x3E8, npc->loiterLoc);
+			if (npc != g_currentNPC)
+				return;
 			goto state_switch;
 		}
 
@@ -7097,6 +7108,8 @@ CNPC_SeekShelterHandler(CNPC *npc)
 			npc->resourceAITarget = 0;
 			npc->isWalking = 1;
 			Entity_ExecuteEvent(&self->resourceEntity.entity, 0x0D, (uintptr_t)0); // foundshelter (home-return: target=0 sentinel for cached home)
+			if (npc != g_currentNPC)
+				return;
 			CNPC_SetState(npc, NPC_STATE_PURSE_SHELTER);
 			return;
 		}
@@ -7111,6 +7124,8 @@ CNPC_SeekShelterHandler(CNPC *npc)
 	}
 	if (!hasPref) {
 		Entity_ExecuteEvent(&self->resourceEntity.entity, 0x0A); // failshelter
+		if (npc != g_currentNPC)
+			return;
 		CNPC_SetState(npc, NPC_STATE_IDLE);
 		return;
 	}
@@ -7158,6 +7173,8 @@ CNPC_SeekShelterHandler(CNPC *npc)
 	if (candidateCount == 0) {
 		npc->scanTimer = 8;
 		Entity_ExecuteEvent(&self->resourceEntity.entity, 0x0A); // failshelter
+		if (npc != g_currentNPC)
+			return;
 		CNPC_SetState(npc, NPC_STATE_IDLE);
 		return;
 	}
@@ -7170,6 +7187,8 @@ CNPC_SeekShelterHandler(CNPC *npc)
 	CLocation_SetLoc(&npc->patrolTarget, &candidates[chosen]->resourceEntity.entity.location);
 	npc->isWalking = 1;
 	Entity_ExecuteEvent(&self->resourceEntity.entity, 0x0D, (uintptr_t)npc->resourceTargetSerial); // foundshelter
+	if (npc != g_currentNPC)
+		return;
 	CNPC_SetState(npc, NPC_STATE_PURSE_SHELTER);
 }
 
@@ -7595,6 +7614,8 @@ CNPC_SeekDesiresHandler(CNPC *npc)
 
 	if (nearestDesire < 0) {
 		Entity_ExecuteEvent(&self->resourceEntity.entity, 0x09); // faildesire
+		if (npc != g_currentNPC)
+			return;
 		CNPC_SetState(npc, NPC_STATE_IDLE);
 		return;
 	}
@@ -7626,6 +7647,8 @@ CNPC_SeekDesiresHandler(CNPC *npc)
 		npc->stateInfo2 = NPC_STATE_IDLE;
 	}
 	Entity_ExecuteEvent(&self->resourceEntity.entity, 0x0C, (uintptr_t)npc->resourceTargetSerial); // founddesire
+	if (npc != g_currentNPC)
+		return;
 	CNPC_SetState(npc, NPC_STATE_PURSE_DESIRES);
 }
 
