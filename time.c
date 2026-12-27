@@ -512,6 +512,9 @@ CTimeManager_Update(void)
 		GlobalLightManager_Tick(tickCount / 0x12C0);
 	}
 
+	// CUSTOM: the save is to leave out what scripts have deleted.
+	CItem_DeleteLate();
+
 	// Custom: periodic world save every 4096 ticks (~17 min). UoDemo
 	// ships SaveDynamic0 unwired; this restores a save cadence using
 	// the same bitmask pattern as the other periodic subsystems.

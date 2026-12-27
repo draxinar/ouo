@@ -52,12 +52,18 @@ CEntity_SetBodyType(CItem *item, uint16_t bodyType)
  *
  * MODIFIED: the binary hands 0x0042B951 a raw pointer to its vararg
  * area; we pass a va_list.
+ *
+ * Something that CItem_DeleteLate is to delete has no more events. The
+ * answer is 0, as after a script that deletes its own thing.
  */
 char *
 Entity_ExecuteEvent(CEntity *this, int eventType, ...)
 {
 	va_list ap;
 	int ret;
+
+	if (CItem_IsGoing((CItem *)this))
+		return NULL;
 
 	va_start(ap, eventType);
 	ret = CWombatManager_FireTrigger_va((CItem *)this, eventType, ap);

@@ -343,6 +343,19 @@ int CItem_IsHair_VT(CItem *item); // 0x004904E5
 int CItem_IsGold(CItem *item); // 0x00490623
 int CItem_IsInWorld_VT(CItem *item); // 0x0049064B
 int CItem_CanFireEquipEvent(int layer); // 0x00490684
+
+/* Something that a function goes on with after the events that it runs. */
+typedef struct HeldItem HeldItem;
+struct HeldItem {
+	CItem *item;
+	HeldItem *outer;
+};
+
+int CItem_IsOrHolds(CItem *thing, CItem *place); // Custom
+void CItem_Hold(HeldItem *held, CItem *item); // Custom
+void CItem_LetGo(HeldItem *held); // Custom
+int CItem_IsGoing(CItem *item); // Custom
+void CItem_DeleteLate(void); // Custom
 int CItem_TransferTo(CItem *item, CLocation *loc); // 0x004906A6
 void CItem_SetLocationDropAtFeet(CItem *item, CLocation *loc); // 0x004906F3
 void CMobile_SetLocation_VT(CItem *self, CLocation *loc); // 0x0049070C

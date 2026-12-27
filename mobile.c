@@ -1028,11 +1028,18 @@ CMobileManager_CombatHeartBeat(uint32_t tickCount)
  * 0x0046D9B2 - CMobile::OnDeath_Wrap
  *
  * Dispatches the virtual OnDeath(attacker, deathFlag).
+ *
+ * FIXED: a script may delete the creature in a Death or SawDeath event. The
+ * binary and its callers go on with freed memory.
  */
 void
 CMobile_OnDeath_Wrap(CMobile *this, uintptr_t attacker, int deathFlag)
 {
+	HeldItem held;
+
+	CItem_Hold(&held, (CItem *)this);
 	((void (*)(void *, uintptr_t, int))VT_FN((CItem *)this, VT_ON_DEATH))(this, attacker, deathFlag);
+	CItem_LetGo(&held);
 }
 
 /*
@@ -2772,11 +2779,13 @@ FindCorpseBySerial(uint32_t serial)
  * FIXED: the binary stores operator new's result and uses it unguarded,
  * so an allocation failure dereferences NULL at the constructor call.
  * Returns NULL instead, which skips the death sequence rather than
- * crashing.
+ * crashing. A script of the creature may also delete the corpse and let the
+ * death go on. The binary then runs the corpse's event in freed memory.
  */
 CCorpse *
 CMobile_CreateCorpse(CMobile *mob, CMobile *attacker, int dropLoot)
 {
+	HeldItem held;
 	CCorpse *corpse;
 	CItem *item;
 	CLocation *mobLoc;
@@ -2912,9 +2921,9 @@ free_node:
 
 	ret = (int)(intptr_t)Entity_ExecuteEvent(&mob->container.item.resourceEntity.entity, 0x04, attackerSerial, corpseSerial);
 
+	corpse = FindCorpseBySerial(corpseSerial);
 	if (ret == 0) {
 		// The binary tests the corpse for NULL twice in a row.
-		corpse = FindCorpseBySerial(corpseSerial);
 		if (corpse != NULL)
 			if (corpse != NULL)
 				((void (*)(void *))VT_FN(&corpse->container.item, VT_DELETE))(&corpse->container.item);
@@ -2943,6 +2952,7 @@ free_node:
 		return NULL;
 	}
 
+	CItem_Hold(&held, (CItem *)corpse);
 	for (slot = 0; slot < 26; slot++) {
 		item = mob->equipment[slot];
 		if (item == NULL)
@@ -3018,6 +3028,7 @@ free_node:
 		// Schedules corpse decay at 0x690 = 1680 ticks.
 		ScheduleEvent(0x690, corpse->container.item.serial, 1, 0, 0);
 	}
+	CItem_LetGo(&held);
 
 	return corpse;
 }

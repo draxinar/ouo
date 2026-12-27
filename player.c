@@ -1593,10 +1593,14 @@ CPlayer_ProcessDeathItems(CMobile *mob, CItem *container, CItem *corpse, CVector
  * 1.26.4b+ removed the death gump and packet 0x2C entirely, leaving the
  * ghost permanently frozen. Added ScheduleEvent for TIMER_EVENT_UNFREEZE
  * (type 14) with a 3-tick delay to auto-clear the flag.
+ *
+ * FIXED: a script of the player may delete the corpse and let the death go
+ * on, as in CMobile_CreateCorpse.
  */
 void
 CPlayer_OnDeath(CPlayer *this, CItem *attacker, int flag)
 {
+	HeldItem held;
 	CLocation tmpLoc;
 	uint8_t deathPacket[4];
 	CLocation savedLoc;
@@ -1619,6 +1623,7 @@ CPlayer_OnDeath(CPlayer *this, CItem *attacker, int flag)
 	CItem *ghostItem;
 	uint16_t bodyType;
 	CLocation *mobLoc;
+	int goesOn;
 
 	if (VT_IsDead((CItem *)this))
 		return;
@@ -1705,13 +1710,15 @@ CPlayer_OnDeath(CPlayer *this, CItem *attacker, int flag)
 	else
 		attackerSerial = 0;
 
-	if (!Entity_ExecuteEvent(&((CItem *)this)->resourceEntity.entity, 0x04, attackerSerial, corpseSerial)) {
-		tempFind = CWorld_FindBySerial(g_World, corpseSerial);
-		if (tempFind != NULL && ((int (*)(void *))VT_FN(tempFind, VT_HAS_CORPSE_EQ))(tempFind))
-			corpse = tempFind;
-		else
-			corpse = NULL;
+	goesOn = Entity_ExecuteEvent(&((CItem *)this)->resourceEntity.entity, 0x04, attackerSerial, corpseSerial) != NULL;
 
+	tempFind = CWorld_FindBySerial(g_World, corpseSerial);
+	if (tempFind != NULL && ((int (*)(void *))VT_FN(tempFind, VT_HAS_CORPSE_EQ))(tempFind))
+		corpse = tempFind;
+	else
+		corpse = NULL;
+
+	if (!goesOn) {
 		// Delete corpse (binary has redundant NULL check)
 		if (corpse != NULL) {
 			if (corpse != NULL)
@@ -1739,6 +1746,7 @@ CPlayer_OnDeath(CPlayer *this, CItem *attacker, int flag)
 	else
 		corpse = NULL;
 
+	CItem_Hold(&held, corpse);
 	if (corpse == NULL)
 		goto final_section;
 
@@ -1865,6 +1873,7 @@ final_section:
 	((void (*)(void *, void *))VT_FN((CItem *)this, VT_DROP_AT_FEET))((CItem *)this, &savedLoc);
 
 	CMobile_SetAllCurrentStats(&this->mobile, 0);
+	CItem_LetGo(&held);
 
 	// If flag==0, delete corpse (binary has redundant NULL check)
 	if (flag == 0) {

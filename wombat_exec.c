@@ -7045,22 +7045,6 @@ Script_deleteObjectNoFall(uint32_t serial)
 }
 
 /*
- * Custom - isOrHolds
- *
- * Returns 1 if place is thing or lies in it, at any depth. The parts of a ship
- * lie in the ship, its hold among them.
- */
-static int
-isOrHolds(CItem *thing, CItem *place)
-{
-	for (; place != NULL; place = place->parent) {
-		if (place == thing || (place->multiPtr != NULL && place->multiPtr->serial == thing->serial))
-			return 1;
-	}
-	return 0;
-}
-
-/*
  * 0x00411E64 - putObjContainer
  *
  * Moves the item into the named container. Refuses mobiles, locked
@@ -7088,7 +7072,7 @@ Script_putObjContainer(uint32_t thingSerial, uint32_t containerSerial)
 		return 0;
 
 	container = FindContainerValidated(containerSerial, "putObjContainer (container)");
-	if (container == NULL || isOrHolds(thing, container))
+	if (container == NULL || CItem_IsOrHolds(thing, container))
 		return 0;
 
 	{
@@ -7142,7 +7126,7 @@ Script_toMobile(uint32_t thingSerial, uint32_t mobileSerial)
 		return 0;
 
 	mobile = FindMobileValidated(mobileSerial, "toMobile (mobile)");
-	if (mobile == NULL || isOrHolds(thing, mobile))
+	if (mobile == NULL || CItem_IsOrHolds(thing, mobile))
 		return 0;
 
 	{
@@ -7184,7 +7168,7 @@ Script_putMobContainer(uint32_t thingSerial, uint32_t containerSerial)
 		return 0;
 
 	container = FindMobileEntityValidated(containerSerial, "putMobContainer (container)");
-	if (container == NULL || isOrHolds(thing, container))
+	if (container == NULL || CItem_IsOrHolds(thing, container))
 		return 0;
 
 	{
@@ -7230,7 +7214,7 @@ Script_equipObj(uint32_t itemSerial, uint32_t targetSerial, int layer)
 		return 0;
 
 	layerByte = (uint8_t)layer;
-	if (layerByte >= nelem(((CMobile *)target)->equipment) || isOrHolds(item, target))
+	if (layerByte >= nelem(((CMobile *)target)->equipment) || CItem_IsOrHolds(item, target))
 		return 0;
 
 	CVector_Constructor(&vec, &typeFlag);
@@ -11709,7 +11693,7 @@ Script_giveItem(uint32_t mobSerial, uint32_t itemSerial)
 		return 0;
 
 	equip = target->equipment[i];
-	if (isOrHolds(item, equip))
+	if (CItem_IsOrHolds(item, equip))
 		return 0;
 
 	((void (*)(void *))VT_FN(item, VT_HIDE))(item);
@@ -13846,6 +13830,8 @@ Script_getFirstVisableTargetInRange(uint32_t serial, int range)
  * 0x004195B3 - isValid
  *
  * CWorld_FindBySerial, return 1 if found, 0 if not.
+ *
+ * MODIFIED: returns 0 for a thing that CItem_DeleteLate is to delete, too.
  */
 int
 Script_isValid(uint32_t serial)
@@ -13853,7 +13839,7 @@ Script_isValid(uint32_t serial)
 	CItem *ent;
 
 	ent = CWorld_FindBySerial(g_World, serial);
-	if (ent == NULL)
+	if (ent == NULL || CItem_IsGoing(ent))
 		return 0;
 	return 1;
 }
@@ -16058,7 +16044,7 @@ Script_depositIntoBank(uint32_t mobileSerial, uint32_t entitySerial, int amount)
 	if (mob == NULL)
 		return 2;
 	entity = FindEntityValidated(entitySerial, "depositIntoBank");
-	if (entity == NULL || isOrHolds(entity, mob) || entity == ((CMobile *)mob)->equipment[29])
+	if (entity == NULL || CItem_IsOrHolds(entity, mob) || entity == ((CMobile *)mob)->equipment[29])
 		return 2;
 	return CMobile_PutMoneyInBank((CMobile *)mob, entity, amount);
 }

@@ -29,6 +29,7 @@ shadowVariable
 ctunullpointer
 nullPointer
 autoVariables
+danglingLifetime:item.c
 uselessAssignmentPtrArg
 pointerSize
 CastAddressToIntegerAtReturn

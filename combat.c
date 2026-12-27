@@ -1438,6 +1438,11 @@ Combat_CalcArmorAbsorption(CItem *attacker, CItem *defender, CItem **weapon_ptr,
  * Resolves one hit: validates the combatants, applies armor absorption,
  * halves damage, fires the washit script event and handles HP/stamina
  * drain or death. Returns 0 when target died, 1 otherwise.
+ *
+ * FIXED: leaves the target alone that a script deletes when the fame or the
+ * karma of the attacker changes. The binary goes on with freed memory.
+ *
+ * CUSTOM: a target that CItem_DeleteLate is to delete takes no more damage.
  */
 int
 Combat_DamageResolve(CMobile *attacker, CMobile *target, int damage, CItem *weapon, int flag)
@@ -1456,7 +1461,7 @@ Combat_DamageResolve(CMobile *attacker, CMobile *target, int damage, CItem *weap
 	if (target->container.item.parent != NULL)
 		return 0;
 
-	if (VT_IsDead((CItem *)target))
+	if (VT_IsDead((CItem *)target) || CItem_IsGoing((CItem *)target))
 		return 0;
 
 	targetIsPlayer = VT_IsPlayer((CItem *)target);
@@ -1585,6 +1590,8 @@ Combat_DamageResolve(CMobile *attacker, CMobile *target, int damage, CItem *weap
 				karmaGain = -CMobile_GetAdjKarma(target);
 
 			((void (*)(void *, int, int))VT_FN((CItem *)attacker, VT_FAME_KARMA_CHANGE))(attacker, victimFame, karmaGain);
+			if (World_ValidateEntity((CItem *)target, tgtSer) == NULL)
+				return 0;
 		}
 
 		if (attacker != NULL && VT_IsPlayer((CItem *)attacker) && target != NULL && VT_IsPlayer((CItem *)target)) {

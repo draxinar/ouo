@@ -22,6 +22,7 @@
 #include "entitymanager.h"
 #include "main.h"
 #include "multi.h"
+#include "npc.h"
 #include "packet_handler.h"
 #include "packet_manager.h"
 #include "player.h"
@@ -49,6 +50,13 @@ static void CItem_ScanNearbyCampfire(CItem *item); // 0x00488FFE
 static int CItem_MultiContainerCheck(CItem *this, CItem *container); // 0x004891A5
 static int CItem_GetSortKey(CItem *item); // 0x00490C6D
 static int Hint_WakeCarriedMagic(CItem *item); // Custom (FEAT_HINT_RUMORS)
+static int deleteLater(CItem *thing);          // Custom
+
+// Custom - the innermost one
+static HeldItem *g_heldItems;
+
+// Custom - the serials of what CItem_DeleteLate is to delete
+static CVector g_lateDeletes;
 
 // 0x006CA900 - recursion guard for weight subtraction propagation
 static uint32_t g_weightSubtractCount;
@@ -1459,6 +1467,9 @@ CMobile_ScalarDelete(CMobile *mob, int flags)
  * Runs PrepareDelete, then returns 1 only if the entity is still
  * reachable via the serial hash - i.e. the delete event did not already
  * destroy it.
+ *
+ * FIXED: returns 0 for something that is held (CItem_Hold). The binary lets
+ * a script delete it, and goes on with freed memory after the event.
  */
 int
 CItem_DeleteCheck1(CItem *item)
@@ -1467,7 +1478,9 @@ CItem_DeleteCheck1(CItem *item)
 
 	serial = item->serial;
 	CItem_PrepareDelete(item);
-	return (CWorld_FindBySerial(g_World, serial) == item) ? 1 : 0;
+	if (CWorld_FindBySerial(g_World, serial) != item)
+		return 0;
+	return !deleteLater(item);
 }
 
 /*
@@ -6617,4 +6630,139 @@ Hint_WakeCarriedMagic(CItem *item)
 	serial = CMobile_GetSerial((CMobile *)item);
 	Entity_ExecuteEvent(&item->resourceEntity.entity, 0x31, (uint32_t)item->decayCount, (uint32_t)item->decayCount);
 	return CWorld_FindBySerial(g_World, serial) == (CItem *)item;
+}
+
+/*
+ * Custom - CItem_IsOrHolds
+ *
+ * Returns 1 if place is thing or lies in it, at any depth. The parts of a ship
+ * lie in the ship, its hold among them.
+ */
+int
+CItem_IsOrHolds(CItem *thing, CItem *place)
+{
+	for (; place != NULL; place = place->parent) {
+		if (place == thing || (place->multiPtr != NULL && place->multiPtr->serial == thing->serial))
+			return 1;
+	}
+	return 0;
+}
+
+/*
+ * Custom - CItem_Hold
+ *
+ * Keeps item in memory while the caller runs events and goes on with it. A
+ * script that deletes the item, or what holds it, has that deleted by
+ * CItem_DeleteLate. held belongs to the caller, until CItem_LetGo.
+ */
+void
+CItem_Hold(HeldItem *held, CItem *item)
+{
+	held->item = item;
+	held->outer = g_heldItems;
+	g_heldItems = held;
+}
+
+/*
+ * Custom - CItem_LetGo
+ *
+ * Ends the CItem_Hold of held, the last one that is at work.
+ */
+void
+CItem_LetGo(HeldItem *held)
+{
+	g_heldItems = held->outer;
+}
+
+/*
+ * Custom - CItem_IsGoing
+ *
+ * Returns 1 if item, or what it lies in, has been deleted while it was held.
+ */
+int
+CItem_IsGoing(CItem *item)
+{
+	uintptr_t *p;
+	CItem *thing;
+
+	for (p = (uintptr_t *)g_lateDeletes.begin; p != (uintptr_t *)g_lateDeletes.end; p++) {
+		thing = CWorld_FindBySerial(g_World, (uint32_t)*p);
+		if (thing != NULL && CItem_IsOrHolds(thing, item))
+			return 1;
+	}
+	return 0;
+}
+
+/*
+ * Custom - deleteLater
+ *
+ * Returns 1 if thing, or something in it, is held. CItem_DeleteLate deletes
+ * thing then. The scripts of thing and of what it holds end at once, and the
+ * creature at its turn (g_currentNPC) is none any more, as when it is deleted.
+ * Returns 0 if the caller is to delete thing, and CItem_DeleteLate has nothing
+ * to do with it.
+ */
+static int
+deleteLater(CItem *thing)
+{
+	HeldItem *held;
+	CExecThread *thread;
+	uintptr_t *late;
+	int isInUse = 0;
+
+	for (held = g_heldItems; held != NULL; held = held->outer)
+		isInUse |= CItem_IsOrHolds(thing, held->item);
+	for (late = (uintptr_t *)g_lateDeletes.begin; late != (uintptr_t *)g_lateDeletes.end; late++) {
+		if (*late == thing->serial)
+			break;
+	}
+	if (!isInUse) {
+		if (late != (uintptr_t *)g_lateDeletes.end)
+			*late = 0;
+		return 0;
+	}
+
+	if (late == (uintptr_t *)g_lateDeletes.end)
+		CVector_PushBack(&g_lateDeletes, thing->serial);
+	for (thread = g_activeThreadList.head; thread != NULL; thread = thread->activeNext) {
+		if (thread->scriptRef != NULL && CItem_IsOrHolds(thing, ((ScriptAttachNode *)thread->scriptRef)->entity))
+			ThreadList_FinishThread(&g_activeThreadList, thread, 1);
+	}
+	if (thing == (CItem *)g_currentNPC)
+		g_currentNPC = NULL;
+	return 1;
+}
+
+/*
+ * Custom - CItem_DeleteLate
+ *
+ * Deletes what scripts have deleted while it was held, as Script_deleteObject
+ * does. Server_Loop calls it between two passes, when nothing is held.
+ */
+void
+CItem_DeleteLate(void)
+{
+	CItem *item;
+	CVector above;
+	uintptr_t *serial;
+	char type = 0;
+	int i, n;
+
+	n = (int)CVector_GetCount(&g_lateDeletes);
+	if (n == 0)
+		return;
+	for (i = 0; i < n; i++) {
+		serial = (uintptr_t *)g_lateDeletes.begin + i;
+		item = CWorld_FindBySerial(g_World, (uint32_t)*serial);
+		*serial = 0;
+		if (item == NULL)
+			continue;
+		CVector_Constructor(&above, &type);
+		if (!item->resourceEntity.entity.removedFromWorld && !((int (*)(void *))VT_FN(item, VT_HAS_CONTAINER))(item))
+			CItem_GetContainerItems(item, &above);
+		((void (*)(void *))VT_FN(item, VT_DELETE))(item);
+		CBlockManager_RestoreItems(&g_SpatialGrid, &above);
+		CVector_Destructor(&above);
+	}
+	CVector_Erase(&g_lateDeletes, g_lateDeletes.begin, (uintptr_t *)g_lateDeletes.begin + n);
 }

@@ -189,7 +189,8 @@ StaticInit_WeaponManager(void)
  * dispatch and Sleep(0); listen socket uses CListenSocket (ORPHANED in
  * the binary); shutdown saves world state (no binary equivalent) and
  * closes the files, which the binary leaves to the destructor of g_Config.
- * A stop while the world loads ends the process at once.
+ * A stop while the world loads ends the process at once. Each pass deletes
+ * what scripts have deleted while it was held (CItem_DeleteLate).
  * FIXED: 10-second warning threshold (binary has > 0xA).
  *
  * CUSTOM skips (Win32-only, no Linux equivalent): dialog HWND spin-wait,
@@ -276,6 +277,9 @@ Server_Loop(void)
 			Account_ReloadAll();
 		}
 
+		// CUSTOM: what scripts deleted while it was in use.
+		CItem_DeleteLate();
+
 		if (g_GameTick - lastPeriodicTime >= 0x258) {
 			lastPeriodicTime = g_GameTick;
 			Noop_467FEB();
@@ -330,6 +334,7 @@ Server_Loop(void)
 
 	// CUSTOM: world-state persistence (binary has no disk-save path).
 	Watchdog_Shutdown();
+	CItem_DeleteLate();
 	if (SaveDynamic0() != 0)
 		failed = 1;
 	if (Account_SaveAll() != 0)
