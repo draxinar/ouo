@@ -5075,7 +5075,8 @@ HandlePacket_GROUPS(CPlayer *this, uint8_t *buf)
  * 0..250 before reading any entry. The binary also looks for a thing in
  * any of 256 equipment slots, and a second time for one that it has
  * handed over at its first entry. Reject a list with a layer that is
- * not the shop's, or with a thing that comes twice or not at all.
+ * not the shop's, or with a thing that comes twice or not at all. A script
+ * that deletes the vendor in the middle has them deleted after the sale.
  */
 void
 HandlePacket_OFFERACCEPT(CPlayer *this, uint8_t *buf)
@@ -5090,6 +5091,7 @@ HandlePacket_OFFERACCEPT(CPlayer *this, uint8_t *buf)
 	// GetByte writes layer at base + i*0xC + 0, GetDWord writes
 	// serial at base + i*0xC + 4, GetWord writes qty at base + i*0xC + 8.
 	BuyEntry entries[250];
+	HeldItem held;
 
 	off = 0;
 	GetDWord(buf, &off, &vendorSerial);
@@ -5122,7 +5124,9 @@ HandlePacket_OFFERACCEPT(CPlayer *this, uint8_t *buf)
 		}
 	}
 
+	CItem_Hold(&held, vendor);
 	CMobile_ProcessBuyList((CMobile *)vendor, this, numItems, entries);
+	CItem_LetGo(&held);
 }
 
 /*
@@ -5136,7 +5140,8 @@ HandlePacket_OFFERACCEPT(CPlayer *this, uint8_t *buf)
  * vendor, so a large count writes past it - up to 65535 entries. Reject
  * a count above 250 before reading any entry. The binary also pays for a
  * thing at each of its entries. Reject a list with a thing that comes
- * twice or not at all.
+ * twice or not at all. A script that deletes the vendor in the middle has
+ * them deleted after the sale.
  */
 void
 HandlePacket_SHOP_OFFER(CPlayer *this, uint8_t *buf)
@@ -5150,6 +5155,7 @@ HandlePacket_SHOP_OFFER(CPlayer *this, uint8_t *buf)
 	// GetDWord writes serial at base + i*0xC + 4, GetWord writes
 	// amount at base + i*0xC + 8. ProcessSellOffer reads same offsets.
 	SellEntry entries[250];
+	HeldItem held;
 
 	off = 0;
 	GetDWord(buf, &off, &vendorSerial);
@@ -5176,7 +5182,9 @@ HandlePacket_SHOP_OFFER(CPlayer *this, uint8_t *buf)
 	if (!VT_IsVendor(vendor))
 		return;
 
+	CItem_Hold(&held, vendor);
 	CMobile_ProcessSellOffer((CMobile *)vendor, this, (int)(itemCount & 0xFFFF), entries);
+	CItem_LetGo(&held);
 }
 
 /*

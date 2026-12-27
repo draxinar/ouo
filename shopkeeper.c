@@ -401,7 +401,10 @@ Vendor_SplitItem(CItem *srcItem, int amount)
  * The binary also searches a container that the vendor lacks, which is now
  * an order that cannot be fulfilled. It takes any quantity of a thing in
  * equipment[27], so that the price can overflow. The quantity goes up to
- * what is there, as for equipment[26].
+ * what is there, as for equipment[26]. The script of a thing may delete
+ * another one of the list in its CanBuy event, and that of a new thing may
+ * delete the new thing, the thing it is made from or the player's pack. The
+ * binary goes on with a NULL, or with freed memory.
  */
 void
 CMobile_ProcessBuyList(CMobile *this, CPlayer *player, int numItems, BuyEntry *entries)
@@ -410,6 +413,7 @@ CMobile_ProcessBuyList(CMobile *this, CPlayer *player, int numItems, BuyEntry *e
 	CItem *item;
 	CItem *newItem;
 	CItem *backpack;
+	HeldItem held, heldItem;
 	CItem *goldItem;
 	CItem *cont;
 	int totalPrice;
@@ -517,8 +521,11 @@ CMobile_ProcessBuyList(CMobile *this, CPlayer *player, int numItems, BuyEntry *e
 	loc.y = 0xFFFF;
 	loc.z = 0;
 
+	CItem_Hold(&held, backpack);
 	for (i = 0; i < numItems; i++) {
 		item = CContainer_FindItemBySerial((CContainer *)this->equipment[ent[i].layer & 0xFF], ent[i].serial);
+		if (item == NULL)
+			continue;
 
 		if ((ent[i].layer & 0xFF) == 0x1b) {
 			if (((int (*)(void *))VT_FN(item, VT_HAS_RESOURCE_FLAG))(item)) {
@@ -583,6 +590,7 @@ CMobile_ProcessBuyList(CMobile *this, CPlayer *player, int numItems, BuyEntry *e
 			continue;
 		}
 
+		CItem_Hold(&heldItem, item);
 		if (((int (*)(void *))VT_FN(item, VT_HAS_RESOURCE_FLAG))(item)) {
 			((int (*)(void *))VT_FN(item, VT_GET_FLAGS))(item);
 
@@ -683,7 +691,7 @@ CMobile_ProcessBuyList(CMobile *this, CPlayer *player, int numItems, BuyEntry *e
 					CString scriptStr;
 					CString_DefaultConstructor(&scriptStr);
 					if (CItem_GetAfterShopScript(item, &scriptStr))
-						Entity_AttachScript(newItem, CString_GetBuffer(&scriptStr), 1);
+						Entity_AttachHeld(newItem, CString_GetBuffer(&scriptStr));
 					CString_Destructor(&scriptStr);
 				}
 
@@ -691,7 +699,9 @@ CMobile_ProcessBuyList(CMobile *this, CPlayer *player, int numItems, BuyEntry *e
 					newItem = NULL;
 			}
 		}
+		CItem_LetGo(&heldItem);
 	}
+	CItem_LetGo(&held);
 
 	if (playerGold < totalPrice)
 		goto cannot_afford;
@@ -1032,11 +1042,16 @@ Vendor_MergeIntoStock(CItem *item, CContainer *stockCont)
  *
  * Processes a sell offer from a player. Validates items, computes
  * prices, transfers gold, fires shop events.
+ *
+ * FIXED: the script of a thing may delete another one or the player's pack in
+ * its Shop event, and that of the gold the pack. The binary goes on with a
+ * NULL, or with freed memory.
  */
 void
 CMobile_ProcessSellOffer(CMobile *this, CPlayer *player, int itemCount, SellEntry *entries)
 {
 	CContainer *backpack;
+	HeldItem held;
 	uint16_t totalPrice;
 	int totalItems;
 	int i;
@@ -1128,6 +1143,7 @@ CMobile_ProcessSellOffer(CMobile *this, CPlayer *player, int itemCount, SellEntr
 		return;
 	}
 
+	CItem_Hold(&held, (CItem *)backpack);
 	loc.x = 0xFFFF;
 	loc.y = 0xFFFF;
 	savedGoldSerial = goldItem->serial;
@@ -1151,7 +1167,7 @@ CMobile_ProcessSellOffer(CMobile *this, CPlayer *player, int itemCount, SellEntr
 
 		Entity_ExecuteEvent((CEntity *)item, 0x3B, 1);
 
-		if (CWorld_FindBySerial(g_World, ent[i].serial) != item)
+		if (item == NULL || CWorld_FindBySerial(g_World, ent[i].serial) != item)
 			continue;
 
 		itemAmount = ((int (*)(void *))VT_FN(item, VT_GET_ITEM_AMOUNT))(item);
@@ -1176,6 +1192,7 @@ CMobile_ProcessSellOffer(CMobile *this, CPlayer *player, int itemCount, SellEntr
 			}
 		}
 	}
+	CItem_LetGo(&held);
 
 	PacketManager_MakePacket_OFFERACCEPT(obuf, this->container.item.serial, 0);
 	SendToClient((CItem *)player, obuf, -1);
