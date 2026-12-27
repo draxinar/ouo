@@ -24,6 +24,8 @@ static void CTradeSession_MoveItems(CTradeSession *session); // 0x004D9F08
 static void CancelAllTrades(CTradeSession **listHead); // 0x004D9930
 static void CTradeSessionList_Destructor(CTradeSession **this); // 0x004D97A7
 static void *CTradeSessionList_Constructor(CTradeSession **this); // 0x004D9790
+static void Trade_Unlink(CTradeSession *session);
+static void Trade_GiveAll(CItem *container, CPlayer *player);
 
 /*
  * 0x004D9790 - CTradeSessionList::CTradeSessionList
@@ -208,13 +210,17 @@ CTradeSession_CreateSession(CTradeSession *this, CPlayer *player1, CPlayer *play
  *
  * FIXED: leaves a container alone that is being deleted, since its destructor
  * cancels the trade. The binary deletes it twice.
+ *
+ * FIXED: unlinks the session first. A script that is asked about an item on its
+ * way into the pack may kill a player, which cancels the player's trades. The
+ * binary goes on with the session that has been freed.
  */
 void
 CTradeSession_ReturnItems(CTradeSession *session)
 {
-	CItem *child;
 	uint8_t obuf[0x30];
-	CTradeSession *prev;
+
+	Trade_Unlink(session);
 
 	// Validation touch - results ignored.
 	CWorld_FindBySerial(g_World, session->container1->serial);
@@ -222,36 +228,8 @@ CTradeSession_ReturnItems(CTradeSession *session)
 	CWorld_FindBySerial(g_World, ((CItem *)session->player1)->serial);
 	CWorld_FindBySerial(g_World, ((CItem *)session->player2)->serial);
 
-	while (((CContainer *)session->container1)->contents != NULL) {
-		child = ((CContainer *)session->container1)->contents;
-		((void (*)(CItem *))VT_FN(child, VT_HIDE))(child);
-		if (((int (*)(CItem *, CItem *, int))VT_FN((CItem *)session->player1, VT_EQUIP_ITERATE))((CItem *)session->player1, child, 0) != 0 ||
-		        (CEntity_GetBodyType(child) & 0xFFFF) == 0xEED) {
-			((void (*)(CItem *, CMobile *))VT_FN(child, VT_ADD_TO_EQUIP))(child, &session->player1->mobile);
-		} else {
-			((void (*)(CItem *, CLocation *))VT_FN(child, VT_DROP_AT_FEET))(child, CEntity_GetLocation(&((CItem *)session->player1)->resourceEntity.entity));
-		}
-	}
-
-	while (((CContainer *)session->container2)->contents != NULL) {
-		child = ((CContainer *)session->container2)->contents;
-		((void (*)(CItem *))VT_FN(child, VT_HIDE))(child);
-		if (((int (*)(CItem *, CItem *, int))VT_FN((CItem *)session->player2, VT_EQUIP_ITERATE))((CItem *)session->player2, child, 0) != 0 ||
-		        (CEntity_GetBodyType(child) & 0xFFFF) == 0xEED) {
-			((void (*)(CItem *, CMobile *))VT_FN(child, VT_ADD_TO_EQUIP))(child, &session->player2->mobile);
-		} else {
-			((void (*)(CItem *, CLocation *))VT_FN(child, VT_DROP_AT_FEET))(child, CEntity_GetLocation(&((CItem *)session->player2)->resourceEntity.entity));
-		}
-	}
-
-	if (g_TradeSessionList == session) {
-		g_TradeSessionList = session->next;
-	} else {
-		prev = g_TradeSessionList;
-		while (prev->next != session)
-			prev = prev->next;
-		prev->next = session->next;
-	}
+	Trade_GiveAll(session->container1, session->player1);
+	Trade_GiveAll(session->container2, session->player2);
 
 	PacketManager_MakePacket_TRADE(obuf, 1, session->container1->serial, 0, 0, "");
 	SendToClient((CItem *)session->player1, obuf, -1);
@@ -305,39 +283,65 @@ SetTradeAcceptState(CTradeSession *session, uint32_t accept1, uint32_t accept2)
  *
  * Cross-transfers container1 items to player2 and container2 items
  * to player1, then closes the session via CloseTrade.
+ *
+ * FIXED: unlinks the session first, as CTradeSession_ReturnItems does.
  */
 static void
 CTradeSession_MoveItems(CTradeSession *session)
 {
-	CItem *child;
 	CTradeSession *sess2, *sess3;
 
-	while (((CContainer *)session->container1)->contents != NULL) {
-		child = ((CContainer *)session->container1)->contents;
-		((void (*)(CItem *))VT_FN(child, VT_HIDE))(child);
-		if (((int (*)(CItem *, CItem *, int))VT_FN((CItem *)session->player2, VT_EQUIP_ITERATE))((CItem *)session->player2, child, 0) != 0 ||
-		        (CEntity_GetBodyType(child) & 0xFFFF) == 0xEED) {
-			((void (*)(CItem *, CMobile *))VT_FN(child, VT_ADD_TO_EQUIP))(child, &session->player2->mobile);
-		} else {
-			((void (*)(CItem *, CLocation *))VT_FN(child, VT_DROP_AT_FEET))(child, CEntity_GetLocation(&((CItem *)session->player2)->resourceEntity.entity));
-		}
-	}
-
-	while (((CContainer *)session->container2)->contents != NULL) {
-		child = ((CContainer *)session->container2)->contents;
-		((void (*)(CItem *))VT_FN(child, VT_HIDE))(child);
-		if (((int (*)(CItem *, CItem *, int))VT_FN((CItem *)session->player1, VT_EQUIP_ITERATE))((CItem *)session->player1, child, 0) != 0 ||
-		        (CEntity_GetBodyType(child) & 0xFFFF) == 0xEED) {
-			((void (*)(CItem *, CMobile *))VT_FN(child, VT_ADD_TO_EQUIP))(child, &session->player1->mobile);
-		} else {
-			((void (*)(CItem *, CLocation *))VT_FN(child, VT_DROP_AT_FEET))(child, CEntity_GetLocation(&((CItem *)session->player1)->resourceEntity.entity));
-		}
-	}
+	Trade_Unlink(session);
+	Trade_GiveAll(session->container1, session->player2);
+	Trade_GiveAll(session->container2, session->player1);
 
 	sess2 = session;
 	sess3 = sess2;
 	if (sess3 != NULL)
 		CloseTrade(sess3, 1);
+}
+
+/*
+ * Custom - Trade_Unlink
+ *
+ * Takes the session out of the list of those that anybody can cancel.
+ */
+static void
+Trade_Unlink(CTradeSession *session)
+{
+	CTradeSession **link;
+
+	for (link = &g_TradeSessionList; *link != NULL; link = &(*link)->next) {
+		if (*link == session) {
+			*link = session->next;
+			return;
+		}
+	}
+}
+
+/*
+ * Custom - Trade_GiveAll
+ *
+ * Puts what container holds into the player's pack, or at their feet if the
+ * pack is full. Gold always goes into the pack. What a script puts into the
+ * container meanwhile goes to the player's feet, where no script is asked.
+ */
+static void
+Trade_GiveAll(CItem *container, CPlayer *player)
+{
+	CItem *self = &player->mobile.container.item;
+	CItem *item;
+	int n = 0;
+
+	for (item = ((CContainer *)container)->contents; item != NULL; item = item->spatialNext)
+		n++;
+	while ((item = ((CContainer *)container)->contents) != NULL) {
+		((void (*)(CItem *))VT_FN(item, VT_HIDE))(item);
+		if (n-- > 0 && (((int (*)(CItem *, CItem *, int))VT_FN(self, VT_EQUIP_ITERATE))(self, item, 0) != 0 || (CEntity_GetBodyType(item) & 0xFFFF) == 0xEED))
+			((void (*)(CItem *, CMobile *))VT_FN(item, VT_ADD_TO_EQUIP))(item, &player->mobile);
+		else
+			((void (*)(CItem *, CLocation *))VT_FN(item, VT_DROP_AT_FEET))(item, CEntity_GetLocation(&self->resourceEntity.entity));
+	}
 }
 
 /*
@@ -350,20 +354,13 @@ CTradeSession_MoveItems(CTradeSession *session)
 void
 Trade_ReturnLeftovers(CPlayer *player)
 {
-	CItem *self = &player->mobile.container.item;
-	CItem *cont, *next, *item;
+	CItem *cont, *next;
 
 	for (cont = player->mobile.container.contents; cont != NULL; cont = next) {
 		next = cont->spatialNext;
 		if ((CEntity_GetBodyType(cont) & 0xFFFF) != 0x1E5E || ((CContainer *)cont)->lockOwner != NULL)
 			continue;
-		while ((item = ((CContainer *)cont)->contents) != NULL) {
-			((void (*)(CItem *))VT_FN(item, VT_HIDE))(item);
-			if (((int (*)(CItem *, CItem *, int))VT_FN(self, VT_EQUIP_ITERATE))(self, item, 0) != 0 || (CEntity_GetBodyType(item) & 0xFFFF) == 0xEED)
-				((void (*)(CItem *, CMobile *))VT_FN(item, VT_ADD_TO_EQUIP))(item, &player->mobile);
-			else
-				((void (*)(CItem *, CLocation *))VT_FN(item, VT_DROP_AT_FEET))(item, CEntity_GetLocation(&self->resourceEntity.entity));
-		}
+		Trade_GiveAll(cont, player);
 		((void (*)(CItem *))VT_FN(cont, VT_DELETE))(cont);
 	}
 }

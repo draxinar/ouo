@@ -2934,6 +2934,9 @@ CPlayer_CheckGuardZone(CPlayer *this)
  *
  * CUSTOM (FEAT_SKILL_STEALTH, FEAT_SKILL_MEDITATION): moving spends a
  * stealth step and breaks meditation.
+ *
+ * FIXED: starts again at the head of the list of trades after it has cancelled
+ * one, as CPlayer_CancelTrade does.
  */
 void
 DoMove(CItem *this, int direction, int isPlayer, uint8_t sequence)
@@ -3176,6 +3179,7 @@ next_entity:;
 					continue;
 				if (session != NULL)
 					CloseTrade(session, 1);
+				nextSession = g_TradeSessionList;
 			}
 		}
 	}
@@ -3562,6 +3566,10 @@ CPlayer_HasGMBody(CPlayer *this)
  * 0x00454E46 - CPlayer::CancelTrade
  *
  * Closes any trade session involving this player. Returns 0.
+ *
+ * FIXED: starts again at the head of the list after each one. A script that is
+ * asked about the items of the one may cancel the next. The binary goes on with
+ * the freed one.
  */
 int
 CPlayer_CancelTrade(CPlayer *player)
@@ -3583,6 +3591,7 @@ CPlayer_CancelTrade(CPlayer *player)
 			} else {
 				result = NULL;
 			}
+			nextSession = g_TradeSessionList;
 		}
 		session = nextSession;
 	}
