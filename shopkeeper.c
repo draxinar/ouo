@@ -403,8 +403,8 @@ Vendor_SplitItem(CItem *srcItem, int amount)
  * equipment[27], so that the price can overflow. The quantity goes up to
  * what is there, as for equipment[26]. The script of a thing may delete
  * another one of the list in its CanBuy event, and that of a new thing may
- * delete the new thing, the thing it is made from or the player's pack. The
- * binary goes on with a NULL, or with freed memory.
+ * delete the new thing, the thing it is made from, the vendor's box or the
+ * player's pack. The binary goes on with a NULL, or with freed memory.
  */
 void
 CMobile_ProcessBuyList(CMobile *this, CPlayer *player, int numItems, BuyEntry *entries)
@@ -523,7 +523,8 @@ CMobile_ProcessBuyList(CMobile *this, CPlayer *player, int numItems, BuyEntry *e
 
 	CItem_Hold(&held, backpack);
 	for (i = 0; i < numItems; i++) {
-		item = CContainer_FindItemBySerial((CContainer *)this->equipment[ent[i].layer & 0xFF], ent[i].serial);
+		cont = this->equipment[ent[i].layer & 0xFF];
+		item = cont != NULL ? CContainer_FindItemBySerial((CContainer *)cont, ent[i].serial) : NULL;
 		if (item == NULL)
 			continue;
 
@@ -1043,9 +1044,10 @@ Vendor_MergeIntoStock(CItem *item, CContainer *stockCont)
  * Processes a sell offer from a player. Validates items, computes
  * prices, transfers gold, fires shop events.
  *
- * FIXED: the script of a thing may delete another one or the player's pack in
- * its Shop event, and that of the gold the pack. The binary goes on with a
- * NULL, or with freed memory.
+ * FIXED: the script of a thing may delete another one, the player's pack or
+ * the vendor's boxes in its Shop event, and that of the gold the pack. The
+ * binary goes on with a NULL, or with freed memory. A vendor whose boxes are
+ * gone buys nothing.
  */
 void
 CMobile_ProcessSellOffer(CMobile *this, CPlayer *player, int itemCount, SellEntry *entries)
@@ -1068,7 +1070,7 @@ CMobile_ProcessSellOffer(CMobile *this, CPlayer *player, int itemCount, SellEntr
 	CLocation_Init(&loc);
 
 	backpack = (CContainer *)player->mobile.equipment[21];
-	if (backpack == NULL)
+	if (backpack == NULL || this->equipment[26] == NULL || this->equipment[27] == NULL)
 		return;
 
 	totalPrice = 0;
@@ -1169,6 +1171,8 @@ CMobile_ProcessSellOffer(CMobile *this, CPlayer *player, int itemCount, SellEntr
 
 		if (item == NULL || CWorld_FindBySerial(g_World, ent[i].serial) != item)
 			continue;
+		if (this->equipment[26] == NULL || this->equipment[27] == NULL)
+			continue;
 
 		itemAmount = ((int (*)(void *))VT_FN(item, VT_GET_ITEM_AMOUNT))(item);
 
@@ -1206,6 +1210,9 @@ CMobile_ProcessSellOffer(CMobile *this, CPlayer *player, int itemCount, SellEntr
  * a matching bodyType in equipment[28] (the buy-list). On match,
  * sets g_VendorSawMatch, enforces stock cap (target*1000/buyPrice,
  * min 10) and vendor gold affordability.
+ *
+ * FIXED: a vendor without a buy-list buys nothing. The binary reads it all the
+ * same.
  */
 int
 CShopkeeper_mobileWillBuy(CMobile *vendor, CItem *item)
@@ -1238,6 +1245,8 @@ CShopkeeper_mobileWillBuy(CMobile *vendor, CItem *item)
 	vendorGold = CMobile_AmountGoldInBank(vendor);
 
 	buyContainer = (CContainer *)vendor->equipment[28];
+	if (buyContainer == NULL)
+		return 0;
 
 	for (buyTemplate = buyContainer->contents; buyTemplate != NULL; buyTemplate = buyTemplate->spatialNext) {
 		if (buyTemplate->resourceEntity.entity.bodyType != item->resourceEntity.entity.bodyType)
@@ -1273,6 +1282,9 @@ CShopkeeper_mobileWillBuy(CMobile *vendor, CItem *item)
  * buy and computes price; if vendor can't afford, rejects. On accept,
  * subtracts vendor gold, moves item to equipment[27], moves gold to
  * the player's container, plays coin sound, computes sold-items fee.
+ *
+ * FIXED: a vendor without equipment[27] buys nothing. The binary puts the item
+ * into it all the same.
  */
 void
 CShopkeeper_SellItemFromPlayer(CNPC *npc, CItem *player, CItem *item)
@@ -1296,7 +1308,7 @@ CShopkeeper_SellItemFromPlayer(CNPC *npc, CItem *player, CItem *item)
 		return;
 	}
 
-	templateFound = CShopkeeper_mobileWillBuy(vendor, item);
+	templateFound = vendor->equipment[27] != NULL && CShopkeeper_mobileWillBuy(vendor, item);
 	if (templateFound)
 		price = (uint16_t)CShopkeeper_GetBuyPrice(vendor, item);
 

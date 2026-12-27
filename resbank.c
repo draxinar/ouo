@@ -5214,7 +5214,8 @@ ParseAlignment(char *text)
  * AT-qualified entities (mostly companion NPCs) were losing their
  * poi_cleanup scripts and staying permanent. The entry's script may also
  * delete the entity in its Creation event, where the binary goes on with
- * freed memory.
+ * freed memory. An entry for sale is dropped when the shopkeeper's box is gone.
+ * The binary follows the NULL.
  */
 int
 CTemplateManager_SpawnVendorStock(CItem *mob, char *dataCursor, int *counter, CLocation loc, void *manager, int *colorPtr, uint32_t limit, int depth)
@@ -5613,8 +5614,10 @@ wear_no_fallback:;
 			goto sellable_failed;
 
 		targetContainer = ((CMobile *)mob)->equipment[26];
-		if (targetContainer == NULL)
+		if (targetContainer == NULL) {
 			CTemplateManager_SpawnVendorStock_DebugBreak();
+			goto sellable_failed;
+		}
 		if (((CContainer *)targetContainer)->lockOwner != NULL)
 			CTemplateManager_SpawnVendorStock_DebugBreak();
 		goto sellable_done;
