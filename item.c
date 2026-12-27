@@ -5029,6 +5029,9 @@ CItem_EmoteHuedCUString_VT(CItem *self, CItem *target, uint32_t serial, uint16_t
  * even when they are closer than items already collected. The array is
  * not overrun; the policy is first-come. We keep the same budget and
  * swap the farthest entry for the incoming item when it is closer.
+ *
+ * FIXED: skips an entity that the script of another one has deleted, where
+ * the binary speaks to freed memory.
  */
 int
 Convo_NotifyNearbyNPCs(uint32_t speakerSerial, CLocation *loc, const char *text, int range)
@@ -5036,6 +5039,7 @@ Convo_NotifyNearbyNPCs(uint32_t speakerSerial, CLocation *loc, const char *text,
 	int blockBuf[256];
 	CItem *scriptItems[256];
 	int scriptDist[256];
+	uint32_t serials[256];
 	int count = 0;
 	int i, j, bestIdx, bestDist, dist;
 	int maxDist = 0;
@@ -5095,7 +5099,11 @@ Convo_NotifyNearbyNPCs(uint32_t speakerSerial, CLocation *loc, const char *text,
 		}
 	}
 
+	for (i = 0; i < count; i++)
+		serials[i] = scriptItems[i]->serial;
 	for (i = 0; i < count; i++) {
+		if (World_ValidateEntity(scriptItems[i], serials[i]) == NULL)
+			continue;
 		if (!Entity_ExecuteEvent(&scriptItems[i]->resourceEntity.entity, 0, speakerSerial, text))
 			return 0;
 	}

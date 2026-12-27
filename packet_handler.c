@@ -7056,10 +7056,14 @@ TriggerEdit_Op545E(CItem *ent, const char *data)
  * one that inherits from it and is loaded from now on. An old one goes on for
  * the scripts that inherit from it already. The binary gives everything the old
  * one again when there is such a script.
+ *
+ * FIXED: takes down serials. A creation event may delete something else that
+ * has the script, which the binary then finds in freed memory.
  */
 static void
 TriggerEdit_Op546F(const char *scriptName)
 {
+	CItem *entity;
 	CVector vec;
 	char typeFlag = 0;
 	ScriptAttachNode *node;
@@ -7091,12 +7095,7 @@ TriggerEdit_Op546F(const char *scriptName)
 
 		// Compare script name: CScript->name at offset 0x00
 		if (strcmp(*(char **)node->scriptClassPtr, scriptName) == 0) {
-			// push_back takes a const T & and copies through it, so
-			// what lands in the vector is the entity pointer. Taking
-			// the address here would leave the vector pointing into a
-			// node CResourceEntity_RemoveScriptNode frees on the next
-			// line.
-			CVector_PushBack(&vec, (uintptr_t)node->entity);
+			CVector_PushBack(&vec, ((CItem *)node->entity)->serial);
 			CResourceEntity_RemoveScriptNode((CItem *)node->entity, node);
 		}
 
@@ -7133,7 +7132,9 @@ advance:
 	// comes first in the list.
 	p = (uintptr_t *)vec.begin;
 	while (p < (uintptr_t *)vec.end) {
-		Entity_AttachScript((CItem *)*p, scriptName, 1);
+		entity = CWorld_FindBySerial(g_World, (uint32_t)*p);
+		if (entity != NULL)
+			Entity_AttachScript(entity, scriptName, 1);
 		p++;
 	}
 

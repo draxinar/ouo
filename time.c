@@ -234,6 +234,9 @@ CLightManager_UnregisterScript(ScriptAttachNode *scriptNode)
  *
  * Fires event 0x26 on every entity subscribed to light changes when
  * either moon phase has changed.
+ *
+ * FIXED: takes down the serials first. A script may delete another entity
+ * of the list, and the binary goes on with freed memory.
  */
 void
 CLightManager_NotifyMoonChange(int trammelChanged, int feluccaChanged)
@@ -241,18 +244,30 @@ CLightManager_NotifyMoonChange(int trammelChanged, int feluccaChanged)
 	CResListNode *node;
 	void *dataPtr;
 	void *scriptNode;
+	CVector serials;
+	char type = 0;
+	int i;
 
+	CVector_Constructor(&serials, &type);
 	node = CResList_Begin(&g_lightScriptList);
 	while (CResList_IsValid(&g_lightScriptList, node)) {
 		dataPtr = CResList_GetData(&g_lightScriptList, node);
 		scriptNode = *(void **)dataPtr;
 		node = CResList_Next(&g_lightScriptList, node);
 
-		if (scriptNode != NULL) {
-			Entity_ExecuteEvent((CEntity *)((ScriptAttachNode *)scriptNode)->entity, 0x26, trammelChanged, feluccaChanged);
-		}
+		if (scriptNode != NULL)
+			CVector_PushBack(&serials, ((CItem *)((ScriptAttachNode *)scriptNode)->entity)->serial);
 	}
+
+	for (i = 0; i < (int)CVector_GetCount(&serials); i++) {
+		CItem *entity = CWorld_FindBySerial(g_World, (uint32_t)((uintptr_t *)serials.begin)[i]);
+
+		if (entity != NULL)
+			Entity_ExecuteEvent(&entity->resourceEntity.entity, 0x26, trammelChanged, feluccaChanged);
+	}
+	CVector_Destructor(&serials);
 }
+
 /*
  * 0x004D7E70 - CTimeManager::ScanRemovedEntities
  *
