@@ -1646,9 +1646,13 @@ CResBankManager_CreateRegion(const char *name, int32_t x1, int32_t y1, int32_t x
 /*
  * 0x004AE55A - CResBankManager::SplitOverlappingRegions
  *
- * Removes the first region overlapping newRegion (by area, the smaller
- * one is removed) and re-creates the non-overlapping margins as
- * sub-regions when they extend at least 8 tiles past the boundary.
+ * Looks for the first region overlapping newRegion, removes the larger
+ * of the two, and re-creates its margins as regions of their own where
+ * they extend at least 8 tiles past the corners of the other.
+ *
+ * FIXED: keeps these corners. A margin can overlap other regions and take
+ * the place of the one that stays here, and the binary then reads the
+ * corners of a deleted region.
  */
 static void
 CResBankManager_SplitOverlappingRegions(CResBankRegion *newRegion)
@@ -1658,6 +1662,7 @@ CResBankManager_SplitOverlappingRegions(CResBankRegion *newRegion)
 	int existingArea, newArea;
 	int existingW, newW, existingH, newH;
 	int leftMargin, topMargin, rightMargin, bottomMargin;
+	int x1, y1, x2, y2;
 
 	for (i = 0; i < g_ResBankManager.regionCount; i++) {
 		existing = g_ResBankManager.hashTable[i];
@@ -1684,30 +1689,34 @@ CResBankManager_SplitOverlappingRegions(CResBankRegion *newRegion)
 		USED(newW);
 		USED(existingH);
 		USED(newH);
-		leftMargin = smaller->x1 - existing->x1;
-		topMargin = smaller->y1 - existing->y1;
+		x1 = existing->x1;
+		y1 = existing->y1;
+		x2 = existing->x2;
+		y2 = existing->y2;
+		leftMargin = smaller->x1 - x1;
+		topMargin = smaller->y1 - y1;
 
 		// Margins under 8 tiles are absorbed into the smaller region.
 		if (leftMargin < -7) {
-			CResBankManager_CreateRegion(smaller->name, smaller->x1, smaller->y1, existing->x1 - 1, smaller->y2);
-			smaller->x1 = existing->x1;
+			CResBankManager_CreateRegion(smaller->name, smaller->x1, smaller->y1, x1 - 1, smaller->y2);
+			smaller->x1 = x1;
 		}
 
 		if (topMargin < -7) {
-			CResBankManager_CreateRegion(smaller->name, smaller->x1, smaller->y1, smaller->x2, existing->y1 - 1);
-			smaller->y1 = existing->y1;
+			CResBankManager_CreateRegion(smaller->name, smaller->x1, smaller->y1, smaller->x2, y1 - 1);
+			smaller->y1 = y1;
 		}
 
-		rightMargin = smaller->x2 - existing->x2;
-		bottomMargin = smaller->y2 - existing->y2;
+		rightMargin = smaller->x2 - x2;
+		bottomMargin = smaller->y2 - y2;
 
 		if (rightMargin > 7) {
-			CResBankManager_CreateRegion(smaller->name, existing->x2 + 1, smaller->y1, smaller->x2, smaller->y2);
-			smaller->x2 = existing->x2;
+			CResBankManager_CreateRegion(smaller->name, x2 + 1, smaller->y1, smaller->x2, smaller->y2);
+			smaller->x2 = x2;
 		}
 
 		if (bottomMargin > 7) {
-			CResBankManager_CreateRegion(smaller->name, smaller->x1, existing->y2 + 1, smaller->x2, smaller->y2);
+			CResBankManager_CreateRegion(smaller->name, smaller->x1, y2 + 1, smaller->x2, smaller->y2);
 		}
 
 		CResBankRegion_ScalarDelete(smaller, 1);
