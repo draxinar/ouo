@@ -1352,6 +1352,10 @@ CTemplateManager_ParseStamina(CItem *entity, char *data)
  * Resets a mob to blank state (clears color, template index, multi,
  * stats, notoriety/fame/karma, and all 50 skills). Called by
  * CMobile_BecomeTemplate before re-applying a new template.
+ *
+ * FIXED: takes the mob out of the chain of its template first. The binary
+ * leaves it there and clears the index, by which the destructor finds the
+ * chain. So the chain keeps the freed memory of a mob that is deleted.
  */
 void
 CTemplateManager_ResetMobile(CMobile *mob)
@@ -1359,7 +1363,7 @@ CTemplateManager_ResetMobile(CMobile *mob)
 	int i;
 
 	mob->container.item.resourceEntity.entity.color = 0;
-	CResourceEntity_ResetTemplateIndex((CItem *)mob);
+	CItem_DetachTemplate((CItem *)mob);
 	CItem_DetachMulti((CItem *)mob);
 
 	if (!VT_IsMobile((CItem *)mob))
