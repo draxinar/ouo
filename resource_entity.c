@@ -713,13 +713,15 @@ CResourceEntity_CopyNodeScaled(CItem *entity, CResourceNode *src, int zeroFlag, 
  * Container/mobile detach: CItem_DetachFromSpatial plus Unequip (0x2D)
  * dispatch, decay-timer removal for valueless items, and clearing the
  * parent mobile's equipment slot when the item was equipped.
+ *
+ * FIXED: a script may delete the item or its wearer in the Unequip event, as
+ * in CItem_HideVT.
  */
 void
 CResourceEntity_DetachFromSpatial(CItem *item)
 {
 	int eqSlot;
 	CItem *parent;
-	uint32_t entitySerial;
 	CContainer *parentCont;
 	int blockIdx;
 
@@ -728,11 +730,8 @@ CResourceEntity_DetachFromSpatial(CItem *item)
 	parent = item->parent;
 
 	if (!CItem_IsDeleted(item) && parent != NULL) {
-		if (CItem_CanFireEquipEvent(eqSlot) == 1) {
-			entitySerial = item->serial;
-			Entity_ExecuteEvent((CEntity *)item, 0x2D, parent->serial);
-			CWorld_FindBySerial(g_World, entitySerial);
-		}
+		if (CItem_CanFireEquipEvent(eqSlot) == 1)
+			CItem_RunWornEvent(item, parent, Unequip);
 	}
 
 	if (CItem_IsValueless(item)) {

@@ -3077,6 +3077,9 @@ CItem_AddWeightToParent(CItem *item, CItem *parent)
  * detach, decay/tracking cleanup, campfire timestamp clearing, then
  * DESTROY_OBJECT broadcast (secured-ancestor or spatial) and the final
  * unlink from equipment/container/spatial grid.
+ *
+ * FIXED: a script may delete the item or its wearer in the Unequip event.
+ * The binary goes on with freed memory.
  */
 void
 CItem_HideVT(CItem *item)
@@ -3105,15 +3108,8 @@ CItem_HideVT(CItem *item)
 
 	if (!CItem_IsDeleted(item)) {
 		if (savedParent != NULL) {
-			if (CItem_CanFireEquipEvent(equipSlot) == 1) {
-				uint32_t itemSerial;
-				itemSerial = CMobile_GetSerial((CMobile *)item);
-
-				Entity_ExecuteEvent(&item->resourceEntity.entity, Unequip, CMobile_GetSerial((CMobile *)savedParent));
-
-				// Re-find item (may have been deleted by event)
-				CWorld_FindBySerial(g_World, itemSerial);
-			}
+			if (CItem_CanFireEquipEvent(equipSlot) == 1)
+				CItem_RunWornEvent(item, savedParent, Unequip);
 		}
 	}
 
@@ -3553,13 +3549,15 @@ CItem_NormalizeValue(CItem *self, int value)
  * when the slot is occupied, otherwise parents to the mob, updates
  * weight, broadcasts EQUIP_ITEM, refreshes the top player's status,
  * and fires the Equip event.
+ *
+ * FIXED: a script may delete the item or the mobile in that event. The
+ * binary's callers go on with freed memory.
  */
 int
 CItem_EquipOnMobile(CItem *item, CMobile *mob, int layer)
 {
 	uint8_t buf[16];
 	CItem *topMob;
-	uint32_t savedSerial;
 
 	if (item->multiPtr != NULL) {
 		((void (*)(void *))VT_FN(item, VT_RETURN_TO_TRACKED))(item);
@@ -3598,11 +3596,8 @@ CItem_EquipOnMobile(CItem *item, CMobile *mob, int layer)
 	}
 
 	if (!CItem_IsDeleted(item)) {
-		if (CItem_CanFireEquipEvent(layer & 0xFF) == 1) {
-			savedSerial = item->serial;
-			Entity_ExecuteEvent(&item->resourceEntity.entity, Equip, CMobile_GetSerial(mob));
-			CWorld_FindBySerial(g_World, savedSerial);
-		}
+		if (CItem_CanFireEquipEvent(layer & 0xFF) == 1)
+			CItem_RunWornEvent(item, (CItem *)mob, Equip);
 	}
 
 	return 1;
@@ -6659,8 +6654,23 @@ void
 CItem_Hold(HeldItem *held, CItem *item)
 {
 	held->item = item;
+	held->all = 0;
 	held->outer = g_heldItems;
 	g_heldItems = held;
+}
+
+/*
+ * Custom - CItem_HoldAll
+ *
+ * Is a CItem_Hold for events that come in the middle of functions whose items
+ * the caller cannot know. Whatever else a script deletes leaves the world at
+ * once then, and its memory is freed by CItem_DeleteLate.
+ */
+void
+CItem_HoldAll(HeldItem *held, CItem *item)
+{
+	CItem_Hold(held, item);
+	held->all = 1;
 }
 
 /*
@@ -6696,11 +6706,12 @@ CItem_IsGoing(CItem *item)
 /*
  * Custom - deleteLater
  *
- * Returns 1 if thing, or something in it, is held. CItem_DeleteLate deletes
- * thing then. The scripts of thing and of what it holds end at once, and the
- * creature at its turn (g_currentNPC) is none any more, as when it is deleted.
- * Returns 0 if the caller is to delete thing, and CItem_DeleteLate has nothing
- * to do with it.
+ * Returns 1 if thing, or something in it, is held, or while everything is.
+ * CItem_DeleteLate deletes thing then. The scripts of thing and of what it
+ * holds end at once, and the creature at its turn (g_currentNPC) is none any
+ * more, as when it is deleted. Returns 0 if the caller is to delete thing, and
+ * CItem_DeleteLate has nothing to do with it. So it is with a thing that has no
+ * serial: a function has made it for itself, and scripts cannot name it.
  */
 static int
 deleteLater(CItem *thing)
@@ -6708,15 +6719,20 @@ deleteLater(CItem *thing)
 	HeldItem *held;
 	CExecThread *thread;
 	uintptr_t *late;
-	int isInUse = 0;
+	int isInUse = 0, isAll = 0;
 
-	for (held = g_heldItems; held != NULL; held = held->outer)
+	if (thing->serial == 0)
+		return 0;
+
+	for (held = g_heldItems; held != NULL; held = held->outer) {
 		isInUse |= CItem_IsOrHolds(thing, held->item);
+		isAll |= held->all;
+	}
 	for (late = (uintptr_t *)g_lateDeletes.begin; late != (uintptr_t *)g_lateDeletes.end; late++) {
 		if (*late == thing->serial)
 			break;
 	}
-	if (!isInUse) {
+	if (!isInUse && !isAll) {
 		if (late != (uintptr_t *)g_lateDeletes.end)
 			*late = 0;
 		return 0;
@@ -6730,6 +6746,8 @@ deleteLater(CItem *thing)
 	}
 	if (thing == (CItem *)g_currentNPC)
 		g_currentNPC = NULL;
+	if (!isInUse && !thing->resourceEntity.entity.removedFromWorld)
+		((void (*)(void *))VT_FN(thing, VT_HIDE))(thing);
 	return 1;
 }
 
@@ -6765,4 +6783,21 @@ CItem_DeleteLate(void)
 		CVector_Destructor(&above);
 	}
 	CVector_Erase(&g_lateDeletes, g_lateDeletes.begin, (uintptr_t *)g_lateDeletes.begin + n);
+}
+
+/*
+ * Custom - CItem_RunWornEvent
+ *
+ * Runs the Equip or Unequip event of item, which mob wears. Both outlive it.
+ */
+void
+CItem_RunWornEvent(CItem *item, CItem *mob, int event)
+{
+	HeldItem heldItem, heldMob;
+
+	CItem_Hold(&heldItem, item);
+	CItem_HoldAll(&heldMob, mob);
+	Entity_ExecuteEvent(&item->resourceEntity.entity, event, mob->serial);
+	CItem_LetGo(&heldMob);
+	CItem_LetGo(&heldItem);
 }

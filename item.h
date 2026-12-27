@@ -348,14 +348,17 @@ int CItem_CanFireEquipEvent(int layer); // 0x00490684
 typedef struct HeldItem HeldItem;
 struct HeldItem {
 	CItem *item;
+	int all; // free nothing else either
 	HeldItem *outer;
 };
 
 int CItem_IsOrHolds(CItem *thing, CItem *place); // Custom
 void CItem_Hold(HeldItem *held, CItem *item); // Custom
+void CItem_HoldAll(HeldItem *held, CItem *item); // Custom
 void CItem_LetGo(HeldItem *held); // Custom
 int CItem_IsGoing(CItem *item); // Custom
 void CItem_DeleteLate(void); // Custom
+void CItem_RunWornEvent(CItem *item, CItem *mob, int event); // Custom
 int CItem_TransferTo(CItem *item, CLocation *loc); // 0x004906A6
 void CItem_SetLocationDropAtFeet(CItem *item, CLocation *loc); // 0x004906F3
 void CMobile_SetLocation_VT(CItem *self, CLocation *loc); // 0x0049070C

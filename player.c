@@ -1595,7 +1595,8 @@ CPlayer_ProcessDeathItems(CMobile *mob, CItem *container, CItem *corpse, CVector
  * (type 14) with a 3-tick delay to auto-clear the flag.
  *
  * FIXED: a script of the player may delete the corpse and let the death go
- * on, as in CMobile_CreateCorpse.
+ * on, as in CMobile_CreateCorpse, and that of a worn thing the backpack in the
+ * Unequip event. The binary follows the NULL.
  */
 void
 CPlayer_OnDeath(CPlayer *this, CItem *attacker, int flag)
@@ -1623,6 +1624,7 @@ CPlayer_OnDeath(CPlayer *this, CItem *attacker, int flag)
 	CItem *ghostItem;
 	uint16_t bodyType;
 	CLocation *mobLoc;
+	CItem *backpack;
 	int goesOn;
 
 	if (VT_IsDead((CItem *)this))
@@ -1813,11 +1815,12 @@ CPlayer_OnDeath(CPlayer *this, CItem *attacker, int flag)
 			CLocation_Set(&tmpLoc, -1, -1, 0);
 			((void (*)(void *, void *, void *))VT_FN(item, VT_ADD_TO_CONTAINER))(item, corpse, &tmpLoc);
 		} else {
-			if (this->mobile.equipment[21] != NULL && VT_IsContainer(this->mobile.equipment[21])) {
+			backpack = this->mobile.equipment[21];
+			if (backpack != NULL && VT_IsContainer(backpack)) {
 				if (item->resourceEntity.entity.removedFromWorld == 0)
 					((void (*)(void *))VT_FN(item, VT_HIDE))(item);
 				CLocation_Set(&tmpLoc, -1, -1, 0);
-				((void (*)(void *, void *, void *))VT_FN(item, VT_ADD_TO_CONTAINER))(item, this->mobile.equipment[21], &tmpLoc);
+				((void (*)(void *, void *, void *))VT_FN(item, VT_ADD_TO_CONTAINER))(item, backpack, &tmpLoc);
 			}
 		}
 	}

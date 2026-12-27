@@ -710,13 +710,15 @@ CItem_RollWeaponDamage(CItem *item)
  * Like CItem::EquipOnMobile, but additionally enforces CanWield up
  * front, broadcasts EQUIP_ITEM unconditionally (no server-only
  * filter), and clears the wearer's swingProgress at the end.
+ *
+ * FIXED: a script may delete the weapon or the wearer in the Equip event, as
+ * in CItem_EquipOnMobile.
  */
 int
 CWeapon_EquipOnMobile(CItem *self, CItem *mob, uint8_t layer)
 {
 	uint8_t buf[16];
 	CItem *topMob;
-	uint32_t savedSerial;
 
 	// CItem_CanWield check (not in CItem_EquipOnMobile)
 	if (!CItem_CanWield(self, mob, layer))
@@ -756,11 +758,8 @@ CWeapon_EquipOnMobile(CItem *self, CItem *mob, uint8_t layer)
 
 	// Fire Equip event
 	if (!CItem_IsDeleted(self)) {
-		if (CItem_CanFireEquipEvent(layer) == 1) {
-			savedSerial = CMobile_GetSerial((CMobile *)self);
-			Entity_ExecuteEvent((CEntity *)self, 0x2C, CMobile_GetSerial((CMobile *)mob));
-			CWorld_FindBySerial(g_World, savedSerial);
-		}
+		if (CItem_CanFireEquipEvent(layer) == 1)
+			CItem_RunWornEvent(self, mob, Equip);
 	}
 
 	// Clear swing progress (not in CItem_EquipOnMobile)
