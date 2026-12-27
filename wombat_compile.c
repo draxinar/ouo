@@ -5990,11 +5990,16 @@ ExtractEventParams(int eventType, va_list ap, EventParam *params)
  *
  * FIXED: The binary leaks the CList allocated for message event
  * (0x16) format-string args; we free LIST params after the loop.
+ *
+ * FIXED: answers 0 when a script has deleted entity, also one that has called
+ * setDefaultReturn(1) before, since callers go on with entity at a 1. A message
+ * keeps its answer, which messageret hands to the script that has sent it.
  */
 static int
 DispatchEvent(CItem *entity, int eventType, va_list ap)
 {
 	CVector scriptVec, trigVec;
+	uint32_t serial;
 	int numTriggers;
 	int i, matchCount;
 	EventParam params[MAX_EVENT_PARAMS];
@@ -6005,6 +6010,7 @@ DispatchEvent(CItem *entity, int eventType, va_list ap)
 
 	if (entity == NULL)
 		return 1;
+	serial = entity->serial;
 
 	if (g_ScriptRecursionDepth > 0x40) {
 		char buf[512];
@@ -6420,6 +6426,8 @@ DispatchEvent(CItem *entity, int eventType, va_list ap)
 	g_ScriptRecursionDepth--;
 	CVector_Destructor(&scriptVec);
 	CVector_Destructor(&trigVec);
+	if (result != 0 && eventType != Message && (CWorld_FindBySerial(g_World, serial) != entity || CItem_IsGoing(entity)))
+		return 0;
 	return result;
 }
 
