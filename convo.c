@@ -1253,7 +1253,8 @@ CConversationManager_FindFragByName(CConversationManager *this, const char *name
  * about-gender selectors, [var] script callouts, and '\\' escapes.
  *
  * FIXED: The binary passes NULL to strcat when an NPC has no _town_ or
- * _job_ assigned; NULL checks guard those strcats.
+ * _job_ assigned; NULL checks guard those strcats. It also goes on with
+ * freed memory when the script of a [var] deletes one of the creatures.
  */
 static char *
 CConversationManager_SubstituteResponse(CConversationManager *this, char *responseTemplate, CItem *npc, CItem *speaker, CItem *about, char *text, char *matchedKey)
@@ -1263,6 +1264,7 @@ CConversationManager_SubstituteResponse(CConversationManager *this, char *respon
 	char localBuf[128];
 	char *lp;
 	int ch;
+	HeldItem held;
 
 	USED(this);
 	out = g_substituteOutBuf;
@@ -1366,7 +1368,9 @@ CConversationManager_SubstituteResponse(CConversationManager *this, char *respon
 
 			Entity_AttachScript((CItem *)npc, "convo", 0);
 
+			CItem_HoldAll(&held, npc);
 			Entity_ExecuteEvent(&npc->resourceEntity.entity, 0x23, localBuf, speaker->serial, text);
+			CItem_LetGo(&held);
 
 			CResourceEntity_RemoveScript((CItem *)npc, "convo");
 
