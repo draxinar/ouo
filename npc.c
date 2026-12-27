@@ -5050,7 +5050,7 @@ CNPC_CollectResourceDesires(CNPC *this, uint8_t *outIds, uint8_t *outKinds, int 
  * 0x004AAA0D - CNPC::IsHostileTo
  *
  * Hostile when the NPC's vulnFlags intersect the target's resistFlags
- * (bits: 1=meat/carnivore, 2=human, 4=good, 8=evil).
+ * (bits: 1=meat/carnivore, 2=human, 4=evil, 8=good).
  */
 int
 CNPC_IsHostileTo(CMobile *npc, CMobile *target)

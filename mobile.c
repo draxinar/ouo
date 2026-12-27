@@ -4719,8 +4719,8 @@ CMobile_SetVulnFlag(CMobile *mob, int flag, int value)
  * 0x00472887 - CMobile::SetupMasksFromObjVars
  *
  * Rebuilds resist/vuln bitmasks from the mob's Good/Evil/Humans/Meat/
- * CarnivoreMeat resource entries. Bits: 1=meat, 2=human, 4=good-aligned,
- * 8=evil-aligned.
+ * CarnivoreMeat resource entries. Bits: 1=meat, 2=human, 4=evil-aligned,
+ * 8=good-aligned.
  */
 void
 CMobile_SetupMasksFromObjVars(CMobile *mob)
@@ -4771,7 +4771,7 @@ CMobile_SetupMasksFromObjVars(CMobile *mob)
  * 0x004729D4 - CMobile::SetAlignment
  *
  * Clears existing Good/Evil resources and reseeds resources and
- * resist/vuln flags for 0=NONE, 1=GOOD, 2=EVIL, or 3=NEUTRAL. Non-EC
+ * resist/vuln flags for 0=NEUTRAL, 1=GOOD, 2=EVIL, or 3=CHAOTIC. Non-EC
  * creature bodies also get CarnivoreMeat.
  */
 void

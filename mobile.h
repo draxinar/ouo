@@ -123,7 +123,7 @@ struct CMobile {
 	uint32_t moveSpeedAccum;        // 0x374 - fires at >= 100
 	uint8_t statusFlags;            // 0x378
 	uint8_t mobileFlags;            // 0x379
-	uint8_t resistFlags;            // 0x37A - 1=meat, 2=human, 4=good, 8=evil
+	uint8_t resistFlags;            // 0x37A - 1=meat, 2=human, 4=evil, 8=good
 	uint8_t vulnFlags;              // 0x37B - categories this NPC attacks
 };
 // clang-format on
