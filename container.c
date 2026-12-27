@@ -416,6 +416,9 @@ CContainer_DecayReturnHome(CItem *self, CLocation *loc)
  *
  * Returns each child with a home and recursively decays + deletes the
  * rest. No-op when the container itself is no longer indexed.
+ *
+ * FIXED: looks the children up by serial. The binary keeps pointers, and
+ * reads freed memory behind a ship whose parts lie in the container too.
  */
 void
 CContainer_DecayCleanup(CItem *self)
@@ -434,14 +437,14 @@ CContainer_DecayCleanup(CItem *self)
 
 	iter = ((CContainer *)self)->contents;
 	while (iter != NULL) {
-		CVector_PushBack(&vec, (uintptr_t)iter);
+		CVector_PushBack(&vec, iter->serial);
 		iter = iter->spatialNext;
 	}
 
 	ptr = (uintptr_t *)vec.begin;
 	while (ptr != (uintptr_t *)vec.end) {
-		CItem *child = (CItem *)*ptr;
-		if (!World_IsEntityInHash(child)) {
+		CItem *child = CWorld_FindBySerial(g_World, (uint32_t)*ptr);
+		if (child == NULL) {
 			ptr++;
 			continue;
 		}
