@@ -237,7 +237,9 @@ CContainer_PreDeleteCleanup(CItem *item)
  * global count before chaining to CItem's dtor.
  *
  * FIXED: goes on after a trade, as CTradeSession_ReturnItems leaves the container
- * alone. The binary has that delete it, and then goes on with freed memory.
+ * alone. The binary has that delete it, and then goes on with freed memory. It
+ * also frees the container with what a script has put into it since its contents
+ * were deleted, for example in its Unequip event.
  */
 void
 CContainer_Destructor(CItem *item)
@@ -251,6 +253,8 @@ CContainer_Destructor(CItem *item)
 
 	if (item->resourceEntity.entity.removedFromWorld == 0)
 		CItem_HideVT(item);
+	while (((CContainer *)item)->contents != NULL)
+		CItem_LetOut(((CContainer *)item)->contents);
 
 	CItem_ClearScriptsAndTags(item);
 

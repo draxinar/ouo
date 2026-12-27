@@ -357,6 +357,7 @@ void CItem_Hold(HeldItem *held, CItem *item); // Custom
 void CItem_HoldAll(HeldItem *held, CItem *item); // Custom
 void CItem_LetGo(HeldItem *held); // Custom
 int CItem_IsGoing(CItem *item); // Custom
+void CItem_LetOut(CItem *item); // Custom
 void CItem_DeleteLate(void); // Custom
 void CItem_RunWornEvent(CItem *item, CItem *mob, int event); // Custom
 int CItem_TakeOff(CItem *item, CItem *mob); // Custom

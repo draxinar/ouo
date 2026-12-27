@@ -3392,18 +3392,25 @@ CMobile_PreDeleteCleanup(CMobile *mob)
  * the binary sets newMaster->isFollower=0 but never clears newMaster->owner,
  * leaving a dangling pointer to the dying mob. Any subsequent access to
  * newMaster->owner dereferences freed memory. Fix: clear newMaster->owner.
+ * The binary also frees the mob with what a script has put onto it since
+ * PreDeleteCleanup went over that slot.
  */
 void
 CMobile_Destructor(CMobile *mob)
 {
 	CMobile *newMaster;
 	CMobile *cur, *next;
+	int i;
 
 	mob->container.item.resourceEntity.entity.vtable = &g_vtable_CMobile;
 
 	// Hide if not removed from world
 	if (mob->container.item.resourceEntity.entity.removedFromWorld == 0)
 		CItem_HideVT(&mob->container.item);
+	for (i = 0; i < (int)nelem(mob->equipment); i++) {
+		if (mob->equipment[i] != NULL)
+			CItem_LetOut(mob->equipment[i]);
+	}
 
 	// Stop combat
 	CMobile_StopCombat(mob);

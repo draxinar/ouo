@@ -6818,6 +6818,25 @@ deleteLater(CItem *thing)
 }
 
 /*
+ * Custom - CItem_LetOut
+ *
+ * Takes item out of something that is at the end of its own deletion. A script
+ * has put it there after the rest of the contents went. CItem_DeleteLate
+ * deletes it.
+ */
+void
+CItem_LetOut(CItem *item)
+{
+	HeldItem held;
+
+	CItem_HoldAll(&held, NULL);
+	deleteLater(item);
+	CItem_LetGo(&held);
+	if (!item->resourceEntity.entity.removedFromWorld)
+		((void (*)(void *))VT_FN(item, VT_HIDE))(item);
+}
+
+/*
  * Custom - CItem_DeleteLate
  *
  * Deletes what scripts have deleted while it was held, as Script_deleteObject
