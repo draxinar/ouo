@@ -5183,45 +5183,44 @@ GetCurrentThreadEntity(void)
  * Fires eventType (with the variadic event args) on every entity
  * within range of loc. Returns 0 as soon as any handler cancels
  * the event by returning 0; returns 1 when all handlers succeed.
+ *
+ * FIXED: takes down the serials first, so each entity has the event once. A
+ * script may move an entity to the head of a list. The binary goes along the
+ * list meanwhile, and never comes to its end when two of them do that.
  */
 int
 BroadcastEventToNearby(CLocation *loc, int range, int eventType, ...)
 {
 	int blockBuf[1024];
 	CItem *entity;
+	CVector serials;
+	uintptr_t *serial;
+	char type = 0;
+	int result = 1;
 	int i;
-	va_list ap;
+	va_list ap, ap_copy;
 
-	va_start(ap, eventType);
-
+	CVector_Constructor(&serials, &type);
 	CBlockManager_GetNearbyBlocks(&g_SpatialGrid, loc, range, blockBuf, 1024);
-
 	for (i = 0; blockBuf[i] != -1; i++) {
-		entity = g_SpatialGrid.cells[blockBuf[i]].itemHead;
-
-		while (entity != NULL) {
-			CLocation *entLoc = CEntity_GetLocation(&entity->resourceEntity.entity);
-			int dist = CLocation_ChebyshevDistance(loc, entLoc);
-
-			if (dist < range) {
-				va_list ap_copy;
-				va_copy(ap_copy, ap);
-				int ret = CWombatManager_FireTrigger_va(entity, eventType, ap_copy);
-				va_end(ap_copy);
-
-				if (ret == 0) {
-					va_end(ap);
-					return 0;
-				}
-			}
-
-			// Binary reads spatialNext after event fires
-			entity = entity->spatialNext;
-		}
+		for (entity = g_SpatialGrid.cells[blockBuf[i]].itemHead; entity != NULL; entity = entity->spatialNext)
+			CVector_PushBack(&serials, entity->serial);
 	}
 
+	va_start(ap, eventType);
+	for (serial = (uintptr_t *)serials.begin; result != 0 && serial != (uintptr_t *)serials.end; serial++) {
+		entity = CWorld_FindBySerial(g_World, (uint32_t)*serial);
+		if (entity == NULL || entity->parent != NULL || CItem_IsGoing(entity))
+			continue;
+		if (CLocation_ChebyshevDistance(loc, CEntity_GetLocation(&entity->resourceEntity.entity)) >= range)
+			continue;
+		va_copy(ap_copy, ap);
+		result = CWombatManager_FireTrigger_va(entity, eventType, ap_copy);
+		va_end(ap_copy);
+	}
 	va_end(ap);
-	return 1;
+	CVector_Destructor(&serials);
+	return result != 0;
 }
 
 /*

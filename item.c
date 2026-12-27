@@ -143,12 +143,18 @@ CItem_GetFlags_VT(CItem *item)
  * FIXED: an item that holds the container, since a script has put that into
  * the item, goes back to where it was. The binary puts each into the other,
  * and runs around them for ever.
+ *
+ * FIXED: takes down the serials of the contents before it asks the item's
+ * scripts about them, as BroadcastEventToNearby does.
  */
 void
 CItem_AddToContainerVT(CItem *item, CItem *container, CLocation *loc)
 {
 	CLocation tempLoc;
 	CItem *iter;
+	CVector serials;
+	uintptr_t *serial;
+	char type = 0;
 	int dimX, dimY;
 	int boundsMinX, boundsMaxX, boundsMinY, boundsMaxY;
 	uint8_t pktBuf[0x14];
@@ -186,14 +192,20 @@ CItem_AddToContainerVT(CItem *item, CItem *container, CLocation *loc)
 
 	if ((int16_t)loc->x == -1) {
 		if (((int (*)(void *))VT_FN(item, VT_HAS_RESOURCE_FLAG))(item)) {
-			iter = ((CContainer *)container)->contents;
-			while (iter != NULL) {
+			CVector_Constructor(&serials, &type);
+			for (iter = ((CContainer *)container)->contents; iter != NULL; iter = iter->spatialNext)
+				CVector_PushBack(&serials, iter->serial);
+			for (serial = (uintptr_t *)serials.begin; serial != (uintptr_t *)serials.end; serial++) {
+				iter = CWorld_FindBySerial(g_World, (uint32_t)*serial);
+				if (iter == NULL || iter->parent != container)
+					continue;
 				if (((int (*)(void *, CItem *))VT_FN(item, VT_MERGE_INTO))(item, iter)) {
+					CVector_Destructor(&serials);
 					CItem_MergeIntoWrapper(item, iter);
 					return;
 				}
-				iter = iter->spatialNext;
 			}
+			CVector_Destructor(&serials);
 		}
 
 		((void (*)(void *, int *, int *))VT_FN(item, VT_GET_CONTAINER_DIM))(item, &dimX, &dimY);
