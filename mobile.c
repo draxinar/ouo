@@ -1520,6 +1520,10 @@ IsDoorBodyType(uint16_t bodyType)
  *
  * Tests whether an NPC can walk in dir. Returns 0=proceed, 1=door
  * opened (retry), 2=blocked/locked, 3=self-check failed after door.
+ *
+ * FIXED: a script of the door may delete the NPC and keep the door shut. The
+ * binary checks only behind a door that opens, and its caller goes on with
+ * freed memory.
  */
 int
 CMobile_CheckWalkDir(CNPC *npc, int dir)
@@ -1529,6 +1533,7 @@ CMobile_CheckWalkDir(CNPC *npc, int dir)
 	int height;
 	uint32_t serial;
 	CItem *found;
+	int isOpen;
 	int deadLocal; // Written but never read.
 
 	if (!CMobile_IsWalkableBodyType(npc))
@@ -1568,11 +1573,11 @@ CMobile_CheckWalkDir(CNPC *npc, int dir)
 	if (CItem_IsLocked(found))
 		return 2;
 
-	if (CheckWalkDir_TryOpenDoor(npc, found)) {
-		if (CheckWalkDir_IsSelf(npc, serial))
-			return 1;
+	isOpen = CheckWalkDir_TryOpenDoor(npc, found);
+	if (!CheckWalkDir_IsSelf(npc, serial))
 		return 3;
-	}
+	if (isOpen)
+		return 1;
 	return 2;
 }
 
