@@ -1757,7 +1757,8 @@ CMobile_SetSwingState(CMobile *mob, int state)
  *
  * FIXED: leaves an attacker alone that died with its target, of what the
  * target's armor gave back. The binary goes on with the memory of the dead
- * one.
+ * one, and with that of a fighter whom a script deletes because the other is
+ * too far away or too near.
  */
 void
 CMobile_SwingResolve(CMobile *mob)
@@ -1876,7 +1877,7 @@ CMobile_SwingResolve(CMobile *mob)
 			Entity_ExecuteEvent(&mob->container.item.resourceEntity.entity, 0x29, tgtSerial);
 			{
 				CItem *aent = CWorld_FindBySerial(g_World, attackerSerial);
-				if (aent != NULL && aent == (CItem *)mob)
+				if (aent != NULL && aent == (CItem *)mob && World_ValidateEntity((CItem *)target, tgtSerial) != NULL)
 					Entity_ExecuteEvent(&target->container.item.resourceEntity.entity, 0x2A, attackerSerial);
 			}
 			return;
@@ -1889,8 +1890,10 @@ CMobile_SwingResolve(CMobile *mob)
 			tgtSerial = CMobile_GetSerial(target);
 			Entity_ExecuteEvent(&mob->container.item.resourceEntity.entity, 0x27, tgtSerial);
 			{
-				CItem *aent = CContainer_FindItemBySerial((CContainer *)mob, attackerSerial);
-				if (aent != NULL)
+				CItem *aent = NULL;
+				if (World_ValidateEntity((CItem *)mob, attackerSerial) != NULL)
+					aent = CContainer_FindItemBySerial((CContainer *)mob, attackerSerial);
+				if (aent != NULL && World_ValidateEntity((CItem *)target, tgtSerial) != NULL)
 					Entity_ExecuteEvent(&target->container.item.resourceEntity.entity, 0x28, attackerSerial);
 			}
 			return;
@@ -2092,10 +2095,15 @@ Combat_BarkTaunt(CItem *speaker)
  * invulnerable, calls CombatManager::InitiateCombat when flag is set,
  * fires the target's ongetattacked (1) event, and updates the NPC AI
  * and attacker/target lists on both sides.
+ *
+ * FIXED: what the event's script deletes goes later. The binary's callers go
+ * on with freed memory: an NPC at its turn, the round of those near a player who
+ * arrives, a pack, a ship that puts its passengers down.
  */
 void
 CombatInitiate(CMobile *attacker, CMobile *target, int flag)
 {
+	HeldItem heldAttacker, heldTarget;
 	CPlayer *attackerPlayer;
 	uint32_t attackerSerial;
 	uint32_t targetSerial;
@@ -2139,7 +2147,13 @@ CombatInitiate(CMobile *attacker, CMobile *target, int flag)
 	targetSerial = CMobile_GetSerial(target);
 
 	if (CMobile_AddToCombatTargetList(attacker, targetSerial) == 1) {
+		CItem_Hold(&heldAttacker, (CItem *)attacker);
+		CItem_HoldAll(&heldTarget, (CItem *)target);
 		Entity_ExecuteEvent(&target->container.item.resourceEntity.entity, 1, attackerSerial);
+		CItem_LetGo(&heldTarget);
+		CItem_LetGo(&heldAttacker);
+		if (CItem_IsGoing((CItem *)attacker) || CItem_IsGoing((CItem *)target))
+			return;
 
 		found = CWorld_FindBySerial(g_World, attackerSerial);
 		if (found == NULL || found != (CItem *)attacker)
@@ -3089,10 +3103,14 @@ CombatManager_InitiateCombat(CMobile *attacker, CMobile *target)
  * Dispatches guard reinforcements against mob after validating that
  * neither participant is dead, the target coordinate is on the map,
  * and the call does not originate from within a guarded region.
+ *
+ * FIXED: what the script of a new guard deletes goes later. The binary goes on
+ * with mob, which that guard is to attack.
  */
 int
 CombatManager_CallGuards(CItem *mob, CLocation *loc, CItem *target, int range)
 {
+	HeldItem held;
 	CLocation localLoc;
 	CLocation *targetLoc;
 	int guardCount;
@@ -3148,7 +3166,9 @@ CombatManager_CallGuards(CItem *mob, CLocation *loc, CItem *target, int range)
 	numFailed = guardCount - spawned;
 	moreSpawned = 0;
 	if (numFailed > 0) {
+		CItem_HoldAll(&held, mob);
 		moreSpawned = CombatManager_SpawnGuardsAtLoc(&mob->resourceEntity.entity.location, numFailed, range, mob, 1);
+		CItem_LetGo(&held);
 	}
 
 	return (spawned + moreSpawned) > 0 ? 1 : 0;

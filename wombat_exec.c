@@ -9448,6 +9448,9 @@ Script_getNaturalAC(uint32_t serial)
  * caller entity between steps and aborts the thread when it goes
  * away. Original binary bug: the weapon lookup passes defenderSerial
  * instead of weaponSerial; reproduced exactly.
+ *
+ * FIXED: looks for the defender again without an attacker, too. Its script
+ * may delete it in the WasHit event, and the binary goes on with it.
  */
 void
 doDamageCore(uint32_t attackerSerial, uint32_t defenderSerial, uint32_t weaponSerial, int damage, int damageType, int flag)
@@ -9488,8 +9491,11 @@ doDamageCore(uint32_t attackerSerial, uint32_t defenderSerial, uint32_t weaponSe
 		}
 	}
 
-	if (attacker == NULL)
+	if (attacker == NULL) {
+		if (FindMobileValidated(defenderSerial, 0) != defender)
+			return;
 		goto weaponresolve;
+	}
 
 	{
 		CItem *reAttacker = FindEntityValidated(attackerSerial, 0);

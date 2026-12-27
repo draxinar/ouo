@@ -5725,19 +5725,25 @@ CMobile_IsCriminal(CMobile *mob)
  *
  * Marks the mob criminal and, if either the mob or the crime
  * location is in a justice region, attaches the "punishable" script.
+ *
+ * FIXED: what a script of the mob deletes when it hears of that goes later.
+ * The binary's callers go on with the mob and its victim.
  */
 void
 CMobile_SetCriminalPunishable(CMobile *mob, CLocation *crimeLoc, int duration)
 {
 	CLocation *mobLoc;
+	HeldItem held;
 
 	CMobile_SetCriminal(mob, duration);
 
 	mobLoc = &mob->container.item.resourceEntity.entity.location;
 
 	if (RegionManager_inJusticeRegion(mobLoc) || RegionManager_inJusticeRegion(crimeLoc)) {
+		CItem_HoldAll(&held, (CItem *)mob);
 		Entity_AttachScript((CItem *)mob, "punishable", 1);
 		Entity_ExecuteEvent(&mob->container.item.resourceEntity.entity, 0x16, 0, "punishableReset", "v");
+		CItem_LetGo(&held);
 	}
 }
 
