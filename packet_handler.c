@@ -8253,6 +8253,9 @@ epilogue: {
  *  11. Set "_objectId" on entity (type 4 = serial of newItem).
  *  12. vtable[0x04] SetLocation on newItem (insert into world).
  *  13. ValidateInWorld(newItem); if 0, newItem = NULL.
+ *
+ * FIXED: ignores a _scripts that is no text, whose value the binary follows as
+ * a pointer.
  */
 void
 Script_createPlaceHolder(uint32_t serial)
@@ -8301,7 +8304,7 @@ Script_createPlaceHolder(uint32_t serial)
 
 	// Find "_scripts" property; if value != 0, parse '+'-delimited scripts
 	scriptsProp = TriggerEdit_FindTagDef(entity, "_scripts");
-	if (scriptsProp != NULL && scriptsProp->value != 0) {
+	if (scriptsProp != NULL && scriptsProp->type == 1 && scriptsProp->value != 0) {
 		char *scriptsStr = CString_GetCStr((CString *)(uintptr_t)scriptsProp->value);
 		pos = 0;
 		startPos = 0;
