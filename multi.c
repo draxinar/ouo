@@ -964,7 +964,8 @@ CMultiSlave_Move(CMultiSlave *slave, CLocation *loc)
  * validation and rerouted through CMultiSlave_MapSwitchMove_Wrap; this
  * keeps boats wrapping correctly even when the playable area extends
  * past Felucca's 0x1400 / 0x1000 thresholds (as it must in the demo,
- * which uses x>=0x1400 for dungeon coordinates).
+ * which uses x>=0x1400 for dungeon coordinates). A destination outside
+ * of Felucca comes from a script and is taken as it is.
  */
 int
 CMultiSlave_MoveCheck(CMultiSlave *slave, CLocation *loc, int checkFlag)
@@ -979,7 +980,7 @@ CMultiSlave_MoveCheck(CMultiSlave *slave, CLocation *loc, int checkFlag)
 		CItem *owner = (CItem *)slave->base.ownerItem;
 		if (owner != NULL) {
 			CLocation *ownerLoc = &owner->resourceEntity.entity.location;
-			if ((int16_t)ownerLoc->x < 0x1400) {
+			if ((int16_t)ownerLoc->x < 0x1400 && (int16_t)loc->x < 0x1400) {
 				int dx = (int16_t)loc->x - (int16_t)ownerLoc->x;
 				int dy = (int16_t)loc->y - (int16_t)ownerLoc->y;
 				if (dx < 0)
