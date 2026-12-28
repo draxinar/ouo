@@ -3998,9 +3998,9 @@ next_node:
 	((void (*)(void *, int))VT_FN((CItem *)npc, VT_CLR_BEHAVIOR))(npc, 0x380000);
 
 	{
-		CLocation loc;
-		loc = npc->mobile.container.item.resourceEntity.entity.location;
-		region = CResBankManager_GetRegionByLocation(loc.x, loc.y);
+		// NPCs keep the place where they were born in nextInContainer (0x10).
+		CLocation *spawnLoc = (CLocation *)&npc->mobile.container.item.resourceEntity.nextInContainer;
+		region = CResBankManager_GetRegionByLocation(spawnLoc->x, spawnLoc->y);
 	}
 
 	if (region->noWander == 1) {
