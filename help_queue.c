@@ -4556,8 +4556,8 @@ GM_TargetResources(CPlayer *player, uint8_t type, uint32_t serial, uint16_t x, u
 		// loot placed directly on the creature - where
 		// transferGenericToContainer puts pickpocketed gold and where
 		// CNPC_StashHoardPile puts a hoarded pile.
-		snprintf(msg, sizeof(msg), "NpcBody stomach=%u hunger=%u cap=%u tick=%u gold=%u carried=%u", (unsigned)npc->mobile.stomach, (unsigned)npc->mobile.hunger,
-		        (unsigned)npc->hungerCapacity, (unsigned)npc->tickCount, (unsigned)CMobile_GetTotalQuantityOfType(&npc->mobile, 0xEED),
+		snprintf(msg, sizeof(msg), "NpcBody stomach=%u hunger=%u cap=%u level=%u tick=%u gold=%u carried=%u", (unsigned)npc->mobile.stomach, (unsigned)npc->mobile.hunger,
+		        (unsigned)npc->hungerCapacity, (unsigned)npc->npcLevel, (unsigned)npc->tickCount, (unsigned)CMobile_GetTotalQuantityOfType(&npc->mobile, 0xEED),
 		        (unsigned)CContainer_GetTotalQuantity((CContainer *)npc, 0xEED));
 		CPlayer_SystemMessage(player, msg);
 		snprintf(msg, sizeof(msg), "NpcPos x=%d y=%d z=%d", (int)(int16_t)target->resourceEntity.entity.location.x, (int)(int16_t)target->resourceEntity.entity.location.y,

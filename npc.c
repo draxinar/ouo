@@ -3795,14 +3795,14 @@ CNPC_InitFromResourceNodes(CNPC *npc)
 	// Local arrays for resource node data (binary stores into stack
 	// arrays that are effectively unused after the function returns -
 	// the data was consumed by the old template system)
-	uint8_t type1_id[4], type1_val1[4], type1_val3[4];
+	uint8_t type1_id[4], type1_val1[4], type1_val2[4];
 	uint8_t type2_id[4], type2_switch[4];
-	uint8_t type0_id[16], type0_val1[16], type0_val3[16];
+	uint8_t type0_id[16], type0_val1[16], type0_val2[16];
 
 	int nodeId;
 	int nodeType;
 	int switchVar;
-	int val3;
+	int val2;
 	CResBankRegion *region;
 	CLocation post;
 
@@ -3830,11 +3830,11 @@ CNPC_InitFromResourceNodes(CNPC *npc)
 				npc->hungerCapacity = node->value1;
 
 			if (nodeId == g_ResTypeId_Meat) {
-				val3 = (int)node->value3;
-				if (val3 > 3)
-					val3 = 3;
-				if (val3 > 0)
-					npc->npcLevel = (uint8_t)val3;
+				val2 = (int)node->value2;
+				if (val2 > 3)
+					val2 = 3;
+				if (val2 > 0)
+					npc->npcLevel = (uint8_t)val2;
 			}
 		} else if (nodeType == 1) {
 			if ((int)npc->npcSearchRange >= 4)
@@ -3842,19 +3842,19 @@ CNPC_InitFromResourceNodes(CNPC *npc)
 
 			type1_id[npc->npcSearchRange] = (uint8_t)nodeId;
 			type1_val1[npc->npcSearchRange] = (uint8_t)node->value1;
-			type1_val3[npc->npcSearchRange] = (uint8_t)node->value3;
+			type1_val2[npc->npcSearchRange] = (uint8_t)node->value2;
 			npc->npcSearchRange++;
 
-			if (node->value3 != 0) {
+			if (node->value2 != 0) {
 				((void (*)(void *, int))VT_FN((CItem *)npc, VT_SET_BEHAVIOR))(npc, 0x4000);
 			}
 		} else if (nodeType == 2) {
-			if ((int)node->value3 < 0) {
+			if ((int)node->value2 < 0) {
 				if ((int)npc->resTplCount1 >= 4)
 					goto next_node;
 
 				type2_id[npc->resTplCount1] = (uint8_t)nodeId;
-				switchVar = -(int)node->value3 - 1;
+				switchVar = -(int)node->value2 - 1;
 
 				if ((unsigned int)switchVar > 5)
 					goto next_node;
@@ -3908,21 +3908,21 @@ CNPC_InitFromResourceNodes(CNPC *npc)
 			} else {
 				if (nodeId == g_ResTypeId_Self) {
 					((void (*)(void *, int))VT_FN((CItem *)npc, VT_SET_BEHAVIOR))(npc, 0x80);
-					if ((int)node->value3 >= 1 && (int)node->value3 <= 3)
-						npc->_npc_pad3F8 = (uint8_t)((int)node->value3 - 1);
+					if ((int)node->value2 >= 1 && (int)node->value2 <= 3)
+						npc->_npc_pad3F8 = (uint8_t)((int)node->value2 - 1);
 				} else {
 					if ((int)npc->resTplCount0 >= 16)
 						goto next_node;
 
-					if ((int)node->value3 < 1 || (int)node->value3 > 3)
+					if ((int)node->value2 < 1 || (int)node->value2 > 3)
 						goto next_node;
 
 					type0_id[npc->resTplCount0] = (uint8_t)nodeId;
 					type0_val1[npc->resTplCount0] = (uint8_t)node->value1;
-					type0_val3[npc->resTplCount0] = (uint8_t)((int)node->value3 - 1);
+					type0_val2[npc->resTplCount0] = (uint8_t)((int)node->value2 - 1);
 					npc->resTplCount0++;
 
-					if ((int)node->value3 - 1 == 1) {
+					if ((int)node->value2 - 1 == 1) {
 						if (nodeId != g_ResTypeId_Self && nodeId != g_ResTypeId_Humans) {
 							((void (*)(void *, int))VT_FN((CItem *)npc, VT_SET_BEHAVIOR))(npc, 0x100);
 						}
@@ -4003,12 +4003,12 @@ next_node:
 	// ever reading them back).
 	USED(type1_id);
 	USED(type1_val1);
-	USED(type1_val3);
+	USED(type1_val2);
 	USED(type2_id);
 	USED(type2_switch);
 	USED(type0_id);
 	USED(type0_val1);
-	USED(type0_val3);
+	USED(type0_val2);
 
 	CNPC_PostInitBehaviorCheck(npc);
 }
