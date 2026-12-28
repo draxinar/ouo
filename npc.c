@@ -44,7 +44,7 @@ static void CNPC_ScanForTargets(CItem *self, int range, int isPredator, int isFl
 static void CNPC_ScavengerPickup(CItem *self); // 0x00432831
 static void CNPC_IdleScan(CItem *self); // 0x00432997
 static void CNPC_EcologyTick(CItem *self); // Custom
-static void CNPC_PreyFleeScan(CItem *self, int range, int fodderType); // Custom
+static void CNPC_FleeScan(CNPC *npc); // Custom
 static void CNPC_DepositScavengedAtShelter(CItem *self); // Custom
 static void CNPC_DepositContainerAt(CItem *self, CLocation *loc, int taggedOnly); // Custom
 static int CNPC_CarryingHoard(CNPC *npc); // Custom
@@ -346,7 +346,7 @@ CNPC_GetPackingTag(CItem *entity)
  * without a NULL check, so a stale serial in the spatial map crashes
  * the vtable load. Skip NULL entities, matching the pattern in every
  * other CWorld_FindBySerial caller in this file (and in the Custom
- * CNPC_PreyFleeScan helper). Also dead-code in the binary.
+ * CNPC_FleeScan helper). Also dead-code in the binary.
  */
 static void
 CNPC_ScanForTargets(CItem *self, int range, int isPredator, int isFlying, int isPacking)
@@ -4140,9 +4140,9 @@ CNPC_PostInitBehaviorCheck(CNPC *npc)
  * FIXED: a script may delete the NPC when it loiters. The binary goes on with
  * freed memory.
  *
- * CUSTOM (FEAT_ECOLOGY): adds the idle predator/prey/pack/scavenger scan
- * and the graze, shelter and desire state handlers, and lets hunger end a
- * rest.
+ * CUSTOM (FEAT_ECOLOGY): adds the idle predator/prey/pack/scavenger scan,
+ * the look for hunters between the walks of a stroll or a rest, and the
+ * graze, shelter and desire state handlers, and lets hunger end a rest.
  */
 void
 CNPC_HandleStates(CNPC *npc)
@@ -4236,6 +4236,13 @@ CNPC_HandleStates(CNPC *npc)
 			if (npc != g_currentNPC)
 				return;
 			if (npc->aiState != NPC_STATE_IDLE)
+				return;
+		}
+		// One that strolls about or rests at home looks around between its
+		// walks.
+		if ((npc->aiState == NPC_STATE_WANDER || npc->aiState == NPC_STATE_LOITER) && !VT_IsVendor((CItem *)npc)) {
+			CNPC_FleeScan(npc);
+			if (npc->aiState == NPC_STATE_RUNAWAY)
 				return;
 		}
 	}
@@ -6821,58 +6828,77 @@ found_path_8dir:
 }
 
 /*
- * Custom - CNPC_PreyFleeScan
+ * Custom - CNPC_MayRun
  *
- * Per Raph Koster: "everything was supposed to flee things that
- * might eat them." This is the prey-flee path that "didn't fit
- * cleanly into the basic state machine; 'thing that eats you' isn't
- * a resource type so there was nothing clean to hang it off of."
- * Wired here as a Custom helper called from CNPC_EcologyTick when
- * the NPC has a `foddertype` tag and IdleScan didn't already
- * transition to a higher-priority state.
+ * Returns 1 when a creature is free to run from what it is afraid of. A pet
+ * stays with its owner, and one that follows somebody (0x1000) with its leader.
+ * One that may not walk (1) or has the order to stay (0x20000) stays where it
+ * is, and so do a corpser and a reaper, which have roots (MT_NONMOVER).
+ */
+static int
+CNPC_MayRun(CNPC *npc)
+{
+	if (npc->mobile.movementType == 0 || CMobile_IsPet(&npc->mobile))
+		return 0;
+	return !(npc->behaviorFlags & (1 | 0x1000 | 0x20000));
+}
+
+/*
+ * Custom - CNPC_RunFrom
  *
- * Walks the NPC range-query map for entities within `range` tiles,
- * tests each for a `predator` tag matching `fodderType`, and on first
- * match sets patrolTarget away from the threat (10x displacement
- * inversion, mirroring ScanForTargets' aversion-flee branch) and
- * sets aiState to 2 (IdleScan RUNAWAY numbering).
+ * Starts a flight, as Script_runAway and CNPC_CombatChase do. The walk that the
+ * creature is on ends. CNPC_RunawayTick takes it away from threat until that
+ * is gone or more than 18 tiles off.
  */
 static void
-CNPC_PreyFleeScan(CItem *self, int range, int fodderType)
+CNPC_RunFrom(CNPC *npc, CItem *threat)
 {
+	npc->actionTarget = threat->serial;
+	npc->isWalking = 0;
+	npc->aiState = NPC_STATE_RUNAWAY;
+	CNPC_RunawayTick(npc);
+}
+
+/* Custom - how near, in tiles, a creature lets one come that it is afraid of. */
+#define FEAR_RANGE 8
+
+/*
+ * Custom - CNPC_FleeScan
+ *
+ * Sends a creature on a flight from the nearest one within FEAR_RANGE tiles
+ * that hunts its kind. Raph Koster: "everything was supposed to flee things
+ * that might eat them." Somebody's pet frightens nobody.
+ */
+static void
+CNPC_FleeScan(CNPC *npc)
+{
+	CItem *self = (CItem *)npc;
+	CLocation *loc = &self->resourceEntity.entity.location;
 	CList resultList;
 	CListNode *node;
-	CItem *entity;
-	int dx, dy;
-	int predatorTag;
+	CItem *entity, *threat = NULL;
+	int dist, best = FEAR_RANGE * FEAR_RANGE;
+
+	if (!CNPC_MayRun(npc))
+		return;
 
 	CList_Constructor(&resultList);
-	CEntityMap_RangeQueryToList(g_NPCMap, &resultList, (int)(int16_t)self->resourceEntity.entity.location.x, (int)(int16_t)self->resourceEntity.entity.location.y, range);
-
+	CEntityMap_RangeQueryToList(g_NPCMap, &resultList, (int)(int16_t)loc->x, (int)(int16_t)loc->y, FEAR_RANGE);
 	for (node = resultList.head; node != NULL; node = node->next) {
 		entity = CWorld_FindBySerial(g_World, node->value);
-		if (entity == NULL || entity == self)
+		if (entity == NULL || entity == self || VT_IsHidden(entity) || CMobile_IsPet((CMobile *)entity))
 			continue;
-		if (VT_IsHidden(entity))
+		dist = DistBetween(loc, &entity->resourceEntity.entity.location);
+		if (dist > best || !CNPC_IsPredatorTarget(entity, self))
 			continue;
-		predatorTag = CNPC_GetPredatorTag(entity);
-		if (predatorTag == 0 || predatorTag != fodderType)
-			continue;
-
-		// Match - flee from this threat. Mirror ScanForTargets' aversion
-		// branch: patrolTarget = self_loc + (self_loc - threat_loc) * 10,
-		// i.e., 10x away from the threat.
-		CLocation_SetLoc(&((CNPC *)self)->patrolTarget, &self->resourceEntity.entity.location);
-		dx = (int16_t)entity->resourceEntity.entity.location.x - (int16_t)self->resourceEntity.entity.location.x;
-		dy = (int16_t)entity->resourceEntity.entity.location.y - (int16_t)self->resourceEntity.entity.location.y;
-		((CNPC *)self)->patrolTarget.x += (int16_t)(dx * 10 * -1);
-		((CNPC *)self)->patrolTarget.y += (int16_t)(dy * 10 * -1);
-		((CNPC *)self)->isWalking = 1;
-		((CNPC *)self)->aiState = 2;
-		break;
+		best = dist;
+		threat = entity;
 	}
-
 	CList_Clear(&resultList);
+
+	if (threat != NULL) {
+		CNPC_RunFrom(npc, threat);
+	}
 }
 
 /*
@@ -6985,10 +7011,9 @@ CNPC_CarryingHoard(CNPC *npc)
  * checks match none of them and the exit switch's default preserves
  * the value.
  *
- * IdleScan and CNPC_PreyFleeScan start a walk and leave ltype, the state
- * on arrival, as the walk before had it. An idle creature is on its way to
- * nothing, so the end of a stroll is no arrival at a shelter or at a thing
- * it likes.
+ * IdleScan starts a walk and leaves ltype, the state on arrival, as the
+ * walk before had it. An idle creature is on its way to nothing, so the
+ * end of a stroll is no arrival at a shelter or at a thing it likes.
  */
 static void
 CNPC_EcologyTick(CItem *self)
@@ -7040,20 +7065,6 @@ CNPC_EcologyTick(CItem *self)
 		}
 	}
 
-	// Custom prey-flee scan: per Raph Koster, "everything was supposed
-	// to flee things that might eat them," but the IdleScan gate only
-	// fires ScanForTargets for predator/packing/flying NPCs - so pure
-	// prey with `aversionPower` set never actually scans for predators.
-	// Wire foddertype-driven prey-flee here. Runs only if IdleScan
-	// didn't already transition to a higher-priority state (pursuit/
-	// flee/eating/following).
-	if (npc->aiState == 0xa && CResourceEntity_HasTag(self, "foddertype", 0)) {
-		int fodderType = 0;
-		CResourceEntity_GetTagInt(self, "foddertype", &fodderType);
-		if (fodderType > 0)
-			CNPC_PreyFleeScan(self, 20, fodderType);
-	}
-
 	// Exit translation: IdleScan state -> HandleStates state
 	switch (npc->aiState) {
 	case 0:
@@ -7087,6 +7098,11 @@ CNPC_EcologyTick(CItem *self)
 	default:
 		break;
 	}
+
+	// IdleScan has found neither prey nor a pack: the creature is off on
+	// a stroll. Now it looks around for those that hunt it.
+	if (npc->aiState == NPC_STATE_IDLE)
+		CNPC_FleeScan(npc);
 }
 
 /* Custom - how far, in tiles, a creature looks for a shelter, and from how far
