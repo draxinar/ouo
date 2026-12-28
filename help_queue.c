@@ -92,7 +92,7 @@ static void GM_TargetInfo(CPlayer *player, uint8_t type, uint32_t serial, uint16
 static void GM_TargetScripts(CPlayer *player, uint8_t type, uint32_t serial, uint16_t x, uint16_t y, uint16_t z);
 static void GM_TargetResources(CPlayer *player, uint8_t type, uint32_t serial, uint16_t x, uint16_t y, uint16_t z);
 static void GM_TargetAIState(CPlayer *player, uint8_t type, uint32_t serial, uint16_t x, uint16_t y, uint16_t z);
-static void GM_ApplyForageMode(CPlayer *player, CItem *target, int enable);
+static void GM_ApplyForageMode(CPlayer *player, CItem *target, int mode);
 static void GM_TargetForageMode(CPlayer *player, uint8_t type, uint32_t serial, uint16_t x, uint16_t y, uint16_t z);
 static void GM_TargetFreeze(CPlayer *player, uint8_t type, uint32_t serial, uint16_t x, uint16_t y, uint16_t z);
 static void GM_TargetUnfreeze(CPlayer *player, uint8_t type, uint32_t serial, uint16_t x, uint16_t y, uint16_t z);
@@ -268,7 +268,7 @@ static struct {
 // Custom - aiState value pending for the next .aistate target
 static int g_PendingAIState;
 
-// Custom - on/off value pending for the next .foragemode target
+// Custom - mode pending for the next .foragemode target
 static int g_PendingForageMode;
 
 /*
@@ -2388,7 +2388,7 @@ GmCommandDispatch(CHelpQueue *q, CPlayer *player, const char *text)
 		return;
 	}
 
-	// Custom: .foragemode [0xSERIAL] [0|1] - bias an NPC to roll
+	// Custom: .foragemode [0xSERIAL] [0|1|2] - bias an NPC to roll
 	// SEEK_DESIRES from IDLE every tick (a test aid for the unforced
 	// ecology loop). With a leading 0x... serial, acts directly;
 	// otherwise opens a target cursor. The optional trailing value is
@@ -2399,19 +2399,18 @@ GmCommandDispatch(CHelpQueue *q, CPlayer *player, const char *text)
 	if ((strcmp(cmd, "foragemode") == 0 || strncmp(cmd, "foragemode ", 11) == 0) && CPlayer_IsEditing(player)) {
 		const char *args = (cmd[10] == ' ') ? cmd + 11 : "";
 		uint32_t tgtSerial;
-		int onoff = 1;
-		if (sscanf(args, "0x%x %d", &tgtSerial, &onoff) >= 1) {
+		int mode = 1;
+		if (sscanf(args, "0x%x %d", &tgtSerial, &mode) >= 1) {
 			CItem *tgt = CWorld_FindBySerial(g_World, tgtSerial);
 			if (tgt == NULL || !VT_IsNPC(tgt)) {
 				CPlayer_SystemMessage(player, "foragemode: NPC not found");
 				return;
 			}
-			GM_ApplyForageMode(player, tgt, onoff);
+			GM_ApplyForageMode(player, tgt, mode);
 			return;
 		}
-		int bareOnoff = 1;
-		sscanf(args, "%d", &bareOnoff);
-		g_PendingForageMode = bareOnoff;
+		sscanf(args, "%d", &mode);
+		g_PendingForageMode = mode;
 		uint8_t tbuf[20];
 		player->targetCallback = GM_TargetForageMode;
 		PacketManager_MakePacket_TARGET(tbuf, 0, 0, 0);
@@ -4608,12 +4607,13 @@ GM_TargetAIState(CPlayer *player, uint8_t type, uint32_t serial, uint16_t x, uin
 /*
  * Custom - GM_ApplyForageMode
  *
- * Sets the "foragemode" objvar on an NPC. While it is non-zero,
+ * Sets the "foragemode" objvar on an NPC. While it is 1,
  * CNPC_HandleStates makes the NPC roll SEEK_DESIRES from IDLE every
  * tick instead of the binary's 50% gate - a test aid that drives the
  * unforced ecology forage loop without forcing the aiState directly.
+ * With 2 the NPC makes its own choice, and has the leash alone.
  *
- * Enabling also stamps the NPC's current tile into "foragex"/"foragey".
+ * Both stamp the NPC's current tile into "foragex"/"foragey".
  * CNPC_ForageLeash walks the NPC back there when it strays, which keeps
  * it inside the radius where the AI tick still runs it. The tag tile is
  * the anchor rather than homeLoc because homeLoc is a test's to move -
@@ -4622,23 +4622,23 @@ GM_TargetAIState(CPlayer *player, uint8_t type, uint32_t serial, uint16_t x, uin
  * dragon out of the observer's range at that moment.
  */
 static void
-GM_ApplyForageMode(CPlayer *player, CItem *target, int enable)
+GM_ApplyForageMode(CPlayer *player, CItem *target, int mode)
 {
 	char msg[96];
 
-	CEntity_SetObjVar(target, "foragemode", 0, (uintptr_t)(enable ? 1 : 0));
-	if (enable) {
+	CEntity_SetObjVar(target, "foragemode", 0, (uintptr_t)mode);
+	if (mode != 0) {
 		CEntity_SetObjVar(target, "foragex", 0, (uintptr_t)(int)(int16_t)target->resourceEntity.entity.location.x);
 		CEntity_SetObjVar(target, "foragey", 0, (uintptr_t)(int)(int16_t)target->resourceEntity.entity.location.y);
 	}
-	snprintf(msg, sizeof(msg), "foragemode 0x%08X: %s", target->serial, enable ? "ON" : "OFF");
+	snprintf(msg, sizeof(msg), "foragemode 0x%08X: %d", target->serial, mode);
 	CPlayer_SystemMessage(player, msg);
 }
 
 /*
  * Custom - GM_TargetForageMode
  *
- * Targeting callback for .foragemode: applies the staged on/off value
+ * Targeting callback for .foragemode: applies the staged mode
  * (g_PendingForageMode) to the picked NPC.
  */
 static void
