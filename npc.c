@@ -7866,8 +7866,9 @@ CNPC_StashHoardPile(CNPC *npc, CItem *pile, uint16_t body)
  * carries a hoard looks for something to like:
  *
  *   - homeLoc invalid: anchor it to the current tile.
- *   - within 1 tile of homeLoc: drop the tagged hoard at the lair
- *     and re-enter SEEK_DESIRES.
+ *   - within 1 tile of homeLoc: drop the tagged hoard here and
+ *     re-enter SEEK_DESIRES. homeLoc has the height of the shelter,
+ *     which can be under the ground or above it.
  *   - otherwise: walk to homeLoc. ltype = PURSE_DESIRES routes
  *     walker arrival back here via the carry-state check at the top
  *     of CNPC_PurseDesiresHandler; stateInfo2 = IDLE so an
@@ -7890,7 +7891,7 @@ CNPC_HoardReturnHome(CNPC *npc)
 	npc->resourceAITarget = NPC_RESTGT_NONE;
 
 	if (abs(dx) <= 1 && abs(dy) <= 1) {
-		CNPC_DepositContainerAt(self, &npc->homeLoc, 1);
+		CNPC_DepositContainerAt(self, &self->resourceEntity.entity.location, 1);
 		npc->isWalking = 0;
 		CNPC_SetState(npc, NPC_STATE_SEEK_DESIRES);
 		return;
