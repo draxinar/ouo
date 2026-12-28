@@ -47,6 +47,7 @@ static void CNPC_EcologyTick(CItem *self); // Custom
 static void CNPC_FleeScan(CNPC *npc); // Custom
 static int CNPC_GiveUpFlight(CNPC *npc); // Custom
 static void CNPC_DepositContainerAt(CItem *self, CLocation *loc); // Custom
+static int CNPC_StaysPut(CItem *ent); // Custom
 static int CNPC_CarryingHoard(CNPC *npc); // Custom
 static void CNPC_StashHoardPile(CNPC *npc, CItem *pile, uint16_t body); // Custom
 static void CNPC_HoardReturnHome(CNPC *npc); // Custom
@@ -467,8 +468,8 @@ CNPC_ScanForTargets(CItem *self, int range, int isPredator, int isFlying, int is
  * Picks up every moveable, non-mobile item with bodyType >= 3 in a
  * 16-tile box around the NPC and stashes it into the NPC's container.
  *
- * CUSTOM (FEAT_ECOLOGY): the finds become a hoard, which the NPC takes home, and
- * what already lies in a hoard stays there.
+ * CUSTOM (FEAT_ECOLOGY): the finds become a hoard, which the NPC takes home.
+ * What CNPC_StaysPut names stays where it lies.
  */
 static void
 CNPC_ScavengerPickup(CItem *self)
@@ -496,7 +497,7 @@ CNPC_ScavengerPickup(CItem *self)
 				if (VT_IsMobile(ent))
 					goto next_ent;
 
-				if (CResourceEntity_HasTag(ent, "hoardloot", 0))
+				if (CNPC_StaysPut(ent))
 					goto next_ent;
 
 				((int (*)(void *))VT_FN(self, VT_GET_STORED_WEIGHT))(self);
@@ -7035,6 +7036,25 @@ CNPC_DepositContainerAt(CItem *self, CLocation *loc)
 }
 
 /*
+ * Custom - CNPC_StaysPut
+ *
+ * Returns 1 for a thing that hoarders and scavengers leave where it is.
+ *
+ *   - Already-hoarded loot keeps its "hoardloot" tag, so that nobody
+ *     endlessly shuttles the same piles between lairs. The tag rides
+ *     the pile onto the ground and decays with it, so it is
+ *     self-cleaning.
+ *   - What somebody has locked down or secured in a house has the
+ *     script lockdown, which keeps it from everybody's hands. The
+ *     trash barrel of a house has it from trashbarrel, its heir.
+ */
+static int
+CNPC_StaysPut(CItem *ent)
+{
+	return CResourceEntity_HasTag(ent, "hoardloot", 0) || CItem_HasScriptByName(ent, "lockdown") || CItem_HasScriptByName(ent, "trashbarrel");
+}
+
+/*
  * Custom - CNPC_CarryingHoard
  *
  * True when the NPC's pack holds at least one item tagged with the
@@ -7610,14 +7630,7 @@ CNPC_SeekDesiresHandler(CNPC *npc)
 					ent = ent->spatialNext;
 					continue;
 				}
-				// Already-hoarded loot keeps a "hoardloot" tag - skip
-				// it so a hoarder never re-pursues a pile it (or
-				// another hoarder) has carried home and deposited.
-				// Deliberate: without it, hoarders would endlessly
-				// shuttle the same piles between lairs. The tag rides
-				// the pile onto the ground and decays with it, so it
-				// is self-cleaning.
-				if (CResourceEntity_HasTag(ent, "hoardloot", 0)) {
+				if (CNPC_StaysPut(ent)) {
 					ent = ent->spatialNext;
 					continue;
 				}
