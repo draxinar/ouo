@@ -1906,6 +1906,8 @@ NPC_PathWalk(CNPC *npc)
  * Called once per tick for each NPC. Handles mana regen (timer 0x278,
  * period 20), HP regen (timer 0x27C, period from hungerCapacity and
  * stomach), and stamina regen via StaminaRegenTick.
+ *
+ * CUSTOM (FEAT_ECOLOGY): the capacity counts up to what fills a stomach.
  */
 void
 CMobile_NPC_RegenTick(CMobile *this)
@@ -1928,7 +1930,7 @@ CMobile_NPC_RegenTick(CMobile *this)
 	this->hpRegenTimer--;
 	if (this->hpRegenTimer < 0) {
 		// Formula: 100 + (hungerCapacity - stomach) * 10
-		this->hpRegenTimer = 100 + ((int)npc->hungerCapacity - (int)this->stomach) * 10;
+		this->hpRegenTimer = 100 + (CNPC_FullStomach(npc) - (int)this->stomach) * 10;
 		if (this->hp < this->maxHp) {
 			((uint32_t (*)(void *, int, int))VT_FN((CItem *)this, VT_SET_HP))(this, (int)this->hp + 1, 0);
 			((void (*)(void *))VT_FN((CItem *)this, VT_SEND_HP_UPDATE))(this);
@@ -4571,14 +4573,10 @@ CNPC_FindFoodInPack(CMobile *mob, CMobile *feeder)
 	CItem *item;
 	CItem *next;
 	CResourceNode *node;
-	int cap;
 	int want;
 	int bite;
 
-	cap = (int)((CNPC *)feeder)->hungerCapacity;
-	if (cap > 255)
-		cap = 255; // stomach is uint8
-	want = cap - (int)(uint8_t)feeder->stomach;
+	want = CNPC_FullStomach((CNPC *)feeder) - (int)(uint8_t)feeder->stomach;
 
 	item = mob->container.contents;
 	while (item != NULL) {
@@ -5231,6 +5229,8 @@ CNPC_FindStepToward(CNPC *this, CLocation *target, int step)
  *
  * Returns a combined hunger/mood score used as the input to loyalty
  * decisions: stomach as a percent of capacity, plus npcIndex mood bias.
+ *
+ * CUSTOM (FEAT_ECOLOGY): the capacity counts up to what fills a stomach.
  */
 int
 CNPC_GetHungerLevel(CNPC *npc)
@@ -5239,7 +5239,7 @@ CNPC_GetHungerLevel(CNPC *npc)
 
 	if (npc->hungerCapacity == 0)
 		npc->hungerCapacity = 1;
-	val = (int)npc->mobile.stomach * 100 / (int)npc->hungerCapacity;
+	val = (int)npc->mobile.stomach * 100 / CNPC_FullStomach(npc);
 	mood = (int)npc->npcInfo1_1;
 	if (mood > 10)
 		mood = 10;
@@ -6176,6 +6176,9 @@ CNPC_FollowerCombatHandler(CMobile *this)
  * Returns 1 when this NPC (or anyone in its follower chain) is hungry,
  * i.e. an individual stomach under its capacity / 8 or pack stomach
  * under half total capacity.
+ *
+ * CUSTOM (FEAT_ECOLOGY): the capacity counts up to what fills a stomach, so
+ * that grazers can have enough and go on to their other needs.
  */
 static int
 CNPC_CheckPetHunger(CNPC *npc)
@@ -6186,29 +6189,29 @@ CNPC_CheckPetHunger(CNPC *npc)
 	CMobile *walk;
 
 	if (npc->mobile.hasFollowers != 0) {
-		threshold = (int)npc->hungerCapacity >> 3;
+		threshold = CNPC_FullStomach(npc) >> 3;
 		if (threshold == 0)
 			threshold = 1;
 		if ((int)npc->mobile.stomach < threshold)
 			return 1;
 
 		totalStomach = (int)npc->mobile.stomach;
-		totalCapacity = (int)npc->hungerCapacity;
+		totalCapacity = CNPC_FullStomach(npc);
 		walk = npc->mobile.firstFollower;
 		while (walk != NULL) {
-			threshold = (int)((CNPC *)walk)->hungerCapacity >> 3;
+			threshold = CNPC_FullStomach((CNPC *)walk) >> 3;
 			if (threshold == 0)
 				threshold = 1;
 			if ((int)walk->stomach < threshold)
 				return 1;
 			totalStomach += (int)walk->stomach;
-			totalCapacity += (int)((CNPC *)walk)->hungerCapacity;
+			totalCapacity += CNPC_FullStomach((CNPC *)walk);
 			walk = walk->nextFollower;
 		}
 		if (totalStomach < totalCapacity / 2)
 			return 1;
 	} else {
-		if ((int)npc->mobile.stomach < (int)npc->hungerCapacity / 2)
+		if ((int)npc->mobile.stomach < CNPC_FullStomach(npc) / 2)
 			return 1;
 	}
 	return 0;
@@ -8015,6 +8018,22 @@ CNPC_PurseDesiresHandler(CNPC *npc)
 }
 
 /*
+ * Custom - CNPC_FullStomach
+ *
+ * Returns the stomach of a creature that has had enough: its hungerCapacity,
+ * and with FEAT_ECOLOGY no more than 250 units. The field holds 255, and
+ * CNPC_InitFromResourceNodes takes more than 250 for a stomach that has yet to
+ * be set. The capacity of those that eat grass is 576 or 588.
+ */
+int
+CNPC_FullStomach(CNPC *npc)
+{
+	if (feat(FEAT_ECOLOGY) && npc->hungerCapacity > 250)
+		return 250;
+	return (int)npc->hungerCapacity;
+}
+
+/*
  * Custom - CNPC_HasFoodAppetite (FEAT_ECOLOGY)
  *
  * True when the creature carries a food (type-0) appetite resource node,
@@ -8076,15 +8095,11 @@ CNPC_GrazeHandler(CNPC *npc)
 	CItem *egg;
 	CResourceNode *pref;
 	CResourceNode *node;
-	int cap;
 	int want;
 	int bite;
 	int blockIndex;
 
-	cap = (int)npc->hungerCapacity;
-	if (cap > 255)
-		cap = 255; // stomach is uint8
-	want = cap - (int)(uint8_t)mob->stomach;
+	want = CNPC_FullStomach(npc) - (int)(uint8_t)mob->stomach;
 	if (want <= 0)
 		return 0; // full / not hungry
 
@@ -8154,7 +8169,6 @@ CNPC_CarnivoreFeed(CNPC *npc)
 	CResourceNode *node;
 	CItem *ent;
 	int isMeatEater;
-	int cap;
 	int want;
 	int bite;
 	int selfX, selfY;
@@ -8175,10 +8189,7 @@ CNPC_CarnivoreFeed(CNPC *npc)
 	if (!isMeatEater)
 		return 0;
 
-	cap = (int)npc->hungerCapacity;
-	if (cap > 255)
-		cap = 255; // stomach is uint8
-	want = cap - (int)(uint8_t)mob->stomach;
+	want = CNPC_FullStomach(npc) - (int)(uint8_t)mob->stomach;
 	if (want <= 0)
 		return 0; // full / not hungry
 

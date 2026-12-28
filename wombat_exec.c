@@ -17240,6 +17240,8 @@ Script_runAway(uint32_t serial, uint32_t targetSerial)
  * Returns the NPC's stomach as a percentage of hungerCapacity.
  * Returns 100 when the NPC has no hunger system, -1 when the
  * serial is not an NPC.
+ *
+ * CUSTOM (FEAT_ECOLOGY): the capacity counts up to what fills a stomach.
  */
 int
 Script_getHungerLevel(uint32_t serial)
@@ -17257,7 +17259,7 @@ Script_getHungerLevel(uint32_t serial)
 	if (npc->hungerCapacity == 0)
 		result = 100;
 	else
-		result = (int)npc->mobile.stomach * 100 / (int)npc->hungerCapacity;
+		result = (int)npc->mobile.stomach * 100 / CNPC_FullStomach(npc);
 	return result;
 }
 
