@@ -4681,7 +4681,7 @@ GM_TargetFreeze(CPlayer *player, uint8_t type, uint32_t serial, uint16_t x, uint
 	if (VT_IsPlayer(target))
 		CPlayer_SetMovePrevented((CPlayer *)target, 1);
 	if (VT_IsNPC(target))
-		((CNPC *)target)->behaviorFlags = 0x1003F;
+		((CNPC *)target)->behaviorFlags |= 0x1003F;
 	char msg[80];
 	snprintf(msg, sizeof(msg), "Froze 0x%08X", serial);
 	CPlayer_SystemMessage(player, msg);
