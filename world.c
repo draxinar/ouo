@@ -18,6 +18,7 @@
 
 #include "bboard.h"
 #include "container.h"
+#include "entitymanager.h"
 #include "main.h"
 #include "multi.h"
 #include "npc.h"
@@ -305,13 +306,25 @@ Noop_4851F5(void)
 /*
  * 0x00485248 - AllocNextSerial
  *
- * Reads g_World.nextSerial, increments, returns old value (post-increment).
- * Binary loads from global 0x0064B350 (CWorld+0x00).
+ * Returns the next free serial number and moves g_World.nextSerial behind it.
+ *
+ * FIXED: the binary counts on after 0x7FFFFFFF, into numbers whose bit 31 is a
+ * flag in the packets, so that nobody can pick up a new item any more. The
+ * count begins again at 0x40000001 instead, and passes over the numbers of the
+ * world and of the characters who are logged out. A load keeps one of two
+ * entities with the same number, also where one of them is a mobile.
  */
 static uint32_t
 AllocNextSerial(void)
 {
-	return g_World->nextSerial++;
+	uint32_t serial;
+
+	do {
+		if (g_World->nextSerial > 0x7FFFFFFF)
+			g_World->nextSerial = 0x40000001;
+		serial = g_World->nextSerial++;
+	} while (World_FindBySerial_Either(serial) || ArchiveHash_Find(serial) != NULL || ArchiveHash_Find(serial ^ 0x40000000) != NULL);
+	return serial;
 }
 
 /*

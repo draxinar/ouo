@@ -1339,15 +1339,20 @@ CPlayer_Save(CPlayer *player, CDataBuffer *b, int writeMarker)
  *
  * MODIFIED: atomic temp+rename commit replaces the binary's in-place write.
  * Returns 0, or -1 after reporting the error that kept the last save.
+ *
+ * FIXED: the binary leaves g_ArchiveFlag at 0, so that most of the archived
+ * entities drop out of g_ArchiveHash.
  */
 int
 SaveDynamic0(void)
 {
 	int err;
 
+	g_ArchiveFlag = 1;
 	EntityManager_AddAllToWorld();
 	err = SaveDynamic0_WriteCommit();
 	EntityManager_RemoveAllFromWorld();
+	g_ArchiveFlag = 0;
 	if (err != 0) {
 		ReportSaveError("World", strerror(err));
 		return -1;
@@ -1477,11 +1482,17 @@ FindParentInBlock(CItem *blockItemHead, uint32_t serial)
  *
  * Opens dynidx0.mul/dynamic0.mul, parses each map block's object
  * data, resolves deferred links, and drains the player list.
+ *
+ * FIXED: the binary counts the serial numbers on behind the highest one of the
+ * world. Once the count has begun again (AllocNextSerial), that is the end of
+ * the numbers at every start. A world with the next number in its index
+ * (WriteWorld) goes on with that one.
  */
 void
 LoadDynamic0(void)
 {
 	CIndexedFileManager indexedFile;
+	uint32_t nextSerial = 0;
 	int blockIdx;
 
 	g_World->isLoading = 1;
@@ -1497,6 +1508,8 @@ LoadDynamic0(void)
 
 		data = NULL;
 		CIndexedFileManager_ReadBlock(&indexedFile, blockIdx, &data, &dataLen, &extra);
+		if (blockIdx == 0)
+			nextSerial = (uint32_t)extra;
 
 		LoadDynamic0_ParseBlock(blockIdx, (char *)data, dataLen, NULL, NULL);
 
@@ -1508,6 +1521,8 @@ LoadDynamic0(void)
 
 	ProcessDeferredContainerLinks();
 
+	if (nextSerial > 0x40000000)
+		g_World->nextSerial = nextSerial;
 	g_World->isLoading = 0;
 
 	while (g_PlayerList.head != NULL)
@@ -3278,8 +3293,10 @@ isWritten(FILE *f)
 /*
  * Custom - WriteWorld
  *
- * Serializes every spatial-grid block to an index and a data file. Returns 0,
- * or the errno of the first error.
+ * Serializes every spatial-grid block to an index and a data file. The index
+ * has a third field for each block, which the binary writes as 0 and ignores.
+ * That of the first block holds the next serial number for LoadDynamic0.
+ * Returns 0, or the errno of the first error.
  */
 static int
 WriteWorld(char *indexPath, char *dataPath)
@@ -3295,6 +3312,7 @@ WriteWorld(char *indexPath, char *dataPath)
 		CItem *itemHead;
 		CItem *item;
 		CDataBuffer buf;
+		int extra = blockIdx == 0 ? (int)g_World->nextSerial : 0;
 
 		if (!isWritten(indexedFile.indexFile) || !isWritten(indexedFile.dataFile))
 			break;
@@ -3303,7 +3321,7 @@ WriteWorld(char *indexPath, char *dataPath)
 		itemHead = g_MapBlocks[blockIdx].itemHead;
 
 		if (itemHead == NULL) {
-			CIndexedFileManager_WriteBlock(&indexedFile, blockIdx, NULL, -1, 0);
+			CIndexedFileManager_WriteBlock(&indexedFile, blockIdx, NULL, -1, extra);
 			CDataBuffer_Destructor(&buf);
 			continue;
 		}
@@ -3318,7 +3336,7 @@ WriteWorld(char *indexPath, char *dataPath)
 
 		CDataBuffer_Append(&buf, "end", 4);
 
-		CIndexedFileManager_WriteBlock(&indexedFile, blockIdx, buf.data, buf.len, 0);
+		CIndexedFileManager_WriteBlock(&indexedFile, blockIdx, buf.data, buf.len, extra);
 		CDataBuffer_Destructor(&buf);
 	}
 
