@@ -45,6 +45,7 @@ static void CNPC_ScavengerPickup(CItem *self); // 0x00432831
 static void CNPC_IdleScan(CItem *self); // 0x00432997
 static void CNPC_EcologyTick(CItem *self); // Custom
 static void CNPC_FleeScan(CNPC *npc); // Custom
+static int CNPC_GiveUpFlight(CNPC *npc); // Custom
 static void CNPC_DepositScavengedAtShelter(CItem *self); // Custom
 static void CNPC_DepositContainerAt(CItem *self, CLocation *loc, int taggedOnly); // Custom
 static int CNPC_CarryingHoard(CNPC *npc); // Custom
@@ -1264,6 +1265,8 @@ CNPC_InitFields(CNPC *npc)
 	npc->npcFlee = 0x10;
 	npc->frozenCombatFlag = 0;
 	npc->npcFreezeTimer = 0;
+	npc->flightLegs = 0;
+	npc->calm = 0;
 	npc->npcAITarget = 0;
 	npc->effectCheckCounter = 0;
 	npc->hungerCapacity = 0;
@@ -2029,6 +2032,9 @@ CNPC_Heartbeat(CNPC *npc)
 	// CUSTOM (FEAT_ECOLOGY): a frozen creature can neither walk to its food
 	// nor eat it, so its hunger waits until a player is near.
 	if (feat(FEAT_ECOLOGY) && !CNPC_IsFrozen(npc)) {
+		if (npc->calm > 0)
+			npc->calm--;
+
 		// Hunger lifecycle (CUSTOM). The binary initializes stomach to
 		// hungerCapacity but never decrements or refills it, so its food
 		// AI stays dormant. We drive the full loop here, but only for
@@ -4201,7 +4207,8 @@ CNPC_HandleStates(CNPC *npc)
 			}
 		}
 		if (npc->aiState == NPC_STATE_RUNAWAY) {
-			if (npc->isWalking == 0)
+			// Custom (FEAT_ECOLOGY): end a flight that leads nowhere.
+			if (npc->isWalking == 0 && !(feat(FEAT_ECOLOGY) && CNPC_GiveUpFlight(npc)))
 				CNPC_RunawayTick(npc);
 			return;
 		}
@@ -4512,6 +4519,7 @@ CNPC_CombatChase(CNPC *npc)
 	if (CNPC_ShouldFlee(npc) == 1) {
 		if (GetRandomRange(1, 100) < (int)npc->mobile.baseInt) {
 			CNPC_ShouldProcess(npc);
+			npc->flightLegs = 0; // Custom: no limit, as in the binary
 			npc->aiState = NPC_STATE_RUNAWAY;
 			npc->isWalking = 0;
 			CNPC_RunawayTick(npc);
@@ -6843,20 +6851,45 @@ CNPC_MayRun(CNPC *npc)
 	return !(npc->behaviorFlags & (1 | 0x1000 | 0x20000));
 }
 
+/* Custom - a flight has at most so many legs, of up to five tiles each. After it
+ * a creature is calm for some heartbeats of 16 seconds, and for many more when
+ * the flight has led nowhere. */
+#define FLIGHT_LEGS   24
+#define CALM_RESTED   8
+#define CALM_CORNERED 112
+
 /*
  * Custom - CNPC_RunFrom
  *
  * Starts a flight, as Script_runAway and CNPC_CombatChase do. The walk that the
  * creature is on ends. CNPC_RunawayTick takes it away from threat until that
- * is gone or more than 18 tiles off.
+ * is gone or more than 18 tiles off, or until CNPC_GiveUpFlight ends the flight.
  */
 static void
 CNPC_RunFrom(CNPC *npc, CItem *threat)
 {
 	npc->actionTarget = threat->serial;
 	npc->isWalking = 0;
+	npc->flightLegs = FLIGHT_LEGS;
 	npc->aiState = NPC_STATE_RUNAWAY;
 	CNPC_RunawayTick(npc);
+}
+
+/*
+ * Custom - CNPC_GiveUpFlight
+ *
+ * Counts a leg of a flight that CNPC_RunFrom started. Returns 1 when that was
+ * the last one, as in a cage, a pen or a room, where nobody gets 18 tiles away.
+ * The creature is used to its neighbors then, for half an hour.
+ */
+static int
+CNPC_GiveUpFlight(CNPC *npc)
+{
+	if (npc->flightLegs == 0 || --npc->flightLegs > 0)
+		return 0;
+	npc->calm = CALM_CORNERED;
+	CNPC_SetState(npc, NPC_STATE_IDLE);
+	return 1;
 }
 
 /* Custom - how near, in tiles, a creature lets one come that it is afraid of. */
@@ -6912,8 +6945,8 @@ CNPC_Fears(CNPC *npc, CItem *ent)
  *
  * Sends a creature on a flight from the nearest one within FEAR_RANGE tiles
  * that hunts its kind or that it is afraid of. Raph Koster: "everything was
- * supposed to flee things that might eat them." Somebody's pet frightens
- * nobody.
+ * supposed to flee things that might eat them." A creature that has just run
+ * rests first. Players and their pets frighten nobody.
  */
 static void
 CNPC_FleeScan(CNPC *npc)
@@ -6925,7 +6958,11 @@ CNPC_FleeScan(CNPC *npc)
 	CItem *entity, *threat = NULL;
 	int dist, best = FEAR_RANGE * FEAR_RANGE;
 
-	if (!CNPC_MayRun(npc))
+	if (npc->flightLegs > 0) {
+		npc->flightLegs = 0;
+		npc->calm = CALM_RESTED;
+	}
+	if (npc->calm > 0 || !CNPC_MayRun(npc))
 		return;
 
 	CList_Constructor(&resultList);
@@ -7709,6 +7746,7 @@ CNPC_SeekDesiresHandler(CNPC *npc)
 
 	if (aversionTarget != NULL && (nearestDesire < 0 || aversionDist <= desireDist[nearestDesire])) {
 		CNPC_RunFrom(npc, aversionTarget);
+		npc->flightLegs = 0;
 		npc->aiState = NPC_STATE_IDLE;
 		npc->ltype = NPC_STATE_IDLE;
 		npc->stateInfo2 = NPC_STATE_IDLE;

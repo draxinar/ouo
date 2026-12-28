@@ -119,7 +119,8 @@ struct CNPC {
 	uint8_t npcFlee;             // 0x45D (save: "npcflee", init 0x10=16, default=skip)
 	uint16_t frozenCombatFlag;   // 0x45E (init 0, nonzero = frozen NPC in combat)
 	int16_t npcFreezeTimer;      // 0x460 (init 0, flee/freeze countdown)
-	uint8_t _npc_pad462[0x02];   // 0x462-0x463
+	uint8_t flightLegs;          // 0x462 (CUSTOM in a spare byte: legs left of a flight that CNPC_RunFrom started)
+	uint8_t calm;                // 0x463 (CUSTOM in a spare byte: heartbeats left without fear)
 	uint32_t scanTimer;          // 0x464 (AI scan timer countdown, used by CNPC_IdleScan)
 #if __SIZEOF_POINTER__ == 8
 	uint32_t _npc_pad64_468;     // 64-bit alignment pad

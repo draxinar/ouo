@@ -17241,6 +17241,7 @@ Script_runAway(uint32_t serial, uint32_t targetSerial)
 	if (!VT_IsNPC(ent))
 		return;
 	npc = (CNPC *)ent;
+	npc->flightLegs = 0; // Custom: no limit, as in the binary
 	npc->actionTarget = targetSerial;
 	npc->aiState = 7;
 	npc->isWalking = 0;
