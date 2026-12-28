@@ -57,6 +57,7 @@ static void CNPC_PurseDesiresPlayer(CNPC *npc, CItem *target); // Custom
 static int CNPC_HasFoodAppetite(CNPC *npc); // Custom
 static int CNPC_GrazeHandler(CNPC *npc); // Custom
 static int CNPC_CarnivoreFeed(CNPC *npc); // Custom
+static int CNPC_FeedPack(CNPC *npc); // Custom
 static int CNPC_ForageLeash(CNPC *npc); // Custom
 static int CNPC_GetPowerLevel(CItem *entity); // 0x00432C65
 #ifndef CUSTOM_ECOLOGY_DEBUG
@@ -4341,7 +4342,7 @@ state_switch:
 	case NPC_STATE_SEEK_FOOD:
 		if (((int (*)(void *, int))VT_FN((CItem *)npc, VT_TEST_BEHAVIOR))(npc, 0x10002))
 			CNPC_SetState(npc, NPC_STATE_IDLE);
-		else if (feat(FEAT_ECOLOGY) && (CNPC_GrazeHandler(npc) || CNPC_CarnivoreFeed(npc)))
+		else if (feat(FEAT_ECOLOGY) && CNPC_FeedPack(npc))
 			CNPC_SetState(npc, NPC_STATE_IDLE);
 		else
 			CNPC_FoodSeek(npc);
@@ -8239,6 +8240,27 @@ CNPC_CarnivoreFeed(CNPC *npc)
 	}
 
 	return 0;
+}
+
+/*
+ * Custom - CNPC_FeedPack (FEAT_ECOLOGY)
+ *
+ * Lets a creature and those that follow it eat grass, or the meat of something
+ * dead, each from where it stands. A follower looks for no food of its own.
+ * Returns 1 if one of them has eaten.
+ */
+static int
+CNPC_FeedPack(CNPC *npc)
+{
+	CMobile *mob;
+	int fed;
+
+	fed = CNPC_GrazeHandler(npc) || CNPC_CarnivoreFeed(npc);
+	for (mob = npc->mobile.firstFollower; mob != NULL; mob = mob->nextFollower) {
+		if (CNPC_GrazeHandler((CNPC *)mob) || CNPC_CarnivoreFeed((CNPC *)mob))
+			fed = 1;
+	}
+	return fed;
 }
 
 /*
