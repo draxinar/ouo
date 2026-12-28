@@ -7011,17 +7011,20 @@ CNPC_CarryingHoard(CNPC *npc)
  * checks match none of them and the exit switch's default preserves
  * the value.
  *
- * IdleScan starts a walk and leaves ltype, the state on arrival, as the
- * walk before had it. An idle creature is on its way to nothing, so the
- * end of a stroll is no arrival at a shelter or at a thing it likes.
+ * IdleScan starts a walk and leaves ltype, the state on arrival, and
+ * stateInfo2, the state after a stall, as the walk before had them. An idle
+ * creature is on its way to nothing, so the end of a stroll is no arrival at a
+ * shelter or at a thing it likes, and it is no leg of a flight.
  */
 static void
 CNPC_EcologyTick(CItem *self)
 {
 	CNPC *npc = (CNPC *)self;
 
-	if (npc->ltype == NPC_STATE_PURSE_SHELTER || npc->ltype == NPC_STATE_PURSE_DESIRES)
+	if (npc->ltype == NPC_STATE_PURSE_SHELTER || npc->ltype == NPC_STATE_PURSE_DESIRES || npc->ltype == NPC_STATE_RUNAWAY)
 		npc->ltype = NPC_STATE_WANDER;
+	if (npc->stateInfo2 == NPC_STATE_RUNAWAY)
+		npc->stateInfo2 = NPC_STATE_WANDER;
 
 	// Entry translation: HandleStates state -> IdleScan state
 	switch (npc->aiState) {
