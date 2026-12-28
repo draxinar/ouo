@@ -6863,11 +6863,57 @@ CNPC_RunFrom(CNPC *npc, CItem *threat)
 #define FEAR_RANGE 8
 
 /*
+ * Custom - CNPC_Fears
+ *
+ * Returns 1 when npc is afraid of ent. An aversion of a creature is a desire
+ * with a negative second number, which stands for a reaction. Origin's Official
+ * Guide to Ultima Online (1997), p. 136: "usually fear, but occasionally hatred
+ * (leading to attack) or dissatisfaction and unease".
+ *
+ *   -1  -4  hatred   A guard "shows aggression" to those with negative
+ *                    notoriety ("desire -50 -1 NOTORIETY"), and an eagle
+ *                    "becomes aggressive" at carnivores ("desire 2 -4 MEAT").
+ *   -2  -5  unease   A thief "becomes uneasy" at guards ("desire 1 -2 GUARD").
+ *   -3  -6  fear     A rabbit is afraid of civilization ("desire 1 -3 HOUSES")
+ *                    and of "Carnivores (2+ bites)" ("desire 2 -6 MEAT").
+ *
+ * -1 to -3 are about those that have the resource. -4 to -6 are about those that
+ * eat it, with the first number as the least bite: a wolf ("food 15 3 MEAT")
+ * takes three units, and a cat ("food 5 1 MEAT") one. As in
+ * CNPC_FindNearestPrey, a creature's kind and its friends do not count.
+ *
+ * CMobile_SetAlignment gives people -3 CARNIVOREMEAT. That would be a fear of
+ * each cat and dog, so it counts for nothing here.
+ */
+static int
+CNPC_Fears(CNPC *npc, CItem *ent)
+{
+	CItem *self = (CItem *)npc;
+	CResourceNode *pref, *node;
+
+	for (pref = self->resourceEntity.firstChild; pref != NULL; pref = pref->next) {
+		if (pref->type != 2 || pref->id == 0)
+			continue;
+		if (pref->value2 == -3 && pref->id != g_ResTypeId_CarnivoreMeat) {
+			node = CResourceEntity_FindNode(ent, pref->id, 3);
+			if (node != NULL && node->value3 >= 1)
+				return 1;
+		} else if (pref->value2 == -6 && VT_IsNPC(ent) && !CNPC_IsPackCompatible(self, ent)) {
+			node = CResourceEntity_FindNode(ent, pref->id, 0);
+			if (node != NULL && node->value2 >= pref->value1)
+				return 1;
+		}
+	}
+	return 0;
+}
+
+/*
  * Custom - CNPC_FleeScan
  *
  * Sends a creature on a flight from the nearest one within FEAR_RANGE tiles
- * that hunts its kind. Raph Koster: "everything was supposed to flee things
- * that might eat them." Somebody's pet frightens nobody.
+ * that hunts its kind or that it is afraid of. Raph Koster: "everything was
+ * supposed to flee things that might eat them." Somebody's pet frightens
+ * nobody.
  */
 static void
 CNPC_FleeScan(CNPC *npc)
@@ -6889,7 +6935,7 @@ CNPC_FleeScan(CNPC *npc)
 		if (entity == NULL || entity == self || VT_IsHidden(entity) || CMobile_IsPet((CMobile *)entity))
 			continue;
 		dist = DistBetween(loc, &entity->resourceEntity.entity.location);
-		if (dist > best || !CNPC_IsPredatorTarget(entity, self))
+		if (dist > best || (!CNPC_IsPredatorTarget(entity, self) && !CNPC_Fears(npc, entity)))
 			continue;
 		best = dist;
 		threat = entity;
@@ -7103,7 +7149,7 @@ CNPC_EcologyTick(CItem *self)
 	}
 
 	// IdleScan has found neither prey nor a pack: the creature is off on
-	// a stroll. Now it looks around for those that hunt it.
+	// a stroll. Now it looks around for those that it is afraid of.
 	if (npc->aiState == NPC_STATE_IDLE)
 		CNPC_FleeScan(npc);
 }
@@ -7472,22 +7518,21 @@ CNPC_IsPlayerDesireMark(CNPC *npc, CItem *ent, CResourceNode *pref)
  * shelter seeker but scans against type-2 (desire) preferences on
  * the NPC's own resource-node chain. Two semantic paths:
  *
- *   - Aversion (pref->value2 < 0): Koster's "wolf avoids
- *     carnivoremeat" rule. A nearby type-3 node matching an
- *     aversion preference becomes an escape target: actionTarget
- *     is set to the candidate's serial and the NPC transitions to
- *     RUNAWAY so CNPC_RunawayTick walks it away.
+ *   - Aversion (pref->value2 < 0): "they'd be scared of it, and try
+ *     to stay away" (Koster). The NPC walks off a stretch from a
+ *     place or a thing that it is afraid of (CNPC_Fears) and that is
+ *     no more than 18 tiles off. From a creature it runs, in
+ *     CNPC_FleeScan.
  *   - Desire (pref->value2 > 0): a nearby type-3 match becomes the
  *     pursuit target. Populate resourceTargetSerial, resourceType,
  *     resourceRate, resourceAITarget, patrolTarget, set isWalking,
  *     and transition to PURSE_DESIRES.
  *
  * Aversion vs desire: the scan records the closest hit of each
- * class, then the closer wins. Aversions only short-circuit into
- * RUNAWAY when the threat is nearer than any desire - otherwise a
- * single distant aversion (e.g. a water-tile chunk egg several
- * blocks away) would block every hoard attempt on blocks that also
- * contain gold piles. Candidates are walked from every MapBlock
+ * class, then the closer wins - otherwise a single distant
+ * aversion (e.g. a water-tile chunk egg several blocks away) would
+ * block every hoard attempt on blocks that also contain gold
+ * piles. Candidates are walked from every MapBlock
  * covering a 24-tile half-box (matches one WANDER leg's drift). On
  * miss the NPC returns to IDLE; the natural rate limit is the 50%
  * IDLE roll in CNPC_HandleStates.
@@ -7512,6 +7557,7 @@ CNPC_SeekDesiresHandler(CNPC *npc)
 	int desireCount;
 	CItem *aversionTarget;
 	int aversionDist;
+	int mayRun = CNPC_MayRun(npc);
 	int hasPref;
 	int selfX, selfY;
 	int x, y;
@@ -7607,8 +7653,19 @@ CNPC_SeekDesiresHandler(CNPC *npc)
 					ent = ent->spatialNext;
 					continue;
 				}
+				if (mayRun && !VT_IsMobile(ent) && CNPC_Fears(npc, ent)) {
+					int away =
+					        abs((int)(int16_t)ent->resourceEntity.entity.location.x - selfX) + abs((int)(int16_t)ent->resourceEntity.entity.location.y - selfY);
+					int far = DistBetween(&self->resourceEntity.entity.location, &ent->resourceEntity.entity.location) > 0x144;
+					if (!far && (aversionTarget == NULL || away < aversionDist)) {
+						aversionTarget = ent;
+						aversionDist = away;
+					}
+					ent = ent->spatialNext;
+					continue;
+				}
 				for (pref = self->resourceEntity.firstChild; pref != NULL; pref = pref->next) {
-					if (pref->type != 2 || pref->id == 0)
+					if (pref->type != 2 || pref->id == 0 || pref->value2 < 0)
 						continue;
 					node = CResourceEntity_FindNode(ent, pref->id, 3);
 					if (node == NULL || node->value3 < 1) {
@@ -7626,14 +7683,6 @@ CNPC_SeekDesiresHandler(CNPC *npc)
 					int dx = entX - selfX;
 					int dy = entY - selfY;
 					int dist = (dx < 0 ? -dx : dx) + (dy < 0 ? -dy : dy);
-
-					if (pref->value2 < 0) {
-						if (aversionTarget == NULL || dist < aversionDist) {
-							aversionTarget = ent;
-							aversionDist = dist;
-						}
-						break;
-					}
 
 					if (desireCount < 10) {
 						desireCandidates[desireCount] = ent;
@@ -7659,9 +7708,10 @@ CNPC_SeekDesiresHandler(CNPC *npc)
 	}
 
 	if (aversionTarget != NULL && (nearestDesire < 0 || aversionDist <= desireDist[nearestDesire])) {
-		npc->actionTarget = aversionTarget->serial;
-		npc->isWalking = 1;
-		CNPC_SetState(npc, NPC_STATE_RUNAWAY);
+		CNPC_RunFrom(npc, aversionTarget);
+		npc->aiState = NPC_STATE_IDLE;
+		npc->ltype = NPC_STATE_IDLE;
+		npc->stateInfo2 = NPC_STATE_IDLE;
 		return;
 	}
 
