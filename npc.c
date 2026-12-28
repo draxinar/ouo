@@ -7990,10 +7990,11 @@ CNPC_HoardReturnHome(CNPC *npc)
  *      walker arrival reaches the deposit.
  *   2. With no resourceAITarget, go back to IDLE and look again.
  *   3. A mobile target routes to CNPC_PurseDesiresPlayer.
- *   4. An item target is consumed into the pack: a physical desire
- *      pile is picked up whole; a chunk-egg node is drained and a
- *      pile of the drained amount minted. Either way the loot is
- *      tagged "hoardloot" by CNPC_StashHoardPile.
+ *   4. An item target that still lies where the NPC went for it is
+ *      consumed into the pack: a physical desire pile is picked up
+ *      whole; a chunk-egg node is drained and a pile of the drained
+ *      amount minted. Either way the loot is tagged "hoardloot" by
+ *      CNPC_StashHoardPile.
  *   5. Anchor homeLoc on first acquisition, fire acquiredesire, and
  *      hand off to CNPC_HoardReturnHome to walk the loot home.
  *
@@ -8007,6 +8008,7 @@ CNPC_PurseDesiresHandler(CNPC *npc)
 {
 	CItem *self = (CItem *)npc;
 	CItem *target;
+	CLocation *loc;
 	CResourceNode *node;
 	int stashed = 0;
 	uint32_t consumedSerial;
@@ -8042,6 +8044,14 @@ CNPC_PurseDesiresHandler(CNPC *npc)
 	}
 
 	if (target == NULL || ((int (*)(void *))VT_ENT_FN(&target->resourceEntity.entity, VT_IS_MOBILE))(target) != 0 || target->resourceEntity.entity.removedFromWorld != 0) {
+		CNPC_SetState(npc, NPC_STATE_IDLE);
+		return;
+	}
+
+	// While the NPC was on its way, somebody may have picked the thing up,
+	// moved it or locked it down.
+	loc = &target->resourceEntity.entity.location;
+	if (target->parent != NULL || loc->x != npc->patrolTarget.x || loc->y != npc->patrolTarget.y || CNPC_StaysPut(target)) {
 		CNPC_SetState(npc, NPC_STATE_IDLE);
 		return;
 	}
