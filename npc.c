@@ -55,6 +55,7 @@ static void CNPC_SeekDesiresHandler(CNPC *npc); // Custom
 static void CNPC_PurseDesiresHandler(CNPC *npc); // Custom
 static void CNPC_PurseDesiresPlayer(CNPC *npc, CItem *target); // Custom
 static int CNPC_HasFoodAppetite(CNPC *npc); // Custom
+static int CNPC_IsRestOver(CNPC *npc); // Custom
 static int CNPC_GrazeHandler(CNPC *npc); // Custom
 static int CNPC_CarnivoreFeed(CNPC *npc); // Custom
 static int CNPC_FeedPack(CNPC *npc); // Custom
@@ -3781,6 +3782,10 @@ CNPC_PackBehaviorScan(CNPC *npc)
  * Rebuilds the NPC's template-derived state (hunger capacity, diet,
  * search range, behavior flags, level list membership, wander region
  * flags) by walking the CResourceNode chain at entity.firstChild.
+ *
+ * CUSTOM (FEAT_ECOLOGY): people at a post get the order to stay there. In a
+ * world that an older server saved, some have lost it, and some rest at another
+ * place.
  */
 static void
 CNPC_InitFromResourceNodes(CNPC *npc)
@@ -3799,6 +3804,7 @@ CNPC_InitFromResourceNodes(CNPC *npc)
 	int switchVar;
 	int val3;
 	CResBankRegion *region;
+	CLocation post;
 
 	npc->resTplCount1 = 0;
 	npc->resTplCount0 = 0;
@@ -3938,6 +3944,11 @@ next_node:
 
 	if ((uint8_t)npc->mobile.stomach > 250)
 		npc->mobile.stomach = (uint8_t)npc->hungerCapacity;
+
+	if (feat(FEAT_ECOLOGY) && CNPC_FindPost(npc, &post)) {
+		((void (*)(void *, int))VT_FN((CItem *)npc, VT_SET_BEHAVIOR))(npc, 0x20000);
+		CLocation_SetLoc(&npc->loiterLoc, &post);
+	}
 
 	if (npc->resTplPtr0 != NULL) {
 		OperatorDelete(npc->resTplPtr0);
@@ -4130,7 +4141,8 @@ CNPC_PostInitBehaviorCheck(CNPC *npc)
  * freed memory.
  *
  * CUSTOM (FEAT_ECOLOGY): adds the idle predator/prey/pack/scavenger scan
- * and the graze, shelter and desire state handlers.
+ * and the graze, shelter and desire state handlers, and lets hunger end a
+ * rest.
  */
 void
 CNPC_HandleStates(CNPC *npc)
@@ -4348,13 +4360,15 @@ state_switch:
 			CNPC_FoodSeek(npc);
 		break;
 	case NPC_STATE_SEEK_SHELTER:
-		if (feat(FEAT_ECOLOGY))
+		if (feat(FEAT_ECOLOGY) && !((int (*)(void *, int))VT_FN((CItem *)npc, VT_TEST_BEHAVIOR))(npc, 0x20010))
 			CNPC_SeekShelterHandler(npc);
 		else
 			CNPC_SetState(npc, NPC_STATE_IDLE);
 		break;
 	case NPC_STATE_PURSE_SHELTER:
-		if (((int (*)(void *, int))VT_FN((CItem *)npc, VT_TEST_BEHAVIOR))(npc, 0x10))
+		// A save leaves out the way to the shelter, so a creature that
+		// comes back without one looks again.
+		if (((int (*)(void *, int))VT_FN((CItem *)npc, VT_TEST_BEHAVIOR))(npc, 0x10) || (feat(FEAT_ECOLOGY) && CLocation_IsInvalid(&npc->patrolTarget)))
 			CNPC_SetState(npc, NPC_STATE_IDLE);
 		else
 			CNPC_PurseShelterHandler(npc);
@@ -4374,7 +4388,10 @@ state_switch:
 	case NPC_STATE_EAT_FOOD:
 		break;
 	case NPC_STATE_LOITER:
-		CNPC_ResourceWander(npc);
+		if (feat(FEAT_ECOLOGY) && CNPC_IsRestOver(npc))
+			CNPC_SetState(npc, NPC_STATE_SEEK_FOOD);
+		else
+			CNPC_ResourceWander(npc);
 		break;
 	case NPC_STATE_RUNAWAY:
 		// Note: in the binary, state 7 is primarily handled in the preamble
@@ -6970,14 +6987,15 @@ CNPC_CarryingHoard(CNPC *npc)
  *
  * IdleScan and CNPC_PreyFleeScan start a walk and leave ltype, the state
  * on arrival, as the walk before had it. An idle creature is on its way to
- * nothing, so the end of a stroll is no arrival at a thing it likes.
+ * nothing, so the end of a stroll is no arrival at a shelter or at a thing
+ * it likes.
  */
 static void
 CNPC_EcologyTick(CItem *self)
 {
 	CNPC *npc = (CNPC *)self;
 
-	if (npc->ltype == NPC_STATE_PURSE_DESIRES)
+	if (npc->ltype == NPC_STATE_PURSE_SHELTER || npc->ltype == NPC_STATE_PURSE_DESIRES)
 		npc->ltype = NPC_STATE_WANDER;
 
 	// Entry translation: HandleStates state -> IdleScan state
@@ -7043,7 +7061,7 @@ CNPC_EcologyTick(CItem *self)
 		npc->aiState = NPC_STATE_IDLE;
 		break;
 	case 1:
-		// IdleScan pursuit trigger (1/10 chance, line 571)
+		// IdleScan pursuit
 		npc->aiState = NPC_STATE_SEEK_SHELTER;
 		break;
 	case 2:
@@ -7071,34 +7089,34 @@ CNPC_EcologyTick(CItem *self)
 	}
 }
 
+/* Custom - how far, in tiles, a creature looks for a shelter, and from how far
+ * it goes back to the one it has. */
+#define SHELTER_RANGE 24
+
 /*
- * Custom - CNPC_SeekShelterHandler
+ * Custom - CNPC_SeekShelterHandler (FEAT_ECOLOGY)
  *
- * FEAT_ECOLOGY implementation of NPC_STATE_SEEK_SHELTER. The binary
- * stub transitions straight to IDLE because Koster disabled the scan
- * during UO beta ("cost of doing radial searches followed by
- * pathfinding"). This handler finishes the design:
+ * NPC_STATE_SEEK_SHELTER goes straight to IDLE in the binary. Raph Koster took
+ * the search out for "the cost of doing radial searches followed by
+ * pathfinding". It still does for whoever wants no shelter (flag 0x10) or has
+ * the order to stay (0x20000).
  *
- *   1. If homeLoc is valid, walk back to it via PurseShelterHandler's
- *      no-target fallback. PurseShelterHandler reads resourceAITarget
- *      == 0 as "loiter here", so arriving at homeLoc naturally settles
- *      the NPC around its remembered shelter.
- *   2. Otherwise walk the NPC's own type-1 resource nodes (shelter
- *      preferences) and scan CItems in every MapBlock covering a
- *      24-tile box around self, testing each for a matching type-3
- *      production node. Mobiles are skipped; shelter targets are
- *      static/dynamic items (tree eggs, cave eggs, static shelter).
- *   3. On hit: populate resourceTargetSerial, resourceType,
- *      resourceRate, resourceAITarget and patrolTarget, set isWalking,
- *      and transition to PURSE_SHELTER. AIMoveTick walks the NPC to
- *      patrolTarget over subsequent ticks; the existing
- *      PurseShelterHandler consumes the node on arrival and writes
- *      homeLoc = patrolTarget.
- *   4. On miss: cool down via scanTimer so we do not re-scan every
- *      tick; transition to IDLE.
+ * A creature with a home goes back to it from more than SHELTER_RANGE tiles
+ * away, and rests there. One that has settled and is nearer goes on to what it
+ * likes, the third of Koster's needs after food and shelter. Any other
+ * creature takes the nearest thing that has room for it: the land, which the
+ * egg of each block stands for, or an item that nobody can carry off. The one
+ * that the last walk was for comes last, since the creature did not get there.
+ * Land that grows fills up again. Anything else has its units back when the
+ * creature dies.
  *
- * Koster's perf guidance: cap candidates at 10 (matches
- * ScanForTargets), reuse the spatial grid, and throttle re-scans.
+ * CNPC_PurseShelterHandler takes the units on arrival and writes homeLoc, and
+ * a walk that gets stuck ends in IDLE. speechCounter, the need for shelter,
+ * lasts for two searches in 16 heartbeats on average.
+ *
+ * The room is compared with the 8 bits that resourceRate holds of the need.
+ * CNPC_PurseShelterHandler takes that many units, and homeInfo2 gives them
+ * back: 64 for a need of 576.
  */
 static void
 CNPC_SeekShelterHandler(CNPC *npc)
@@ -7107,28 +7125,32 @@ CNPC_SeekShelterHandler(CNPC *npc)
 	CResourceNode *pref;
 	CResourceNode *node;
 	CItem *ent;
-	CItem *candidates[10];
-	uint8_t candidateIds[10];
-	uint8_t candidateRates[10];
-	int candidateCount;
+	CItem *shelter;
 	int hasPref;
+	int need;
+	int dist, best;
 	int selfX, selfY;
 	int x, y;
 	int blockIndex;
-	int chosen;
 
 	if (!CLocation_IsInvalid(&npc->homeLoc)) {
-		int dx = (int)(int16_t)npc->homeLoc.x - (int)(int16_t)self->resourceEntity.entity.location.x;
-		int dy = (int)(int16_t)npc->homeLoc.y - (int)(int16_t)self->resourceEntity.entity.location.y;
-		if (abs(dx) > 1 || abs(dy) > 1) {
+		dist = Location_WrappedChebyshevDistance(&npc->homeLoc, &self->resourceEntity.entity.location);
+		if (dist > SHELTER_RANGE) {
 			CLocation_SetLoc(&npc->patrolTarget, &npc->homeLoc);
 			npc->resourceTargetSerial = 0;
 			npc->resourceAITarget = 0;
 			npc->isWalking = 1;
+			npc->ltype = NPC_STATE_PURSE_SHELTER;
+			npc->stateInfo2 = NPC_STATE_IDLE;
 			Entity_ExecuteEvent(&self->resourceEntity.entity, 0x0D, (uintptr_t)0); // foundshelter (home-return: target=0 sentinel for cached home)
 			if (npc != g_currentNPC)
 				return;
 			CNPC_SetState(npc, NPC_STATE_PURSE_SHELTER);
+			return;
+		}
+		if (npc->behaviorFlags & 0x800) {
+			npc->isWalking = 0;
+			CNPC_SetState(npc, NPC_STATE_SEEK_DESIRES);
 			return;
 		}
 	}
@@ -7148,48 +7170,44 @@ CNPC_SeekShelterHandler(CNPC *npc)
 		return;
 	}
 
-	if (npc->scanTimer != 0) {
-		npc->scanTimer--;
-		CNPC_SetState(npc, NPC_STATE_IDLE);
-		return;
-	}
-
-	candidateCount = 0;
+	shelter = NULL;
+	best = 0;
 	selfX = (int)(int16_t)self->resourceEntity.entity.location.x;
 	selfY = (int)(int16_t)self->resourceEntity.entity.location.y;
 
-	for (x = selfX - 24; x <= selfX + 24 && candidateCount < 10; x += 8) {
-		for (y = selfY - 24; y <= selfY + 24 && candidateCount < 10; y += 8) {
+	for (x = selfX - SHELTER_RANGE; x <= selfX + SHELTER_RANGE; x += 8) {
+		for (y = selfY - SHELTER_RANGE; y <= selfY + SHELTER_RANGE; y += 8) {
 			blockIndex = CBlockManager_GetBlockIndex(&g_SpatialGrid, x, y, 0);
 			if (blockIndex < 0)
 				continue;
-			ent = g_SpatialGrid.cells[blockIndex].itemHead;
-			while (ent != NULL && candidateCount < 10) {
-				if (ent == self || ent->resourceEntity.entity.removedFromWorld || VT_IsMobile(ent)) {
-					ent = ent->spatialNext;
+			for (ent = g_SpatialGrid.cells[blockIndex].itemHead; ent != NULL; ent = ent->spatialNext) {
+				if (ent == self || ent->resourceEntity.entity.removedFromWorld || VT_IsMobile(ent))
 					continue;
-				}
-				for (pref = self->resourceEntity.firstChild; pref != NULL && candidateCount < 10; pref = pref->next) {
+				dist = Location_WrappedChebyshevDistance(&ent->resourceEntity.entity.location, &self->resourceEntity.entity.location);
+				if (ent->serial == npc->resourceTargetSerial)
+					dist += 2 * SHELTER_RANGE;
+				if (shelter != NULL && dist >= best)
+					continue;
+				for (pref = self->resourceEntity.firstChild; pref != NULL; pref = pref->next) {
 					if (pref->type != 1 || pref->id == 0)
 						continue;
+					need = (uint8_t)(pref->value1 > 0 ? pref->value1 : 1);
 					node = CResourceEntity_FindNode(ent, pref->id, 3);
-					if (node == NULL)
+					if (node == NULL || node->value3 < 1 || node->value3 < need)
 						continue;
-					if (node->value3 < 1)
+					if (ent != g_MapBlocks[blockIndex].eggHead && ((int (*)(void *, void *))VT_FN(ent, VT_IS_MOVEABLE))(ent, NULL))
 						continue;
-					candidates[candidateCount] = ent;
-					candidateIds[candidateCount] = (uint8_t)pref->id;
-					candidateRates[candidateCount] = (uint8_t)(pref->value1 > 0 ? pref->value1 : 1);
-					candidateCount++;
+					shelter = ent;
+					best = dist;
+					npc->resourceType = (uint8_t)pref->id;
+					npc->resourceRate = (uint8_t)need;
 					break;
 				}
-				ent = ent->spatialNext;
 			}
 		}
 	}
 
-	if (candidateCount == 0) {
-		npc->scanTimer = 8;
+	if (shelter == NULL) {
 		Entity_ExecuteEvent(&self->resourceEntity.entity, 0x0A); // failshelter
 		if (npc != g_currentNPC)
 			return;
@@ -7197,13 +7215,12 @@ CNPC_SeekShelterHandler(CNPC *npc)
 		return;
 	}
 
-	chosen = GetRandomRange(1, candidateCount) - 1;
-	npc->resourceTargetSerial = candidates[chosen]->serial;
-	npc->resourceType = candidateIds[chosen];
-	npc->resourceRate = candidateRates[chosen];
+	npc->resourceTargetSerial = shelter->serial;
 	npc->resourceAITarget = 1;
-	CLocation_SetLoc(&npc->patrolTarget, &candidates[chosen]->resourceEntity.entity.location);
+	CLocation_SetLoc(&npc->patrolTarget, &shelter->resourceEntity.entity.location);
 	npc->isWalking = 1;
+	npc->ltype = NPC_STATE_PURSE_SHELTER;
+	npc->stateInfo2 = NPC_STATE_IDLE;
 	Entity_ExecuteEvent(&self->resourceEntity.entity, 0x0D, (uintptr_t)npc->resourceTargetSerial); // foundshelter
 	if (npc != g_currentNPC)
 		return;
@@ -7878,19 +7895,15 @@ CNPC_HoardReturnHome(CNPC *npc)
  *
  *   1. Carry sub-state: an NPC holding a tagged "hoardloot" pile in
  *      its pack is mid-delivery (or has just arrived). Routed to
- *      CNPC_HoardReturnHome, checked first and unconditionally so a
- *      settled NPC still finishes its delivery and walker arrival
- *      reaches the deposit.
- *   2. A settled NPC (0x800, shelter consumed) with no target
- *      loiters via ResourceWanderPost; a settled NPC that does have
- *      a desire target still forages and hoards.
- *   3. With no resourceAITarget, fall back to a random wander.
- *   4. A mobile target routes to CNPC_PurseDesiresPlayer.
- *   5. An item target is consumed into the pack: a physical desire
+ *      CNPC_HoardReturnHome, checked first and unconditionally so
+ *      walker arrival reaches the deposit.
+ *   2. With no resourceAITarget, go back to IDLE and look again.
+ *   3. A mobile target routes to CNPC_PurseDesiresPlayer.
+ *   4. An item target is consumed into the pack: a physical desire
  *      pile is picked up whole; a chunk-egg node is drained and a
  *      pile of the drained amount minted. Either way the loot is
  *      tagged "hoardloot" by CNPC_StashHoardPile.
- *   6. Anchor homeLoc on first acquisition, fire acquiredesire, and
+ *   5. Anchor homeLoc on first acquisition, fire acquiredesire, and
  *      hand off to CNPC_HoardReturnHome to walk the loot home.
  *
  * The loot is a live item in the NPC's pack the whole way home, so
@@ -7911,27 +7924,16 @@ CNPC_PurseDesiresHandler(CNPC *npc)
 
 	// Carry sub-state: an NPC holding hoardloot-tagged loot is
 	// mid-delivery. Routed to CNPC_HoardReturnHome first and
-	// unconditionally - a settled NPC still completes its delivery,
-	// walker arrival reaches the deposit, and the check no longer
-	// depends on resourceAITarget already being NONE (a fragile
-	// invariant); CNPC_HoardReturnHome clears the target fields itself.
+	// unconditionally, so that walker arrival reaches the deposit.
+	// CNPC_HoardReturnHome clears the target fields itself.
 	if (CNPC_CarryingHoard(npc)) {
 		CNPC_HoardReturnHome(npc);
 		return;
 	}
 
-	// A settled NPC loiters - unless it has a live desire target, in
-	// which case it still forages.
-	if ((npc->behaviorFlags & 0x800) && npc->resourceAITarget == NPC_RESTGT_NONE) {
-		CNPC_ResourceWanderPost(npc);
-		return;
-	}
-
-	if (!npc->resourceAITarget) {
-		CNPC_ShouldProcess(npc);
-		CNPC_StartWander(npc, GetRandomRange(20, 30), NPC_STATE_LOITER);
-		npc->loiterData = GetRandomRange(50, 500);
-		CLocation_SetLoc(&npc->loiterLoc, &self->resourceEntity.entity.location);
+	// A save leaves out what the NPC was after.
+	if (npc->resourceAITarget == NPC_RESTGT_NONE) {
+		CNPC_SetState(npc, NPC_STATE_IDLE);
 		return;
 	}
 
@@ -8039,6 +8041,46 @@ CNPC_FullStomach(CNPC *npc)
 	if (feat(FEAT_ECOLOGY) && npc->hungerCapacity > 250)
 		return 250;
 	return (int)npc->hungerCapacity;
+}
+
+/*
+ * Custom - CNPC_FindPost
+ *
+ * Returns 1 for people whom a script has told to stay at the place that it
+ * notes, and sets post to that place. The names are those of a shopkeeper or a
+ * banker, of a guildmaster, and of a guard.
+ */
+int
+CNPC_FindPost(CNPC *npc, CLocation *post)
+{
+	static const char *const names[] = { "myJobLocation", "myGuildLocation", "myGuardPost" };
+	CItem *self = (CItem *)npc;
+	size_t i;
+
+	for (i = 0; i < nelem(names); i++) {
+		if (CResourceEntity_HasTag(self, names[i], 3)) {
+			CResourceEntity_GetTagLoc(self, names[i], post);
+			return 1;
+		}
+	}
+	return 0;
+}
+
+/*
+ * Custom - CNPC_IsRestOver (FEAT_ECOLOGY)
+ *
+ * Returns 1 when a creature that rests is hungry and may look for food. One that
+ * eats nothing rests on, and so do people, who find little and never starve, and
+ * one that has to stay where it is (0x20000).
+ */
+static int
+CNPC_IsRestOver(CNPC *npc)
+{
+	if (npc->behaviorFlags & (0x20000 | 0x10000 | 2))
+		return 0;
+	if (CMobile_IsHumanBodyType(&npc->mobile))
+		return 0;
+	return CNPC_HasFoodAppetite(npc) && CNPC_CheckPetHunger(npc);
 }
 
 /*

@@ -6301,11 +6301,18 @@ Script_setConvoRet(CString *str)
  *
  * Sets every behavior flag (0x0001003F) on the named NPC, disabling
  * its automatic AI behaviors.
+ *
+ * CUSTOM (FEAT_ECOLOGY): two flags stay. 0x800 marks an NPC that has settled,
+ * and its shelter gets the units back when an NPC with this mark dies. 0x20000
+ * keeps people at their post (setLoiterMode), a shopkeeper in the shop. What is
+ * summoned in a zoo region has it from monster.m, and has to lose it.
  */
 void
 Script_disableBehaviors(uint32_t serial)
 {
 	CItem *ent;
+	CLocation post;
+	uint32_t kept = 0;
 
 	ent = CWorld_FindBySerial(g_World, serial);
 	if (ent == NULL)
@@ -6314,7 +6321,12 @@ Script_disableBehaviors(uint32_t serial)
 		return;
 	if (ent->resourceEntity.entity.removedFromWorld)
 		return;
-	((CNPC *)ent)->behaviorFlags = 0x1003F;
+	if (feat(FEAT_ECOLOGY)) {
+		kept = ((CNPC *)ent)->behaviorFlags & 0x800;
+		if (CNPC_FindPost((CNPC *)ent, &post))
+			kept |= 0x20000;
+	}
+	((CNPC *)ent)->behaviorFlags = 0x1003F | kept;
 }
 
 /*

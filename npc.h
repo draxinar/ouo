@@ -335,5 +335,6 @@ void AdvancePhaseIndex(int *phasePtr); // 0x004D7600
 void Noop_4D7D1A(CPlayer *player); // 0x004D7D1A
 void CNPC_SetupPath8Dir(CNPC *npc, CLocation *loc, int maxSteps);
 int CNPC_FullStomach(CNPC *npc);
+int CNPC_FindPost(CNPC *npc, CLocation *post);
 
 #endif
