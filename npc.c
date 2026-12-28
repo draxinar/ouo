@@ -2054,11 +2054,13 @@ CNPC_Heartbeat(CNPC *npc)
 		// via CNPC_GrazeHandler (chunk-egg vegetation).
 		int isEater = CNPC_HasFoodAppetite(npc);
 
-		// Hunger decay. CNPCHash_HeartbeatTick visits 8 of 64 hash buckets
-		// per call (every 8 global ticks = 2s), so each NPC's Heartbeat
-		// fires every ~16s. Decrement every 20th tickCount (~320s).
-		if (isEater && (npc->tickCount % 20) == 0 && npc->mobile.stomach > 0)
-			npc->mobile.stomach--;
+		// Hunger decay. An eater loses a unit every 15 to 25 heartbeats, and
+		// 320 s on average. The serial number sets the pace, since a flock
+		// whose members all had the same one would starve at once. lifeclock
+		// counts the ticks, and a heartbeat comes every 64 of them.
+		uint32_t serial = mob->container.item.serial;
+		if (isEater && (mob->lifeclock / 64 + serial) % (15 + serial % 11) == 0 && mob->stomach > 0)
+			mob->stomach--;
 
 		// Starvation (Raph Koster's design: unfed creatures starve, so the
 		// population loop self-regulates). Once an eater's stomach empties
