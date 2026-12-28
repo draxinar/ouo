@@ -7532,12 +7532,11 @@ CNPC_SeekDesiresHandler(CNPC *npc)
 		return;
 	}
 
-	// A hoard-carrying NPC delivers its load before foraging again:
-	// route to PURSE_DESIRES, whose carry check walks it home. Without
-	// this a dense desire field could keep it scanning and never
+	// A hoard-carrying NPC delivers its load before foraging again.
+	// Without this a dense desire field could keep it scanning and never
 	// converging on the lair.
 	if (CNPC_CarryingHoard(npc)) {
-		CNPC_SetState(npc, NPC_STATE_PURSE_DESIRES);
+		CNPC_HoardReturnHome(npc);
 		return;
 	}
 
@@ -7863,7 +7862,8 @@ CNPC_StashHoardPile(CNPC *npc, CItem *pile, uint16_t body)
  * Custom - CNPC_HoardReturnHome
  *
  * The walk-home / deposit step of the desire hoard loop, run after a
- * desire pickup and on every walk-home re-dispatch:
+ * desire pickup, on every walk-home re-dispatch, and when an NPC that
+ * carries a hoard looks for something to like:
  *
  *   - homeLoc invalid: anchor it to the current tile.
  *   - within 1 tile of homeLoc: drop the tagged hoard at the lair
