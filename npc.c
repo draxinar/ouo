@@ -46,8 +46,7 @@ static void CNPC_IdleScan(CItem *self); // 0x00432997
 static void CNPC_EcologyTick(CItem *self); // Custom
 static void CNPC_FleeScan(CNPC *npc); // Custom
 static int CNPC_GiveUpFlight(CNPC *npc); // Custom
-static void CNPC_DepositScavengedAtShelter(CItem *self); // Custom
-static void CNPC_DepositContainerAt(CItem *self, CLocation *loc, int taggedOnly); // Custom
+static void CNPC_DepositContainerAt(CItem *self, CLocation *loc); // Custom
 static int CNPC_CarryingHoard(CNPC *npc); // Custom
 static void CNPC_StashHoardPile(CNPC *npc, CItem *pile, uint16_t body); // Custom
 static void CNPC_HoardReturnHome(CNPC *npc); // Custom
@@ -467,12 +466,14 @@ CNPC_ScanForTargets(CItem *self, int range, int isPredator, int isFlying, int is
  *
  * Picks up every moveable, non-mobile item with bodyType >= 3 in a
  * 16-tile box around the NPC and stashes it into the NPC's container.
+ *
+ * CUSTOM (FEAT_ECOLOGY): the finds become a hoard, which the NPC takes home, and
+ * what already lies in a hoard stays there.
  */
 static void
 CNPC_ScavengerPickup(CItem *self)
 {
 	CItem *ent, *next;
-	CLocation loc;
 	int x, y;
 	int blockIndex;
 
@@ -495,15 +496,19 @@ CNPC_ScavengerPickup(CItem *self)
 				if (VT_IsMobile(ent))
 					goto next_ent;
 
+				if (CResourceEntity_HasTag(ent, "hoardloot", 0))
+					goto next_ent;
+
 				((int (*)(void *))VT_FN(self, VT_GET_STORED_WEIGHT))(self);
 				((int (*)(void *))VT_FN(ent, VT_GET_WEIGHT))(ent);
 				((int (*)(void *))VT_FN(self, VT_GET_MAX_WEIGHT))(self);
 
-				((void (*)(void *))VT_FN(ent, VT_HIDE))(ent);
-
-				CLocation_Init(&loc);
-				CLocation_Set(&loc, -1, -1, -1);
-				((void (*)(void *, void *, void *))VT_FN(ent, VT_ADD_TO_CONTAINER))(ent, self, &loc);
+				// Capture bodyType before the stash, which may merge ent
+				// into an existing stack and free it.
+				{
+					uint16_t scavengedType = CEntity_GetBodyType(ent) & 0xFFFF;
+					CNPC_StashHoardPile((CNPC *)self, ent, scavengedType);
+				}
 
 next_ent:
 				ent = next;
@@ -6987,18 +6992,16 @@ CNPC_FleeScan(CNPC *npc)
 /*
  * Custom - CNPC_DepositContainerAt
  *
- * Drops children of self's container at loc. With taggedOnly == 0
- * every movable child is dropped (scavenger deposit). With
- * taggedOnly != 0 only children carrying the "hoardloot" objvar are
- * dropped (hoarder deposit). CNPC_StashHoardPile tags only the loot a
- * desire pursuit acquired, so a creature's intrinsic loot - even when
+ * Drops the children of self's container that carry the "hoardloot"
+ * objvar at loc. CNPC_StashHoardPile tags only what a desire pursuit
+ * or a scavenger acquired, so a creature's intrinsic loot - even when
  * it shares the container - is left untouched.
  *
  * Snapshot-then-drop mirrors CContainer_DecayPlace so iteration is
  * safe across VT_DROP_AT_FEET unlinking each item from the container.
  */
 static void
-CNPC_DepositContainerAt(CItem *self, CLocation *loc, int taggedOnly)
+CNPC_DepositContainerAt(CItem *self, CLocation *loc)
 {
 	CContainer *container;
 	CVector vec;
@@ -7021,7 +7024,7 @@ CNPC_DepositContainerAt(CItem *self, CLocation *loc, int taggedOnly)
 	ptr = (uintptr_t *)vec.begin;
 	while (ptr != (uintptr_t *)vec.end) {
 		CItem *child = (CItem *)*ptr;
-		if (((int (*)(void *, void *))VT_FN(child, VT_IS_MOVEABLE))(child, self) && (!taggedOnly || CResourceEntity_HasTag(child, "hoardloot", 0))) {
+		if (((int (*)(void *, void *))VT_FN(child, VT_IS_MOVEABLE))(child, self) && CResourceEntity_HasTag(child, "hoardloot", 0)) {
 			((void (*)(void *))VT_FN(child, VT_HIDE))(child);
 			((void (*)(void *, CLocation *))VT_FN(child, VT_DROP_AT_FEET))(child, loc);
 		}
@@ -7032,26 +7035,12 @@ CNPC_DepositContainerAt(CItem *self, CLocation *loc, int taggedOnly)
 }
 
 /*
- * Custom - CNPC_DepositScavengedAtShelter
- *
- * Drops every movable child of a scavenger NPC's container at
- * homeLoc. Completes Raph Koster's "they SHOULD be picking the item
- * up, taking it back to their shelter location, and leaving it
- * there" loop - CNPC_ScavengerPickup is the pickup half.
- */
-static void
-CNPC_DepositScavengedAtShelter(CItem *self)
-{
-	CNPC_DepositContainerAt(self, &((CNPC *)self)->homeLoc, 0);
-}
-
-/*
  * Custom - CNPC_CarryingHoard
  *
  * True when the NPC's pack holds at least one item tagged with the
- * "hoardloot" objvar - loot acquired by desire pursuit and not yet
- * delivered to the lair. CNPC_PurseDesiresHandler uses this to
- * recognise the walk-home sub-state.
+ * "hoardloot" objvar - loot acquired by desire pursuit or by a
+ * scavenger and not yet delivered to the lair. CNPC_PurseDesiresHandler
+ * uses this to recognise the walk-home sub-state.
  */
 static int
 CNPC_CarryingHoard(CNPC *npc)
@@ -7131,25 +7120,6 @@ CNPC_EcologyTick(CItem *self)
 	}
 
 	CNPC_IdleScan(self);
-
-	// Custom deposit-at-shelter: per Raph Koster, "they SHOULD be
-	// picking the item up, taking it back to their shelter location,
-	// and leaving it there." CNPC_ScavengerPickup (called from
-	// IdleScan) and CNPC_PurseDesiresHandler are the pickup halves;
-	// this is the passive deposit. It fires when an NPC idle-wanders
-	// at homeLoc still holding loot - a scavenger drops its whole
-	// haul, a hoarder whose walk-home was interrupted (combat, flee,
-	// stall) drops its tagged hoard.
-	if (npc->aiState == 0xa && !CLocation_IsInvalid(&npc->homeLoc)) {
-		int dx = (int)(int16_t)npc->homeLoc.x - (int)(int16_t)self->resourceEntity.entity.location.x;
-		int dy = (int)(int16_t)npc->homeLoc.y - (int)(int16_t)self->resourceEntity.entity.location.y;
-		if (abs(dx) <= 1 && abs(dy) <= 1) {
-			if (CNPC_GetScavengerTag(self) > 0)
-				CNPC_DepositScavengedAtShelter(self);
-			else if (CNPC_CarryingHoard(npc))
-				CNPC_DepositContainerAt(self, &npc->homeLoc, 1);
-		}
-	}
 
 	// Exit translation: IdleScan state -> HandleStates state
 	switch (npc->aiState) {
@@ -7603,6 +7573,14 @@ CNPC_SeekDesiresHandler(CNPC *npc)
 	int i;
 	int nearestDesire;
 
+	// A hoard-carrying NPC delivers its load before foraging again.
+	// Without this a dense desire field could keep it scanning and never
+	// converging on the lair.
+	if (CNPC_CarryingHoard(npc)) {
+		CNPC_HoardReturnHome(npc);
+		return;
+	}
+
 	hasPref = 0;
 	for (pref = self->resourceEntity.firstChild; pref != NULL; pref = pref->next) {
 		if (pref->type == 2 && pref->id != 0) {
@@ -7612,14 +7590,6 @@ CNPC_SeekDesiresHandler(CNPC *npc)
 	}
 	if (!hasPref) {
 		CNPC_SetState(npc, NPC_STATE_IDLE);
-		return;
-	}
-
-	// A hoard-carrying NPC delivers its load before foraging again.
-	// Without this a dense desire field could keep it scanning and never
-	// converging on the lair.
-	if (CNPC_CarryingHoard(npc)) {
-		CNPC_HoardReturnHome(npc);
 		return;
 	}
 
@@ -7892,10 +7862,10 @@ CNPC_PurseDesiresPlayer(CNPC *npc, CItem *target)
 /*
  * Custom - CNPC_StashHoardPile
  *
- * Picks a desire pile up into the NPC's own pack and tags the
- * acquired loot with the "hoardloot" objvar, so the deposit step can
- * tell it from the creature's intrinsic loot. Mirrors
- * CNPC_ScavengerPickup's hide-then-VT_ADD_TO_CONTAINER pattern.
+ * Picks a desire pile, or what CNPC_ScavengerPickup has found, up into
+ * the NPC's own pack and tags the acquired loot with the "hoardloot"
+ * objvar, so the deposit step can tell it from the creature's
+ * intrinsic loot.
  *
  * VT_ADD_TO_CONTAINER may merge `pile` into an existing stack and
  * free it, so the tag cannot be applied to the pile pointer after
@@ -7949,9 +7919,9 @@ CNPC_StashHoardPile(CNPC *npc, CItem *pile, uint16_t body)
 /*
  * Custom - CNPC_HoardReturnHome
  *
- * The walk-home / deposit step of the desire hoard loop, run after a
- * desire pickup, on every walk-home re-dispatch, and when an NPC that
- * carries a hoard looks for something to like:
+ * The walk-home / deposit step of the hoard loop, run after a desire
+ * pickup, on every walk-home re-dispatch, and when an NPC that carries
+ * a hoard looks for something to like:
  *
  *   - homeLoc invalid: anchor it to the current tile.
  *   - within 1 tile of homeLoc: drop the tagged hoard here and
@@ -7960,8 +7930,8 @@ CNPC_StashHoardPile(CNPC *npc, CItem *pile, uint16_t body)
  *   - otherwise: walk to homeLoc. ltype = PURSE_DESIRES routes
  *     walker arrival back here via the carry-state check at the top
  *     of CNPC_PurseDesiresHandler; stateInfo2 = IDLE so an
- *     unreachable lair drops to IDLE - where the CNPC_EcologyTick
- *     safety net deposits - instead of tight-looping.
+ *     unreachable lair drops to IDLE instead of tight-looping. From
+ *     there CNPC_SeekDesiresHandler comes back.
  */
 static void
 CNPC_HoardReturnHome(CNPC *npc)
@@ -7979,7 +7949,7 @@ CNPC_HoardReturnHome(CNPC *npc)
 	npc->resourceAITarget = NPC_RESTGT_NONE;
 
 	if (abs(dx) <= 1 && abs(dy) <= 1) {
-		CNPC_DepositContainerAt(self, &self->resourceEntity.entity.location, 1);
+		CNPC_DepositContainerAt(self, &self->resourceEntity.entity.location);
 		npc->isWalking = 0;
 		CNPC_SetState(npc, NPC_STATE_SEEK_DESIRES);
 		return;
