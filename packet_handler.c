@@ -5971,6 +5971,9 @@ HandlePacket_TARGET(CPlayer *this, uint8_t *buf)
  * session list looking for a match on either container's serial. Subtype
  * 2 (Accept) runs SetTradeAcceptState; subtype 1 (Cancel) runs CloseTrade
  * with deleteFlag=1.
+ *
+ * FIXED: obeys the two players of the trade alone. The binary ends it for
+ * anybody who names one of its containers.
  */
 void
 HandlePacket_TRADE(CPlayer *this, uint8_t *buf)
@@ -5999,7 +6002,7 @@ HandlePacket_TRADE(CPlayer *this, uint8_t *buf)
 		session = session->next;
 	}
 
-	if (session == NULL)
+	if (session == NULL || (session->player1 != this && session->player2 != this))
 		return;
 
 	if (subtype == 1) {
