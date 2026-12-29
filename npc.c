@@ -35,6 +35,7 @@
 #include "vtable.h"
 #include "weather.h"
 #include "wombat_compile.h"
+#include "wombat_exec.h"
 #include "world.h"
 
 static int CNPC_IsAversionTarget(CItem *self, CItem *target); // 0x00432300
@@ -47,7 +48,7 @@ static void CNPC_EcologyTick(CItem *self); // Custom
 static void CNPC_FleeScan(CNPC *npc); // Custom
 static int CNPC_GiveUpFlight(CNPC *npc); // Custom
 static void CNPC_DepositContainerAt(CItem *self, CLocation *loc); // Custom
-static int CNPC_StaysPut(CItem *ent); // Custom
+static int CNPC_StaysPut(CNPC *npc, CItem *ent); // Custom
 static int CNPC_CarryingHoard(CNPC *npc); // Custom
 static void CNPC_StashHoardPile(CNPC *npc, CItem *pile, uint16_t body); // Custom
 static void CNPC_HoardReturnHome(CNPC *npc); // Custom
@@ -497,7 +498,7 @@ CNPC_ScavengerPickup(CItem *self)
 				if (VT_IsMobile(ent))
 					goto next_ent;
 
-				if (CNPC_StaysPut(ent))
+				if (CNPC_StaysPut((CNPC *)self, ent))
 					goto next_ent;
 
 				((int (*)(void *))VT_FN(self, VT_GET_STORED_WEIGHT))(self);
@@ -7040,7 +7041,7 @@ CNPC_DepositContainerAt(CItem *self, CLocation *loc)
 /*
  * Custom - CNPC_StaysPut
  *
- * Returns 1 for a thing that hoarders and scavengers leave where it is.
+ * Returns 1 for a thing on the ground that npc neither takes nor eats.
  *
  *   - Already-hoarded loot keeps its "hoardloot" tag, so that nobody
  *     endlessly shuttles the same piles between lairs. The tag rides
@@ -7049,11 +7050,23 @@ CNPC_DepositContainerAt(CItem *self, CLocation *loc)
  *   - What somebody has locked down or secured in a house has the
  *     script lockdown, which keeps it from everybody's hands. The
  *     trash barrel of a house has it from trashbarrel, its heir.
+ *   - The goods of a shop stand at their homes. Origin's scripts keep
+ *     them from the tools of players by the same test (isAtHome).
+ *   - A house or a ship has walls. What lies there is for those who
+ *     are in it and see it. The steps before a shut door are a part of
+ *     the house too.
  */
 static int
-CNPC_StaysPut(CItem *ent)
+CNPC_StaysPut(CNPC *npc, CItem *ent)
 {
-	return CResourceEntity_HasTag(ent, "hoardloot", 0) || CItem_HasScriptByName(ent, "lockdown") || CItem_HasScriptByName(ent, "trashbarrel");
+	uint32_t house;
+
+	if (CResourceEntity_HasTag(ent, "hoardloot", 0) || CItem_HasScriptByName(ent, "lockdown") || CItem_HasScriptByName(ent, "trashbarrel"))
+		return 1;
+	if (CEntity_IsAtHome(ent))
+		return 1;
+	house = Script_isOnAnyMulti(ent->serial);
+	return house != 0 && (house != Script_isOnAnyMulti(npc->mobile.container.item.serial) || !CEntity_CanSee((CItem *)npc, ent, 1));
 }
 
 /*
@@ -7632,10 +7645,6 @@ CNPC_SeekDesiresHandler(CNPC *npc)
 					ent = ent->spatialNext;
 					continue;
 				}
-				if (CNPC_StaysPut(ent)) {
-					ent = ent->spatialNext;
-					continue;
-				}
 				uint16_t entBody = (uint16_t)CEntity_GetBodyType(ent);
 				if (VT_IsPlayer(ent)) {
 					// Custom: player-desire candidate gate. Raph Koster:
@@ -7699,6 +7708,8 @@ CNPC_SeekDesiresHandler(CNPC *npc)
 						if (!DesireBodyMatch(entBody, (int)pref->id))
 							continue;
 					}
+					if (CNPC_StaysPut(npc, ent))
+						break;
 
 					int entX = (int)(int16_t)ent->resourceEntity.entity.location.x;
 					int entY = (int)(int16_t)ent->resourceEntity.entity.location.y;
@@ -8053,7 +8064,7 @@ CNPC_PurseDesiresHandler(CNPC *npc)
 	// While the NPC was on its way, somebody may have picked the thing up,
 	// moved it or locked it down.
 	loc = &target->resourceEntity.entity.location;
-	if (target->parent != NULL || loc->x != npc->patrolTarget.x || loc->y != npc->patrolTarget.y || CNPC_StaysPut(target)) {
+	if (target->parent != NULL || loc->x != npc->patrolTarget.x || loc->y != npc->patrolTarget.y || CNPC_StaysPut(npc, target)) {
 		CNPC_SetState(npc, NPC_STATE_IDLE);
 		return;
 	}
@@ -8367,7 +8378,7 @@ CNPC_CarnivoreFeed(CNPC *npc)
 				if (node == NULL && g_ResTypeId_CarnivoreMeat != 0)
 					node = CResourceEntity_FindNode(ent, (uint16_t)g_ResTypeId_CarnivoreMeat, 3);
 
-				if (node != NULL && node->value3 > 0) {
+				if (node != NULL && node->value3 > 0 && !CNPC_StaysPut(npc, ent)) {
 					bite = want;
 					if (bite > node->value3)
 						bite = node->value3;
