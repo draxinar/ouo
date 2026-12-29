@@ -346,6 +346,8 @@ BookContent_saveOne(CItem *item, int bookIndex)
  *
  * FIXED: ends the title and the author where their fields end. The binary
  * reads each up to the next NUL.
+ * FIXED: asks CPlayer_CanWriteOn. The binary takes the title from any player
+ * within 18 tiles, whoever has the book.
  */
 void
 HandlePacket_BOOKHDR(CPlayer *this, uint8_t *buf)
@@ -376,7 +378,7 @@ HandlePacket_BOOKHDR(CPlayer *this, uint8_t *buf)
 	snprintf(author, sizeof(author), "%.30s", field);
 
 	entity = CWorld_FindEntityInRange(g_World, &this->mobile.container.item.resourceEntity.entity, serial, 0x12);
-	if (entity == NULL || !CItem_IsWritableBook(entity))
+	if (entity == NULL || !CItem_IsWritableBook(entity) || !CPlayer_CanWriteOn(this, entity))
 		return;
 
 	CItem_GetBookNum(entity);
@@ -411,6 +413,9 @@ HandlePacket_BOOKHDR(CPlayer *this, uint8_t *buf)
  * FIXED: takes the lines that end within the packet. The binary reads as many
  * as the packet names, from whatever lies behind it, and the client gets them
  * to see.
+ * FIXED: sends the pages to whoever may point at the book, and asks
+ * CPlayer_CanWriteOn. The binary takes and gives the pages of any book within
+ * 18 tiles, whoever has it.
  */
 void
 HandlePacket_BOOKPAGE(CPlayer *this, uint8_t *buf)
@@ -440,7 +445,8 @@ HandlePacket_BOOKPAGE(CPlayer *this, uint8_t *buf)
 		return;
 
 	if ((lineCount & 0xFFFF) == 0xFFFF) {
-		if (entity != NULL) {
+		ValidateEntityAccess(this, &serial, 0);
+		if (serial != 0) {
 			bookNum = (uint16_t)CItem_GetBookNum(entity);
 			PacketManager_MakePacket_BOOKPAGE(buf_out, entity, pageNumber & 0xFFFF, 1);
 			SendToClient((CItem *)this, buf_out, -1);
@@ -448,7 +454,7 @@ HandlePacket_BOOKPAGE(CPlayer *this, uint8_t *buf)
 		return;
 	}
 
-	if (!CItem_IsWritableBook(entity))
+	if (!CItem_IsWritableBook(entity) || !CPlayer_CanWriteOn(this, entity))
 		return;
 	if (entity == NULL)
 		return;
@@ -559,7 +565,8 @@ PacketManager_MakePacket_BOOKPAGE(uint8_t *buf, CItem *item, int startPage, int 
  *
  * MODIFIED: 1.26+ clients use a 99-byte packet with an extra flag byte
  * after the writable flag; pick 0x63 vs 0x62 based on the client packet
- * table.
+ * table. A book that is locked down stays as it is and opens for reading,
+ * since CPlayer_CanWriteOn refuses its text.
  */
 static void
 PacketManager_MakePacket_BOOKHEADER(uint8_t *buf, CItem *item, CItem *ownerEntity)
@@ -570,6 +577,7 @@ PacketManager_MakePacket_BOOKHEADER(uint8_t *buf, CItem *item, CItem *ownerEntit
 	char authorBuf[30];
 	int bookStatus;
 	int pageCount;
+	int locked;
 
 	if (CItem_IsWritableBook(item)) {
 		if (((CPlayer *)ownerEntity)->usersock->packetTable[5 * PacketType_BOOKHDR] == 99)
@@ -578,8 +586,9 @@ PacketManager_MakePacket_BOOKHEADER(uint8_t *buf, CItem *item, CItem *ownerEntit
 			PutPacketType(buf, PacketType_BOOKHDR, 0x62);
 		PutDWord(buf, item->serial);
 
+		locked = CItem_HasScriptByName(item, "lockdown");
 		bookStatus = CItem_GetBookStatus(item) & 0xFF;
-		if (bookStatus == 0) {
+		if (bookStatus == 0 && !locked) {
 			CItem_SetBookStatus(item, 1);
 			pageCount = CItem_GetBookPages(item) & 0xFFFF;
 			{
@@ -599,7 +608,7 @@ PacketManager_MakePacket_BOOKHEADER(uint8_t *buf, CItem *item, CItem *ownerEntit
 		}
 
 		bookStatus = CItem_GetBookStatus(item) & 0xFF;
-		if (bookStatus == 1) {
+		if (bookStatus == 1 && !locked) {
 			g_BookWritable = 1;
 			PutByte(buf, 1);
 		} else {

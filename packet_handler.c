@@ -77,7 +77,6 @@ static void SIMPED_Apply(uint32_t startX, uint32_t startY, uint32_t data, uint16
 static int SIMPED_FindTileEntry(int groupIdx, int tileID); // 0x0045B67D
 static int SIMPED_FindTileGroup(int x, int y, int groupIdx); // 0x0045B6D7
 static void StaticInit_EditorTileGroups(void); // 0x004677D6
-static void ValidateEntityAccess(CPlayer *player, uint32_t *serialPtr, int useCheck); // 0x004922FF
 static void Speech_BroadcastDead(CPlayer *speaker, uint8_t speechType, char *text, uint16_t hue, uint16_t font, uint16_t range); // 0x004935E7
 static void Speech_BroadcastAlive(CPlayer *speaker, uint8_t speechType, char *text, uint16_t hue, uint16_t font, uint16_t range); // 0x004938F6
 static void PlayDropSound(CItem *item, CItem *container, CItem *entity); // 0x00493FAF
@@ -2326,7 +2325,7 @@ isShut(CItem *box, CPlayer *player)
  * FIXED: keeps a player from what lies in a shut container. The binary leaves
  * that to the container's own use, which a client can leave out.
  */
-static void
+void
 ValidateEntityAccess(CPlayer *player, uint32_t *serialPtr, int useCheck)
 {
 	CItem *entity, *root;
@@ -2384,6 +2383,34 @@ ValidateEntityAccess(CPlayer *player, uint32_t *serialPtr, int useCheck)
 range_check:
 	if (CLocation_ChebyshevDistance(&root->resourceEntity.entity.location, &player->mobile.container.item.resourceEntity.entity.location) > 0x12)
 		*serialPtr = 0;
+}
+
+/*
+ * Custom - CPlayer_CanWriteOn
+ *
+ * Tells whether a player may change a book or a map, and says why not. The
+ * player carries it or sees it within two tiles, and it is open and free.
+ */
+int
+CPlayer_CanWriteOn(CPlayer *this, CItem *item)
+{
+	CItem *self = (CItem *)this;
+	CLocation *here = VT_GetLocation(self);
+	CLocation *place = VT_GetLocation(item); // here for what the player carries
+	uint32_t serial = item->serial;
+
+	if (CPlayer_IsEditing(this))
+		return 1;
+	ValidateEntityAccess(this, &serial, 0);
+	if (serial == 0 || VT_IsDead(self) || (place != here && (CLocation_ChebyshevDistance(place, here) > 2 || !CEntity_CanSee(self, item, 1)))) {
+		CPlayer_SystemMessage(this, "I can't reach that.");
+		return 0;
+	}
+	if (CItem_HasScriptByName(item, "lockdown")) {
+		CPlayer_SystemMessage(this, "That is locked down.");
+		return 0;
+	}
+	return 1;
 }
 
 /*
@@ -5699,6 +5726,8 @@ HandlePacket_NEW_TERR(CPlayer *this, uint8_t *buf)
  *
  * MODIFIED: the stale check looks for lockOwner among the players online, who
  * are those that are not removed. EntityManager_DeletePlayer frees a player.
+ * FIXED: asks CPlayer_CanWriteOn. The binary takes the pins of any player
+ * within 18 tiles, whoever has the map.
  */
 void
 HandlePacket_MAP_COMMAND(CPlayer *this, uint8_t *buf)
@@ -5733,7 +5762,7 @@ HandlePacket_MAP_COMMAND(CPlayer *this, uint8_t *buf)
 			lockOwner = lockOwner->next;
 		map->lockOwner = lockOwner;
 
-		if (map->lockOwner == NULL) {
+		if (map->lockOwner == NULL && CPlayer_CanWriteOn(this, entity)) {
 			map->lockOwner = this;
 			PacketManager_MakePacket_MAP_COMMAND(obuf, serial, 7, 1, 0, 0);
 			SendToClient((CItem *)this, obuf, -1);
@@ -5747,7 +5776,7 @@ HandlePacket_MAP_COMMAND(CPlayer *this, uint8_t *buf)
 		}
 	} else {
 		map = (CSignpost *)entity;
-		if (map->lockOwner != (CPlayer *)this)
+		if (map->lockOwner != (CPlayer *)this || !CPlayer_CanWriteOn(this, entity))
 			return;
 
 		PlotOnMap(map, command, arg, plotX, plotY);

@@ -191,6 +191,8 @@ void HandlePacket_ACCT_LOGIN_REQ(CUserSock *this, uint8_t *buf); // 0x0047E8D8
 void HandlePacket_ACCT_DEL_CHAR(CUserSock *this, uint8_t *buf); // 0x0047EA8F
 void HandlePacket_CHG_CHAR_PW(CUserSock *this, uint8_t *buf); // 0x0047EADE
 void Handle_LookAt(CPlayer *this, uint32_t targetSerial); // 0x0048E779
+void ValidateEntityAccess(CPlayer *player, uint32_t *serialPtr, int useCheck); // 0x004922FF
+int CPlayer_CanWriteOn(CPlayer *this, CItem *item);
 void Player_Login(CPlayer *this, uint32_t addr); // 0x00492746
 void PostLogin(CPlayer *player, uint32_t addr); // 0x0049275B
 void Player_LoginSequence(CPlayer *this, uint32_t addr); // 0x00492760
