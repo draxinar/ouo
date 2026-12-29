@@ -28,6 +28,7 @@
 #include "resbank.h"
 #include "taglist.h"
 #include "timer.h"
+#include "trade.h"
 #include "utils.h"
 #include "vg_pool.h"
 #include "vtable.h"
@@ -716,10 +717,16 @@ CResourceEntity_CopyNodeScaled(CItem *entity, CResourceNode *src, int zeroFlag, 
  *
  * FIXED: a script may delete or move the item in its Unequip event, as in
  * CItem_HideVT.
+ *
+ * FIXED: takes back what both sides have said to a trade when an item leaves its
+ * window, and tells both. The binary does so in CItem_HideVT alone. An item that
+ * changes its look comes through here, and then goes back into its owner's pack.
  */
 void
 CResourceEntity_DetachFromSpatial(CItem *item)
 {
+	CTradeSession *session;
+	uint8_t buf[8];
 	int eqSlot;
 	CItem *parent;
 	CContainer *parentCont;
@@ -744,6 +751,14 @@ CResourceEntity_DetachFromSpatial(CItem *item)
 	CResourceEntity_NotifyPreModify(item);
 	Block_RemoveTrackingNode(item);
 	CItem_UpdateContainInfo(item, 0);
+
+	session = CItem_FindSecuredContainer(item);
+	if (session != NULL) {
+		SetTradeAcceptState(session, 0, 0);
+		PacketManager_MakePacket_DESTROY_OBJECT(buf, item->serial);
+		SendToClient((CItem *)session->player1, buf, -1);
+		SendToClient((CItem *)session->player2, buf, -1);
+	}
 
 	if (eqSlot != -1) {
 		parent = item->parent;

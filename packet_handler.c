@@ -1528,6 +1528,19 @@ CPlayer_KeepQuestion(CPlayer *this, Question *question)
 }
 
 /*
+ * Custom - reopenTrade
+ *
+ * Takes back what both sides have said to a trade if an item is part of it. Its
+ * owner uses it, points at it or writes on it, and so may change it.
+ */
+static void
+reopenTrade(CItem *item)
+{
+	if (item != NULL && CItem_HasSecuredAncestor(item))
+		SetTradeAcceptState(CItem_FindSecuredContainer(item), 0, 0);
+}
+
+/*
  * Custom - cancelAnswer
  *
  * Turns the answer to a cursor or a menu into that of a player who chooses
@@ -1590,6 +1603,7 @@ CPlayer_TakeAnswer(CPlayer *this, uint8_t *buf)
 			memcpy(&buf[9], &row, sizeof(row));
 		}
 		open->answer = 0;
+		reopenTrade(item);
 		return 1;
 	}
 	return 0;
@@ -2515,6 +2529,7 @@ CPlayer_CanWriteOn(CPlayer *this, CItem *item)
 		CPlayer_SystemMessage(this, "That is locked down.");
 		return 0;
 	}
+	reopenTrade(item);
 	return 1;
 }
 
@@ -6025,6 +6040,10 @@ HandlePacket_FRIENDS(CPlayer *this, uint8_t *buf)
  * identically at player+0x3C0 if non-NULL.
  * Phase 2: FindBySerial(cursorID), checks cursorID > 0 (unsigned jbe).
  * Dispatches events 0x38, 0x18, 0x19 through scripting system.
+ *
+ * FIXED: a target in a trade window takes back what both sides have said. The
+ * binary keeps it, and the owner of the goods changed them after the other
+ * side's yes.
  */
 void
 HandlePacket_TARGET(CPlayer *this, uint8_t *buf)
@@ -6051,6 +6070,7 @@ HandlePacket_TARGET(CPlayer *this, uint8_t *buf)
 	savedSerial = serial;
 
 	ValidateEntityAccess(this, &serial, 0);
+	reopenTrade(CWorld_FindBySerial(g_World, serial));
 
 	GetWord(buf, &off, &x);
 	GetWord(buf, &off, &y);
@@ -6105,6 +6125,11 @@ HandlePacket_TARGET(CPlayer *this, uint8_t *buf)
  *
  * FIXED: obeys the two players of the trade alone. The binary ends it for
  * anybody who names one of its containers.
+ *
+ * FIXED: takes no yes within five ticks (a second or more) of a change of the
+ * goods. It may be on its way since before that, and be for what lay in the
+ * window then. A server that falls behind reads it late, and counts no ticks
+ * meanwhile.
  */
 void
 HandlePacket_TRADE(CPlayer *this, uint8_t *buf)
@@ -6116,6 +6141,7 @@ HandlePacket_TRADE(CPlayer *this, uint8_t *buf)
 	uint8_t param3;
 	CTradeSession *session;
 	CTradeSession *sess2, *sess3;
+	uint8_t obuf[0x30];
 
 	off = 0;
 	GetByte(buf, &off, &subtype);
@@ -6143,7 +6169,10 @@ HandlePacket_TRADE(CPlayer *this, uint8_t *buf)
 			CloseTrade(sess3, 1);
 		session = NULL;
 	} else if (subtype == 2) {
-		if ((CPlayer *)this == session->player1) {
+		if (param1 != 0 && CTimeManager_GetTickCount() - session->changed < 5) {
+			PacketManager_MakePacket_TRADE(obuf, 2, session->container1->serial, 0, 0, "");
+			SendToClient((CItem *)this, obuf, -1);
+		} else if ((CPlayer *)this == session->player1) {
 			SetTradeAcceptState(session, (param1 != 0) ? 1 : 0, session->accept2);
 		} else if ((CPlayer *)this == session->player2) {
 			SetTradeAcceptState(session, session->accept1, (param1 != 0) ? 1 : 0);

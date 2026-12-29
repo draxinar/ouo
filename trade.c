@@ -11,10 +11,12 @@
 
 #include "dat.h"
 
+#include "main.h"
 #include "packet_handler.h"
 #include "packet_manager.h"
 #include "player.h"
 #include "region.h"
+#include "time.h"
 #include "trade.h"
 #include "vtable.h"
 #include "wombat_compile.h"
@@ -253,6 +255,9 @@ CTradeSession_ReturnItems(CTradeSession *session)
  * triggers the cross-transfer via CTradeSession_MoveItems; otherwise
  * sends a TRADE_UPDATE packet to both players with flags swapped for
  * player2's view.
+ *
+ * MODIFIED: keeps the tick in which neither has accepted, as after a change of
+ * the goods, for HandlePacket_TRADE.
  */
 void
 SetTradeAcceptState(CTradeSession *session, uint32_t accept1, uint32_t accept2)
@@ -261,6 +266,8 @@ SetTradeAcceptState(CTradeSession *session, uint32_t accept1, uint32_t accept2)
 
 	session->accept1 = accept1;
 	session->accept2 = accept2;
+	if (accept1 == 0 && accept2 == 0)
+		session->changed = CTimeManager_GetTickCount();
 
 	if (accept1 != 0 && accept2 != 0) {
 		CTradeSession_MoveItems(session);

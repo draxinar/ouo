@@ -23,6 +23,7 @@ struct CTradeSession {
 	uint32_t _pad64;            // 64-bit alignment pad
 #endif
 	struct CTradeSession *next; // +0x18
+	uint32_t changed;           // CUSTOM (past 0x1C): tick of the last change of the goods
 };
 
 void CTradeSession_FindOrCreateSession(CTradeSession **listHead, CPlayer *player1, CPlayer *player2, CItem *item); // 0x004D97B2
