@@ -2411,6 +2411,18 @@ isShut(CItem *box, CPlayer *player)
 }
 
 /*
+ * Custom - CPlayer_Carries
+ *
+ * Tells whether a player has an item on them. What they carry needs no view, as
+ * in CEntity_CanSee.
+ */
+static int
+CPlayer_Carries(CPlayer *this, CItem *item)
+{
+	return VT_GetLocation(item) == VT_GetLocation((CItem *)this);
+}
+
+/*
  * 0x004922FF - ValidateEntityAccess
  *
  * Walks entity parent chain, validates player can access it.
@@ -2490,14 +2502,12 @@ int
 CPlayer_CanWriteOn(CPlayer *this, CItem *item)
 {
 	CItem *self = (CItem *)this;
-	CLocation *here = VT_GetLocation(self);
-	CLocation *place = VT_GetLocation(item); // here for what the player carries
 	uint32_t serial = item->serial;
 
 	if (CPlayer_IsEditing(this))
 		return 1;
 	ValidateEntityAccess(this, &serial, 0);
-	if (serial == 0 || VT_IsDead(self) || (place != here && (CLocation_ChebyshevDistance(place, here) > 2 || !CEntity_CanSee(self, item, 1)))) {
+	if (serial == 0 || VT_IsDead(self) || CLocation_ChebyshevDistance(VT_GetLocation(item), VT_GetLocation(self)) > 2 || !CEntity_CanSee(self, item, 1)) {
 		CPlayer_SystemMessage(this, "I can't reach that.");
 		return 0;
 	}
@@ -3541,6 +3551,7 @@ Steal_CheckAndResolve(CItem *item, CPlayer *player, CItem *owner)
  * FIXED: leaves alone what lies a storey higher or lower, or on the other side
  * of a floor. The binary asks for walls in between, and floors let the hand
  * through.
+ * FIXED: takes what the player carries without a view of it (CPlayer_Carries).
  */
 void
 HandlePacket_REQ_GETOBJ(CPlayer *this, uint8_t *buf)
@@ -3652,7 +3663,7 @@ HandlePacket_REQ_GETOBJ(CPlayer *this, uint8_t *buf)
 		CLocation_Init(&eyeLoc);
 		CLocation_CopyFrom(&eyeLoc, &this->mobile.container.item.resourceEntity.entity.location);
 		eyeLoc.z += 8;
-		if (!CTerrainManager_LOSRaycast(locE8, eyeLoc, 2)) {
+		if (!CPlayer_Carries(this, item) && !CTerrainManager_LOSRaycast(locE8, eyeLoc, 2)) {
 			PacketManager_MakePacket_GETOBJ_FAILED(obuf, 0x02);
 			SendToClient((CItem *)this, obuf, -1);
 			return;
@@ -3962,6 +3973,7 @@ GetCanHoldFailReason(int code)
  * FIXED: refuses what goes into a shut container by way of a bag or a pile in
  * it. The binary looks at the bag alone.
  * FIXED: refuses what would go through a floor. The binary asks for walls alone.
+ * FIXED: puts things into the own pack without a view of it (CPlayer_Carries).
  */
 void
 HandlePacket_REQ_DROPOBJ(CPlayer *this, uint8_t *buf)
@@ -4093,7 +4105,7 @@ HandlePacket_REQ_DROPOBJ(CPlayer *this, uint8_t *buf)
 			CLocation_Init(&playerEyeLoc);
 			CLocation_CopyFrom(&playerEyeLoc, &this->mobile.container.item.resourceEntity.entity.location);
 			playerEyeLoc.z += 8;
-			if (!CTerrainManager_LOSRaycast(playerEyeLoc, targetLoc, 2)) {
+			if ((contEntity == NULL || !CPlayer_Carries(this, contEntity)) && !CTerrainManager_LOSRaycast(playerEyeLoc, targetLoc, 2)) {
 				DropObj_Bounce((CItem *)this, item, &dropLoc);
 				return;
 			}

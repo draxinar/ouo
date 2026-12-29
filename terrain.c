@@ -1391,6 +1391,9 @@ store_result:
  * those of a person and of a small thing on the floor above are. From farther
  * away its ray to a flat thing ends at the height of the floor there, which is
  * then not in the way.
+ *
+ * FIXED: a person sees what they carry. The binary asks for a view there too,
+ * and on a step that lies below the height of the land, that blocks it.
  */
 int
 CEntity_CanSee(CItem *entityA, CItem *entityB, int flags)
@@ -1400,6 +1403,8 @@ CEntity_CanSee(CItem *entityA, CItem *entityB, int flags)
 	int halfHeight;
 
 	entLoc = VT_GetLocation(entityB);
+	if (entLoc == VT_GetLocation(entityA))
+		return 1;
 	if (CLocation_ChebyshevDistance(entLoc, VT_GetLocation(entityA)) <= 1 && CEntity_IsFloorBetween(entityA, entLoc, entityB))
 		return 0;
 
