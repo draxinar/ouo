@@ -4715,6 +4715,10 @@ HandlePacket_REQ_LOOK(CPlayer *this, uint8_t *buf)
  *
  * Equips the cursor item onto the target mobile at the given layer;
  * on failure returns the item to its tracked slot or drops at feet.
+ *
+ * FIXED: an item goes on its own layer, whichever one the packet names. The
+ * binary puts a bag or a piece of armor on the layer of the beard, which a
+ * corpse gets a copy of while the player keeps the original.
  */
 void
 HandlePacket_REQ_OBJEQUIP(CPlayer *this, uint8_t *buf)
@@ -4775,7 +4779,8 @@ HandlePacket_REQ_OBJEQUIP(CPlayer *this, uint8_t *buf)
 
 	((void (*)(void *))VT_FN(item, VT_HIDE))(item);
 
-	if ((layer & 0xFF) >= 0x1A)
+	layer = CItem_GetLayerThiscall(item);
+	if (layer == 0 || (layer & 0xFF) >= 0x1A)
 		goto bounce;
 
 	savedSerial = item->serial;
