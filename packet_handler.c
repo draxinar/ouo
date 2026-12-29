@@ -9646,6 +9646,8 @@ OpenSpellbook(CPlayer *player, uint32_t playerSerial, CItem *spellbook)
  *
  * FIXED: a script may take the entity out of what holds it and delete that,
  * in one of these events. The binary goes on with freed memory.
+ * FIXED: nobody peeks into the bank box of somebody else. The binary tests the
+ * skill, as for a backpack.
  */
 static void
 DoDoubleClick(CPlayer *this, uint32_t playerSerial, CLocation *playerLoc, CItem *entity, int isPaperdoll)
@@ -9824,6 +9826,11 @@ event_0x17:
 
 		if (VT_IsPlayer((CItem *)snoopTarget))
 			ownerPlayer = (CPlayer *)snoopTarget;
+
+		if (CItem_IsInBankBox(entity)) {
+			CPlayer_SystemMessage(this, "You can not peek into the container.");
+			return;
+		}
 
 		if (ownerPlayer != NULL && CPlayer_IsEditing(ownerPlayer)) {
 			if (CPlayer_IsGameMaster(ownerPlayer))
