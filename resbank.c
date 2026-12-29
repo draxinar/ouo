@@ -2608,11 +2608,14 @@ CResBankRegion_SpawnAtPoint(CResBankRegion *region, uint16_t templateId, uint16_
  * MODIFIED: debits the spawned template from the region's resource bank
  * through DeductSpawnFromBank - gated on the closed-economy feature
  * inside the callee.
+ * A guard gets no place in a "no_guard" region, though a city around it asks
+ * for guards.
  */
 static CItem *
 CResBankRegion_SpawnAtPointInBox(CResBankRegion *region, uint16_t templateId, SubRegion *sub)
 {
 	CItem *result;
+	NPCTemplate *tmpl;
 	CLocation resultLoc;
 	CLocation boxMin, boxMax;
 	int height;
@@ -2644,6 +2647,11 @@ CResBankRegion_SpawnAtPointInBox(CResBankRegion *region, uint16_t templateId, Su
 	if (!FindSpawnSpotInBox(&resultLoc, boxMin, boxMax, 10, 16, height, 0, CanSpawnHere)) {
 		goto done;
 	}
+
+	// isGuardedRegion finds the "no_guard" regions.
+	tmpl = CResManager_GetTemplateByID(templateId);
+	if (tmpl != NULL && tmpl->type == 3 && RegionManager_isGuardedRegion(&resultLoc))
+		goto done;
 
 	canCreate = 1;
 	if (CTemplateManager_HasAnimation(templateId))
