@@ -94,6 +94,7 @@ void Dynamic_FireObjectLoadedEvents(void); // 0x004C90CC
 void Dynamic_SetPendingLoad(void); // 0x004C9161
 void Dynamic_ClearPendingAndFireEvents(void); // 0x004C9170
 void CheckWorldFiles(void);
+int Dynamic_HadNumber(uint32_t serial);
 int SaveDynamic0_WriteCommit(void);
 void ReportSaveError(const char *what, const char *why);
 void CDataBuffer_WriteField(CDataBuffer *b, const char *key, const char *value);

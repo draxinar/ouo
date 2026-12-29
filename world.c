@@ -18,6 +18,7 @@
 
 #include "bboard.h"
 #include "container.h"
+#include "dynamic.h"
 #include "entitymanager.h"
 #include "main.h"
 #include "multi.h"
@@ -310,9 +311,13 @@ Noop_4851F5(void)
  *
  * FIXED: the binary counts on after 0x7FFFFFFF, into numbers whose bit 31 is a
  * flag in the packets, so that nobody can pick up a new item any more. The
- * count begins again at 0x40000001 instead, and passes over the numbers of the
- * world and of the characters who are logged out. A load keeps one of two
- * entities with the same number, also where one of them is a mobile.
+ * count begins again at 0x40010000 instead, and passes over the numbers of the
+ * world and of the characters who are logged out. Of two entities with the same
+ * number, with or without the bit 0x40000000, a load deletes the second, unless
+ * that is a player. The count also passes over all numbers above 0xFFFF in the
+ * text of the loaded world (Dynamic_HadNumber), where scripts still name things
+ * that are gone: escort.m deletes whatever has the number of its notice on a
+ * board.
  */
 static uint32_t
 AllocNextSerial(void)
@@ -321,9 +326,9 @@ AllocNextSerial(void)
 
 	do {
 		if (g_World->nextSerial > 0x7FFFFFFF)
-			g_World->nextSerial = 0x40000001;
+			g_World->nextSerial = 0x40010000;
 		serial = g_World->nextSerial++;
-	} while (World_FindBySerial_Either(serial) || ArchiveHash_Find(serial) != NULL || ArchiveHash_Find(serial ^ 0x40000000) != NULL);
+	} while (Dynamic_HadNumber(serial) || World_FindBySerial_Either(serial) || ArchiveHash_Find(serial) != NULL || ArchiveHash_Find(serial ^ 0x40000000) != NULL);
 	return serial;
 }
 

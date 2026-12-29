@@ -7,6 +7,7 @@
  * once all blocks are loaded.
  */
 
+#include <ctype.h>
 #include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -66,6 +67,8 @@ static void Dynamic_InitDeferredSerials(void); // 0x004C9095
 static void Dynamic_atexitDeferredSerials(void); // 0x004C90AB
 static void Dynamic_atexitDeferredSerials_thunk(void); // 0x004C90BD
 static void LoadDynamic0_ParseBlock(int blockIdx, char *data, int dataLen, CItem *recursiveParent, CLocation *recursiveLoc); // 0x004C9184
+static int compareNumbers(const void *a, const void *b);
+static void readNumbers(const char *text, int len);
 
 CBulletinBoard *g_BBoardHead; // 0x006933A8
 
@@ -79,6 +82,9 @@ static DeferredContainerLink *g_deferredList;
 
 // 0x006E7690 - CVector of serials loaded during LoadDynamic0
 static CVector g_deferredLoadedSerials; // 0x006E7690
+
+// Custom: what readNumbers found in the text of the loaded world, sorted.
+static CVector g_LoadedNumbers;
 
 /*
  * 0x004654E0 - CIndexedFileManager::CIndexedFileManager
@@ -1486,7 +1492,8 @@ FindParentInBlock(CItem *blockItemHead, uint32_t serial)
  * FIXED: the binary counts the serial numbers on behind the highest one of the
  * world. Once the count has begun again (AllocNextSerial), that is the end of
  * the numbers at every start. A world with the next number in its index
- * (WriteWorld) goes on with that one.
+ * (WriteWorld) goes on with that one. readNumbers notes the numbers in the text
+ * of the world for Dynamic_HadNumber.
  */
 void
 LoadDynamic0(void)
@@ -1511,6 +1518,7 @@ LoadDynamic0(void)
 		if (blockIdx == 0)
 			nextSerial = (uint32_t)extra;
 
+		readNumbers((const char *)data, dataLen);
 		LoadDynamic0_ParseBlock(blockIdx, (char *)data, dataLen, NULL, NULL);
 
 		if (data != NULL)
@@ -1518,6 +1526,9 @@ LoadDynamic0(void)
 	}
 
 	CIndexedFileManager_Close(&indexedFile);
+
+	if (CVector_GetCount(&g_LoadedNumbers) > 0)
+		qsort(g_LoadedNumbers.begin, CVector_GetCount(&g_LoadedNumbers), sizeof(uintptr_t), compareNumbers);
 
 	ProcessDeferredContainerLinks();
 
@@ -3423,6 +3434,60 @@ CDataBuffer_WriteInt(CDataBuffer *b, const char *key, int value)
 
 	len = snprintf(buf, sizeof(buf), "%s=%d", key, value);
 	CDataBuffer_Append(b, buf, len + 1);
+}
+
+/*
+ * Custom - compareNumbers
+ *
+ * Compares two elements of g_LoadedNumbers for qsort and bsearch.
+ */
+static int
+compareNumbers(const void *a, const void *b)
+{
+	uintptr_t x = *(const uintptr_t *)a;
+	uintptr_t y = *(const uintptr_t *)b;
+
+	return (x > y) - (x < y);
+}
+
+/*
+ * Custom - readNumbers
+ *
+ * Adds the numbers above 0xFFFF in the text of a block to g_LoadedNumbers, the
+ * lower 30 bits of each. The smaller ones are coordinates, graphics and hues on
+ * nearly every line, and AllocNextSerial begins again behind them.
+ */
+static void
+readNumbers(const char *text, int len)
+{
+	uint32_t n;
+	int i;
+
+	for (i = 0; i < len; i++) {
+		n = 0;
+		for (; i < len && isdigit((unsigned char)text[i]); i++)
+			n = n * 10 + (uint32_t)(text[i] - '0');
+		if (n > 0xFFFF)
+			CVector_PushBack(&g_LoadedNumbers, n & 0x3FFFFFFF);
+	}
+}
+
+/*
+ * Custom - Dynamic_HadNumber
+ *
+ * Reports whether the text of the loaded world had the number serial, with or
+ * without the bit 0x40000000: as that of an entity, in a script or a field that
+ * still names one that is gone, or for something else, such as an amount. The list
+ * leaves out what the text has as 0xFFFF or less (readNumbers).
+ */
+int
+Dynamic_HadNumber(uint32_t serial)
+{
+	uintptr_t n = serial & 0x3FFFFFFF;
+
+	if (CVector_GetCount(&g_LoadedNumbers) == 0)
+		return 0;
+	return bsearch(&n, g_LoadedNumbers.begin, CVector_GetCount(&g_LoadedNumbers), sizeof(n), compareNumbers) != NULL;
 }
 
 /*
