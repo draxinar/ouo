@@ -120,7 +120,7 @@ static void SmartPtr_Destructor_CVector(CSmartPtr *self); // 0x0047C730
 static void SmartPtr_Destructor_CMultiDef(CSmartPtr *self); // 0x0047CF00
 static void InsertionSort_Int(void *first, void *last, int cmpVal, int unused); // 0x0047D0A0
 static void InsertionSort_Dist(void *first, void *last, CLocation cmpLoc); // 0x0047D280
-static int CMultiSlave_MapSwitchMove_Wrap(CMultiSlave *slave, CLocation *loc);
+static int CMultiSlave_MapSwitchMove_Wrap(CMultiSlave *slave, CLocation *loc, int checkFlag);
 
 // 0x005EF190 - CMultiComponent vtable (4 function pointers)
 static void *g_vtbl_CMultiComponent[4] = {
@@ -992,7 +992,7 @@ CMultiSlave_MoveCheck(CMultiSlave *slave, CLocation *loc, int checkFlag)
 				// is the signature of moveDir having wrapped Q5CP
 				// across the seam.
 				if (dx > 0x0A00 || dy > 0x0800)
-					return CMultiSlave_MapSwitchMove_Wrap(slave, loc);
+					return CMultiSlave_MapSwitchMove_Wrap(slave, loc, checkFlag);
 			}
 		}
 	}
@@ -2553,15 +2553,15 @@ CMultiManager_RecycleMultiCheck(CResManager *this, int bodyType, CMultiSlave *sl
  * demo. With FEAT_BOAT_MAPSWITCH the call routes through
  * CMultiSlave_MapSwitchMove_Wrap, which wraps loc Felucca-style (only
  * when the boat's owner is on the Felucca side, matching
- * CLocation_AddWrapped), moves the multi via CMultiSlave_Move, and
- * fires the serverswitch script trigger (0x32) on each carried player
- * so shipstuff.m's shipnakedhack callback completes.
+ * CLocation_AddWrapped), checks the place there as MoveCheck does, moves
+ * the multi via CMultiSlave_Move, and fires the serverswitch script
+ * trigger (0x32) on each carried player so shipstuff.m's shipnakedhack
+ * callback completes.
  */
 int
 CMultiSlave_MapSwitchMove(CMultiSlave *slave, CLocation *loc, int checkFlag)
 {
 	CVector itemList;
-	USED(checkFlag);
 	char typeFlag;
 	uintptr_t *iter;
 	CItem *compItem;
@@ -2571,7 +2571,7 @@ CMultiSlave_MapSwitchMove(CMultiSlave *slave, CLocation *loc, int checkFlag)
 		return 0;
 
 	if (feat(FEAT_BOAT_MAPSWITCH))
-		return CMultiSlave_MapSwitchMove_Wrap(slave, loc);
+		return CMultiSlave_MapSwitchMove_Wrap(slave, loc, checkFlag);
 
 	typeFlag = 0;
 	CVector_Constructor(&itemList, &typeFlag);
@@ -5310,20 +5310,22 @@ CMultiManager_LiesOnMap(int typeId, CLocation *loc)
  * carried items and players follow, then fires the serverswitch
  * script trigger (0x32) on each carried player so shipnakedhack.m
  * can schedule its sendPlayerZmoveStuff callback. Returns 1, the
- * same value as the binary stub, or -1 without a move if a part of
- * the boat would lie off the map, as CMultiSlave_CanExistAt does.
+ * same value as the binary stub. If CMultiSlave_ValidateMove refuses
+ * the place there, it returns that answer and leaves the boat.
  */
 static int
-CMultiSlave_MapSwitchMove_Wrap(CMultiSlave *slave, CLocation *loc)
+CMultiSlave_MapSwitchMove_Wrap(CMultiSlave *slave, CLocation *loc, int checkFlag)
 {
 	CItem *ownerItem;
 	CLocation *ownerLoc;
 	CLocation delta;
 	CLocation wrappedLoc;
+	CLocation first, last;
 	CVector tmpItems;
 	CVector playerSerials;
 	char typeFlag = 0;
 	uintptr_t *p;
+	int result;
 
 	ownerItem = (CItem *)slave->base.ownerItem;
 	if (ownerItem == NULL)
@@ -5338,6 +5340,11 @@ CMultiSlave_MapSwitchMove_Wrap(CMultiSlave *slave, CLocation *loc)
 	delta.z = (int16_t)((int16_t)loc->z - (int16_t)ownerLoc->z);
 	CLocation_AddWrapped(ownerLoc, &wrappedLoc, &delta);
 
+	// The ground of the last column rises to the dungeons beside it and
+	// stops every boat.
+	if (CMultiManager_GetExtents(&g_MultiManager, CMultiSlave_GetTypeId(slave), &first, &last) && (int16_t)wrappedLoc.x + (int16_t)last.x > 0x13FE)
+		wrappedLoc.x = (uint16_t)(0x13FE - (int16_t)last.x);
+
 	CVector_Constructor(&playerSerials, &typeFlag);
 	CVector_Constructor(&tmpItems, &typeFlag);
 	CMultiSlave_GetItems(slave, &tmpItems);
@@ -5346,12 +5353,15 @@ CMultiSlave_MapSwitchMove_Wrap(CMultiSlave *slave, CLocation *loc)
 		if (VT_IsPlayer(item))
 			CVector_PushBack(&playerSerials, (uintptr_t)CMobile_GetSerial((CMobile *)item));
 	}
+	result = CMultiSlave_ValidateMove(slave, &tmpItems, &wrappedLoc, checkFlag, 0, NULL);
 	CVector_Destructor(&tmpItems);
 
-	if (!CMultiSlave_Move(slave, &wrappedLoc)) {
+	if (result <= 0) {
 		CVector_Destructor(&playerSerials);
-		return -1;
+		return result;
 	}
+
+	CMultiSlave_Move(slave, &wrappedLoc);
 
 	for (p = (uintptr_t *)playerSerials.begin; p != (uintptr_t *)playerSerials.end; p++) {
 		CItem *player = CWorld_FindBySerial(g_World, (uint32_t)*p);
