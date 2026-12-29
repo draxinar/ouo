@@ -4394,7 +4394,7 @@ GM_TargetInfo(CPlayer *player, uint8_t type, uint32_t serial, uint16_t x, uint16
 	}
 
 	// Weapon/armor definition
-	uint8_t weapId = CItem_GetWeaponDefId(target);
+	uint8_t weapId = VT_IsWeapon(target) ? CItem_GetWeaponDefId(target) : 0;
 	if (weapId != 0) {
 		const char *wname = GMNameEntry_ReverseLookup(gm_weapon_names, GM_WEAPON_NAMES_COUNT, (int)weapId);
 		CWeaponDef *wdef = (weapId < MAX_WEAPON_DEFS && g_WeaponManager.data != NULL) ? g_WeaponManager.data[weapId] : NULL;
