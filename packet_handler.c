@@ -59,7 +59,10 @@
 #include "wombat_compile.h"
 #include "world.h"
 
-enum { TypedTextMax = 240 }; // a client's input line has room for 128 characters
+enum {
+	TypedTextMax = 240, // a client's input line has room for 128 characters
+	StoreyHeight = 20,  // from one floor of a house to the next
+};
 
 static void LastSpell(CPlayer *player); // 0x00447C2E
 static CItem *FindSpellInContainer(CItem *container, int spellId); // 0x0044800A
@@ -3443,6 +3446,8 @@ Steal_CheckAndResolve(CItem *item, CPlayer *player, CItem *owner)
  * part of a pile that has gone back into the pile.
  * FIXED: looks at every container around the item. The binary looks at the
  * innermost one alone, so a bag in a locked chest was open.
+ * FIXED: leaves alone what lies a storey higher or lower. The binary asks
+ * for walls in between, and floors let the hand through.
  */
 void
 HandlePacket_REQ_GETOBJ(CPlayer *this, uint8_t *buf)
@@ -3543,7 +3548,7 @@ HandlePacket_REQ_GETOBJ(CPlayer *this, uint8_t *buf)
 	if (!CPlayer_IsEditing(this)) {
 		int dist = ChebyshevDistXY((int16_t)locE8.x, (int16_t)locE8.y, (int16_t)this->mobile.container.item.resourceEntity.entity.location.x,
 		        (int16_t)this->mobile.container.item.resourceEntity.entity.location.y);
-		if (dist > 2) {
+		if (dist > 2 || abs(locE8.z - this->mobile.container.item.resourceEntity.entity.location.z) >= StoreyHeight) {
 			PacketManager_MakePacket_GETOBJ_FAILED(obuf, 0x01);
 			SendToClient((CItem *)this, obuf, -1);
 			return;
