@@ -52,6 +52,8 @@ static int LOS_HeightCheck(LOSContext *ctx, CLocation *loc, CItem *entity); // 0
 static int Terrain_IsDynamicFilter(CItem *entity); // 0x0046C740
 static void Terrain_LoadStaticsBlock(int extra, int blockIdx, uint8_t *data, int dataLen); // 0x004C4364
 static int LOS_GetFlags(CItem *ent);
+static int hasFloor(CLocation *place, int low, int high);
+static int isFloor(CItem *item, CLocation *place, int low, int high);
 
 LandTileData *g_LandTileData;
 
@@ -1383,6 +1385,12 @@ store_result:
  *
  * Raycasts line-of-sight from entityA's vertical midpoint to
  * entityB's vertical midpoint.
+ *
+ * FIXED: a floor hides what lies on it or under it from the other side. Within
+ * one tile the binary looks for none if the midpoints are less than 16 apart, as
+ * those of a person and of a small thing on the floor above are. From farther
+ * away its ray to a flat thing ends at the height of the floor there, which is
+ * then not in the way.
  */
 int
 CEntity_CanSee(CItem *entityA, CItem *entityB, int flags)
@@ -1391,7 +1399,13 @@ CEntity_CanSee(CItem *entityA, CItem *entityB, int flags)
 	CLocation *entLoc;
 	int halfHeight;
 
+	entLoc = VT_GetLocation(entityB);
+	if (CLocation_ChebyshevDistance(entLoc, VT_GetLocation(entityA)) <= 1 && CEntity_IsFloorBetween(entityA, entLoc, entityB))
+		return 0;
+
 	halfHeight = ((int (*)(void *))VT_FN(entityB, VT_GET_HEIGHT))(entityB) / 2;
+	if (halfHeight == 0)
+		halfHeight = 1;
 	CLocation_Constructor3D(&delta, 0, 0, (int16_t)halfHeight);
 	entLoc = ((CLocation * (*)(void *)) VT_FN(entityB, VT_GET_LOCATION))(entityB);
 	CLocation_AddWrapped(entLoc, &dstLoc, &delta);
@@ -1402,6 +1416,57 @@ CEntity_CanSee(CItem *entityA, CItem *entityB, int flags)
 	CLocation_AddWrapped(entLoc, &srcLoc, &delta);
 
 	return CTerrainManager_LOSRaycast(srcLoc, dstLoc, flags);
+}
+
+/*
+ * Custom - CEntity_IsFloorBetween
+ *
+ * Tells whether a floor keeps an entity from a place, or from an item there. It
+ * lies over the lower of the two. What sticks out of a floor is on top of it.
+ */
+int
+CEntity_IsFloorBetween(CItem *self, CLocation *place, CItem *item)
+{
+	CLocation *here = VT_GetLocation(self);
+
+	if (here->z <= place->z)
+		return hasFloor(here, here->z, place->z);
+	while (item != NULL && item->parent != NULL)
+		item = item->parent;
+	return hasFloor(place, place->z + (item == NULL ? 0 : LOS_GetHeight(item)), here->z);
+}
+
+/*
+ * Custom - hasFloor
+ *
+ * Tells whether the tile of a place has a floor above low and up to high.
+ */
+static int
+hasFloor(CLocation *place, int low, int high)
+{
+	int block = CBlockManager_GetBlockIndexFromLoc(&g_SpatialGrid, place, 0);
+	CItem *item;
+
+	if (block < 0 || low >= high)
+		return 0;
+	for (item = g_SpatialGrid.cells[block].itemHead; item != NULL; item = item->spatialNext) {
+		if (isFloor(item, place, low, high))
+			return 1;
+	}
+	for (item = g_SpatialGrid.cells[block].staticHead; item != NULL; item = item->resourceEntity.nextInContainer) {
+		if (isFloor(item, place, low, high))
+			return 1;
+	}
+	return 0;
+}
+
+static int
+isFloor(CItem *item, CLocation *place, int low, int high)
+{
+	CLocation *loc = &item->resourceEntity.entity.location;
+	int flags = TF_SURFACE | TF_NO_SHOOT;
+
+	return CLocation_IsEqualXY(loc, place) && loc->z > low && loc->z <= high && (LOS_GetFlags(item) & flags) == flags;
 }
 
 /*

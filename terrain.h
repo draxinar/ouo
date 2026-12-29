@@ -132,6 +132,7 @@ enum TerrainTileFlag {
 	TF_IMPASSABLE = 0x00000040,
 	TF_WET = 0x00000080,
 	TF_BRIDGE = 0x00000400,
+	TF_NO_SHOOT = 0x00002000,
 };
 
 // Terrain globals
@@ -246,6 +247,7 @@ int CTerrainManager_GetDistance(CTerrainManager *this, CLocation loc1, CLocation
 void CTerrainManager_MovePlayer(CItem *player, int direction, uint8_t sequence); // 0x0046AA95
 int CTerrainManager_LOSRaycast(CLocation src, CLocation dst, int flags); // 0x0046ADA5
 int CEntity_CanSee(CItem *entityA, CItem *entityB, int flags); // 0x0046B1E7
+int CEntity_IsFloorBetween(CItem *self, CLocation *place, CItem *item);
 int FindSpawnSpotInBox(CLocation *result, CLocation minLoc, CLocation maxLoc, int factor, int height, int moveType, CItem *mob, int (*callback)(CLocation *)); // 0x0046B4F3
 int CTerrainManager_FindEntitiesAtXYZ(int16_t x, int16_t y, int16_t zMin, int16_t zMax, CVector *result, int (*filter)(CItem *)); // 0x0046B692
 CItem *CTerrainManager_FindDoorAtLoc(CLocation *loc, int16_t minZ, int16_t maxZ); // 0x0046B75E

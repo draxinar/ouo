@@ -3538,8 +3538,9 @@ Steal_CheckAndResolve(CItem *item, CPlayer *player, CItem *owner)
  * part of a pile that has gone back into the pile.
  * FIXED: looks at every container around the item. The binary looks at the
  * innermost one alone, so a bag in a locked chest was open.
- * FIXED: leaves alone what lies a storey higher or lower. The binary asks
- * for walls in between, and floors let the hand through.
+ * FIXED: leaves alone what lies a storey higher or lower, or on the other side
+ * of a floor. The binary asks for walls in between, and floors let the hand
+ * through.
  */
 void
 HandlePacket_REQ_GETOBJ(CPlayer *this, uint8_t *buf)
@@ -3640,7 +3641,8 @@ HandlePacket_REQ_GETOBJ(CPlayer *this, uint8_t *buf)
 	if (!CPlayer_IsEditing(this)) {
 		int dist = ChebyshevDistXY((int16_t)locE8.x, (int16_t)locE8.y, (int16_t)this->mobile.container.item.resourceEntity.entity.location.x,
 		        (int16_t)this->mobile.container.item.resourceEntity.entity.location.y);
-		if (dist > 2 || abs(locE8.z - this->mobile.container.item.resourceEntity.entity.location.z) >= StoreyHeight) {
+		if (dist > 2 || abs(locE8.z - this->mobile.container.item.resourceEntity.entity.location.z) >= StoreyHeight ||
+		        CEntity_IsFloorBetween((CItem *)this, &locE8, item)) {
 			PacketManager_MakePacket_GETOBJ_FAILED(obuf, 0x01);
 			SendToClient((CItem *)this, obuf, -1);
 			return;
@@ -3959,6 +3961,7 @@ GetCanHoldFailReason(int code)
  * ObjAccess and WasDropped events. The binary goes on with freed memory.
  * FIXED: refuses what goes into a shut container by way of a bag or a pile in
  * it. The binary looks at the bag alone.
+ * FIXED: refuses what would go through a floor. The binary asks for walls alone.
  */
 void
 HandlePacket_REQ_DROPOBJ(CPlayer *this, uint8_t *buf)
@@ -4079,7 +4082,7 @@ HandlePacket_REQ_DROPOBJ(CPlayer *this, uint8_t *buf)
 		{
 			int dist = ChebyshevDistXY(targetLoc.x, targetLoc.y, this->mobile.container.item.resourceEntity.entity.location.x,
 			        this->mobile.container.item.resourceEntity.entity.location.y);
-			if (dist > 2) {
+			if (dist > 2 || CEntity_IsFloorBetween((CItem *)this, &targetLoc, contEntity)) {
 				DropObj_Bounce((CItem *)this, item, &dropLoc);
 				return;
 			}
@@ -9764,6 +9767,9 @@ OpenSpellbook(CPlayer *player, uint32_t playerSerial, CItem *spellbook)
  * in one of these events. The binary goes on with freed memory.
  * FIXED: nobody peeks into the bank box of somebody else. The binary tests the
  * skill, as for a backpack.
+ * FIXED: a floor keeps the player from what lies behind it. The binary looks
+ * for one if the two are 16 apart, and somebody on a chair opened a box on the
+ * storey above.
  */
 static void
 DoDoubleClick(CPlayer *this, uint32_t playerSerial, CLocation *playerLoc, CItem *entity, int isPaperdoll)
@@ -9823,7 +9829,7 @@ DoDoubleClick(CPlayer *this, uint32_t playerSerial, CLocation *playerLoc, CItem 
 		return;
 	}
 
-	if (dist > 2)
+	if (dist > 2 || CEntity_IsFloorBetween((CItem *)this, &entityLoc, entity))
 		goto cant_reach;
 
 	if ((int)entityLoc.z > (int)playerLoc->z + 0x10)
