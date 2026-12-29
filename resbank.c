@@ -73,6 +73,7 @@ static void AddResourceNodesByCategory(CItem *eggEntity, int categoryIdx, int co
 static int CResBankRegion_GetExactPosition(CResBankRegion *region, NPCTemplate *tmpl); // 0x004B03EF
 static NPCTemplate *GetSpawnLocation(ResSpawnEntry *entry, int conditional); // 0x004B0384
 static int CResBankRegion_SpawnForTemplate(CResBankRegion *region, int templateFilter); // 0x004B021D
+static int countForLimit(CResBankRegion *region, ResSpawnEntry *entry, SubRegion *sub, int noWander); // Custom
 static CItem *CResBankRegion_SpawnInSubRegion(CResBankRegion *region, ResSpawnEntry *entry, int noWander); // 0x004AFC4B
 static int CountMobilesInBox(uint16_t templateId, int x1, int y1, int z1, int x2, int y2, int z2); // 0x004AFBC8
 static CItem *CResBankRegion_SpawnAtPointInBox(CResBankRegion *region, uint16_t templateId, SubRegion *sub); // 0x004AFA80
@@ -2781,7 +2782,7 @@ LocationInTemplateSubRegion(uint16_t templateId, int16_t x, int16_t y, int16_t z
  *
  * Cap mirrors CResBankRegion_SpawnInSubRegion: regionlimit
  * (scalingWts) by default; overridden to area/2560 when the
- * sub-region's name contains "SCALING".
+ * sub-region's name contains "SCALING". Both count with countForLimit.
  */
 int
 DensityAtCapForRespawn(uint16_t templateId, int16_t x, int16_t y)
@@ -2789,6 +2790,7 @@ DensityAtCapForRespawn(uint16_t templateId, int16_t x, int16_t y)
 	CResBankRegion *region;
 	int i, j;
 	ResSpawnEntry *entry;
+	NPCTemplate *tmpl;
 	SubRegion *sub;
 	int existing;
 	int cap;
@@ -2825,7 +2827,8 @@ DensityAtCapForRespawn(uint16_t templateId, int16_t x, int16_t y)
 		if (cap == 0)
 			cap = 1;
 
-		existing = CountMobilesInBox(templateId, (int)sub->x1, (int)sub->y1, (int)sub->z1, (int)sub->x2, (int)sub->y2, (int)sub->z2);
+		tmpl = CResManager_GetTemplateByID(templateId);
+		existing = countForLimit(region, entry, sub, tmpl != NULL && CResBankRegion_GetExactPosition(region, tmpl));
 		return existing >= cap;
 	}
 
@@ -3057,6 +3060,30 @@ extendOverShop(CResBankRegion *region, ResSpawnEntry *entry, SubRegion *box)
 }
 
 /*
+ * Custom - countForLimit
+ *
+ * Counts the creatures that the limit of entry in sub is for. The man and the
+ * woman of a trade, whose templates are 1000 apart, share it. A shopkeeper
+ * (noWander) counts in all the rooms of the shop.
+ */
+static int
+countForLimit(CResBankRegion *region, ResSpawnEntry *entry, SubRegion *sub, int noWander)
+{
+	SubRegion box = *sub;
+	int count;
+
+	if (noWander && ((int)sub->x2 - (int)sub->x1) * ((int)sub->y2 - (int)sub->y1) < 2560)
+		extendOverShop(region, entry, &box);
+
+	count = CountMobilesInBox(entry->templateId, box.x1, box.y1, box.z1, box.x2, box.y2, box.z2);
+	if (entry->templateId < 199)
+		count += CountMobilesInBox(entry->templateId + 1000, box.x1, box.y1, box.z1, box.x2, box.y2, box.z2);
+	else if (entry->templateId >= 1000 && entry->templateId <= 1199)
+		count += CountMobilesInBox(entry->templateId - 1000, box.x1, box.y1, box.z1, box.x2, box.y2, box.z2);
+	return count;
+}
+
+/*
  * 0x004AFC4B - CResBankRegion::SpawnInSubRegion
  *
  * Picks a random sub-region from entry, computes a density cap,
@@ -3091,7 +3118,6 @@ CResBankRegion_SpawnInSubRegion(CResBankRegion *region, ResSpawnEntry *entry, in
 	int subRegionIdx;
 	int count;
 	SubRegion *sub;
-	int existingCount;
 
 	randomIndex = GetRandomRange(0, entry->numSubRegions - 1);
 	subRegionIdx = entry->subRegionIds[randomIndex];
@@ -3107,29 +3133,9 @@ CResBankRegion_SpawnInSubRegion(CResBankRegion *region, ResSpawnEntry *entry, in
 	if (count == 0)
 		count = 1;
 
-	{
-		SubRegion box = *sub;
-
-		// FIXED: union bbox for shopkeepers (noWander) in small
-		// sub-regions. Regular NPCs use individual sub-region bbox
-		// matching the binary.
-		if (noWander && ((int)sub->x2 - (int)sub->x1) * ((int)sub->y2 - (int)sub->y1) < 2560)
-			extendOverShop(region, entry, &box);
-
-		existingCount = CountMobilesInBox(entry->templateId, box.x1, box.y1, box.z1, box.x2, box.y2, box.z2);
-
-		// Companion NPCs share density caps with their principal via
-		// the paired templateId+1000 (e.g. shopkeeper + bodyguard).
-		if (entry->templateId < 199) {
-			existingCount += CountMobilesInBox(entry->templateId + 1000, box.x1, box.y1, box.z1, box.x2, box.y2, box.z2);
-		} else if (entry->templateId >= 1000 && entry->templateId <= 1199) {
-			existingCount += CountMobilesInBox(entry->templateId - 1000, box.x1, box.y1, box.z1, box.x2, box.y2, box.z2);
-		}
-
-		if (existingCount + 1 > count) {
-			g_SpawnDensityRejectCount++;
-			return NULL;
-		}
+	if (countForLimit(region, entry, sub, noWander) + 1 > count) {
+		g_SpawnDensityRejectCount++;
+		return NULL;
 	}
 
 	if (noWander) {
