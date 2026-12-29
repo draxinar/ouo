@@ -4659,13 +4659,7 @@ CPlayer_NotifyDamage_VT(CPlayer *this, CMobile *attacker, int flag)
 void
 SendPacketToPlayer(CPlayer *player, uint8_t *buf, int size)
 {
-	if (player == NULL)
-		return;
-	if (player->usersock == NULL)
-		return;
-	if (size == -1)
-		size = GetPacketOffset(buf);
-	Socket_Copy_To_CSocketBuffer((CSocket *)player->usersock, buf, size);
+	SendToClient((CItem *)player, buf, size);
 }
 
 /*

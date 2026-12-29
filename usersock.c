@@ -538,6 +538,7 @@ CUserSock_Constructor(CUserSock *this, int s, int addr)
 	this->clientVersion[0] = '\0';
 	this->account = NULL;
 	this->relayKey = 0;
+	memset(this->questions, 0, sizeof(this->questions));
 
 	// Copy global cipher constants to per-connection fields.
 	// In auto-detect mode, these stay zero until AutoDetectXorKeys

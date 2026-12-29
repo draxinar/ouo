@@ -15,6 +15,19 @@ __extension__ typedef struct CAccount CAccount;
 __extension__ typedef struct CListenSocket CListenSocket;
 
 /*
+ * CUSTOM: a question that the client shows: a cursor, a menu, a color or a
+ * text. See CPlayer_TakeAnswer.
+ */
+typedef struct Question {
+	uint8_t answer;    // packet type of its answer, 0 once that is here
+	uint32_t serial;   // the thing that asks
+	uint32_t number;   // its menu or prompt
+	uint32_t holder;   // who or what has that thing
+	uint16_t last;     // last row of a menu, or the one that an answer takes
+	uint32_t row[256]; // picture and color in each row from 1 on. Row 0 closes the menu
+} Question;
+
+/*
  * Game-connection socket: CSocket plus a 64KiB recv buffer, the bound
  * CPlayer, and per-connection decryption state. Everything past player
  * is CUSTOM multi-client support (the binary shipped with XOR only).
@@ -48,6 +61,7 @@ struct CUserSock {
 	CAccount *account;
 	uint32_t relayKey;           // key this login connection got in 0x8C, or 0
 	uint8_t serverAddr[4];       // relay IP advertised to this connection
+	Question questions[32];      // CUSTOM: what the client has to answer, the latest last
 };
 
 /*

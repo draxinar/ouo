@@ -6,6 +6,7 @@
  * commands, speech, targeting, and so on.
  */
 
+#include <arpa/inet.h>
 #include <ctype.h>
 #include <netdb.h>
 #include <stdint.h>
@@ -1367,6 +1368,165 @@ PacketIsDynamicSize(uint8_t *buf)
 }
 
 /*
+ * Custom - readQuestion
+ *
+ * Reads who asks and what from a question to a player, or from its answer:
+ * both carry the same numbers at the same places. A menu has its rows as well,
+ * and its answer the one that the player takes. Returns 0 for any other packet.
+ */
+static int
+readQuestion(uint8_t *buf, Question *question)
+{
+	uint32_t off = 0;
+	uint8_t n;
+	uint16_t number;
+	int i;
+
+	question->number = 0;
+	question->last = 0;
+	question->row[0] = 0;
+	switch (buf[0]) {
+	case PacketType_TARGET:
+	case PacketType_TARGET_MULTI:
+	case PacketType_TARGET_OBJLIST:
+		question->answer = PacketType_TARGET;
+		GetByte(buf, &off, &n);
+		GetDWord(buf, &off, &question->serial);
+		break;
+	case PacketType_HUEPICKER:
+		question->answer = PacketType_HUEPICKER;
+		GetDWord(buf, &off, &question->serial);
+		break;
+	case PacketType_OBJPICKER:
+		question->answer = PacketType_PICKEDOBJ;
+		GetDWord(buf, &off, &question->serial);
+		GetWord(buf, &off, &number);
+		question->number = number;
+		GetByte(buf, &off, &n);
+		off += n; // title
+		GetByte(buf, &off, &n);
+		question->last = n;
+		for (i = 1; i <= question->last; i++) {
+			GetDWord(buf, &off, &question->row[i]);
+			GetByte(buf, &off, &n);
+			off += n; // name
+		}
+		break;
+	case PacketType_PICKEDOBJ:
+		question->answer = PacketType_PICKEDOBJ;
+		GetDWord(buf, &off, &question->serial);
+		GetWord(buf, &off, &number);
+		question->number = number;
+		GetWord(buf, &off, &question->last);
+		break;
+	case PacketType_STRING_QUERY:
+	case PacketType_STRING_RESPONSE:
+		question->answer = PacketType_STRING_RESPONSE;
+		GetDWord(buf, &off, &question->serial);
+		GetWord(buf, &off, &number);
+		question->number = number;
+		break;
+	case PacketType_TEXT_ENTRY:
+		question->answer = PacketType_TEXT_ENTRY;
+		GetDWord(buf, &off, &question->serial);
+		GetDWord(buf, &off, &question->number);
+		break;
+	case PacketType_GENERIC_GUMP:
+	case PacketType_GumpMenuSelection:
+		question->answer = PacketType_GumpMenuSelection;
+		GetDWord(buf, &off, &question->serial);
+		GetDWord(buf, &off, &question->number);
+		break;
+	default:
+		return 0;
+	}
+	return 1;
+}
+
+/*
+ * Custom - CPlayer_FindHolder
+ *
+ * Returns the number of who or what has a thing: the outermost container or
+ * person around it, or the thing itself on open ground. It is 0 for a thing
+ * that is gone, or on its way through the hand of this player.
+ */
+static uint32_t
+CPlayer_FindHolder(CPlayer *this, uint32_t serial)
+{
+	CItem *item = CWorld_FindBySerial(g_World, serial);
+
+	if (item == NULL || item == this->mobile.equipment[0] || item->resourceEntity.entity.removedFromWorld)
+		return 0;
+	while (item->parent != NULL)
+		item = item->parent;
+	return item->serial;
+}
+
+/*
+ * Custom - CPlayer_KeepQuestion
+ *
+ * Puts a question that goes to the client behind the open ones. It takes the
+ * room of one that is answered, or else of the oldest cursor, since a client
+ * shows the last one alone.
+ */
+static void
+CPlayer_KeepQuestion(CPlayer *this, Question *question)
+{
+	Question *open = this->usersock->questions;
+	size_t n = nelem(this->usersock->questions);
+	size_t i;
+
+	question->holder = CPlayer_FindHolder(this, question->serial);
+	for (i = 0; i < n && open[i].answer != 0; i++)
+		;
+	if (i == n) {
+		for (i = 0; i < n && open[i].answer != PacketType_TARGET; i++)
+			;
+	}
+	if (i == n)
+		i = 0;
+	memmove(&open[i], &open[i + 1], (n - 1 - i) * sizeof(open[0]));
+	open[n - 1] = *question;
+}
+
+/*
+ * Custom - CPlayer_TakeAnswer
+ *
+ * Closes the question that a packet answers. The answer to a menu gets the
+ * picture and color that the server has put into its row. Returns 0 if the
+ * client has no such question open, if the menu has no such row, or if the
+ * thing that asked has gone to somebody else.
+ */
+static int
+CPlayer_TakeAnswer(CPlayer *this, uint8_t *buf)
+{
+	Question answer;
+	Question *open;
+	uint32_t holder, row;
+	size_t i;
+
+	if (!readQuestion(buf, &answer))
+		return 1;
+	holder = CPlayer_FindHolder(this, answer.serial);
+	for (i = nelem(this->usersock->questions); i > 0; i--) {
+		open = &this->usersock->questions[i - 1];
+		if (open->answer != answer.answer || open->serial != answer.serial || open->number != answer.number)
+			continue;
+		if (answer.last > open->last)
+			continue;
+		if (open->holder != 0 && open->holder != holder && holder != this->mobile.container.item.serial)
+			continue;
+		if (open->answer == PacketType_PICKEDOBJ) {
+			row = htonl(open->row[answer.last]);
+			memcpy(&buf[9], &row, sizeof(row));
+		}
+		open->answer = 0;
+		return 1;
+	}
+	return 0;
+}
+
+/*
  * 0x0047E0D1 - SendToClient
  *
  * Sends a packet buffer to the usersock of the given entity. If range
@@ -1374,12 +1534,13 @@ PacketIsDynamicSize(uint8_t *buf)
  *
  * MODIFIED: calls Socket_Copy_To_CSocketBuffer instead of
  * CUserSock_SendPacketRaw so non-demo clients get Huffman compression
- * and Twofish encryption.
+ * and Twofish encryption. Keeps each question for CPlayer_TakeAnswer.
  */
 void
 SendToClient(CItem *entity, uint8_t *buf, int range)
 {
 	CPlayer *player;
+	Question question;
 
 	if (entity == NULL)
 		return;
@@ -1388,6 +1549,8 @@ SendToClient(CItem *entity, uint8_t *buf, int range)
 		return;
 	if (range == -1)
 		range = GetPacketOffset(buf) & 0xFFFF;
+	if (readQuestion(buf, &question))
+		CPlayer_KeepQuestion(player, &question);
 	Socket_Copy_To_CSocketBuffer((CSocket *)player->usersock, buf, range);
 }
 
@@ -6554,10 +6717,16 @@ HandlePacket_GMSingle(CPlayer *this, uint8_t *buf)
  * logged-in client could reach the world editor. They are gated on
  * CPlayer_IsGameMaster here, matching the plevel gate GODMODE_TOGGLE
  * uses to enable editing.
+ *
+ * FIXED: takes one answer to each question. The binary takes any target,
+ * choice, colour or text, and gives it to the thing that the client names,
+ * whoever has it.
  */
 void
 DoHandlePacket_Player(CPlayer *this, int type, uint8_t *buf)
 {
+	if (!CPlayer_TakeAnswer(this, buf))
+		return;
 	switch (type) {
 	case PacketType_REQ_MOVE:
 		HandlePacket_REQ_MOVE(this, buf);
