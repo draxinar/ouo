@@ -23,6 +23,7 @@ typedef struct Question {
 	uint32_t serial;   // the thing that asks
 	uint32_t number;   // its menu or prompt
 	uint32_t holder;   // who or what has that thing
+	int away;          // tiles between it and the player at the question
 	uint16_t last;     // last row of a menu, or the one that an answer takes
 	uint32_t row[256]; // picture and color in each row from 1 on. Row 0 closes the menu
 } Question;

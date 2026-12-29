@@ -121,6 +121,9 @@ static char g_PendingReleaseLoc[64];
 // Custom - non-empty flag for g_PendingReleaseLoc (empty string is a valid "no loc")
 static int g_PendingReleaseLocSet;
 
+// Custom - who gets the thing in a player's hand, while the Give event runs
+static uint32_t g_Recipient;
+
 // Custom - shared outbound packet buffer size
 static int bufSize = 8192;
 
@@ -1447,18 +1450,18 @@ readQuestion(uint8_t *buf, Question *question)
 }
 
 /*
- * Custom - CPlayer_FindHolder
+ * Custom - findHolder
  *
  * Returns the number of who or what has a thing: the outermost container or
  * person around it, or the thing itself on open ground. It is 0 for a thing
- * that is gone, or on its way through the hand of this player.
+ * that is gone.
  */
 static uint32_t
-CPlayer_FindHolder(CPlayer *this, uint32_t serial)
+findHolder(uint32_t serial)
 {
 	CItem *item = CWorld_FindBySerial(g_World, serial);
 
-	if (item == NULL || item == this->mobile.equipment[0] || item->resourceEntity.entity.removedFromWorld)
+	if (item == NULL || item->resourceEntity.entity.removedFromWorld)
 		return 0;
 	while (item->parent != NULL)
 		item = item->parent;
@@ -1466,20 +1469,52 @@ CPlayer_FindHolder(CPlayer *this, uint32_t serial)
 }
 
 /*
+ * Custom - isOutOfReach
+ *
+ * Tells whether a player has gone away from a thing that asked them, and tells
+ * them so. They may be three tiles from it, or as many as at the question, and
+ * have to see it or what holds it. What they carry, a person and the parts of a
+ * house or a ship are in reach from everywhere.
+ */
+static int
+isOutOfReach(CItem *item, CPlayer *player, int before)
+{
+	CItem *self = (CItem *)player;
+	CItem *outer = item;
+	int away;
+
+	while (outer->parent != NULL)
+		outer = outer->parent;
+	if (outer == self || VT_IsMobile(item) || CItem_HasMulti_Filter(item))
+		return 0;
+	away = CLocation_ChebyshevDistance(VT_GetLocation(outer), VT_GetLocation(self));
+	if ((away <= 3 || away <= before) && CEntity_CanSee(self, outer, 1))
+		return 0;
+	CPlayer_SystemMessage(player, "I can't reach that.");
+	return 1;
+}
+
+/*
  * Custom - CPlayer_KeepQuestion
  *
  * Puts a question that goes to the client behind the open ones. It takes the
  * room of one that is answered, or else of the oldest cursor, since a client
- * shows the last one alone.
+ * shows the last one alone. A thing that asks while the player gives it away
+ * counts as the recipient's.
  */
 static void
 CPlayer_KeepQuestion(CPlayer *this, Question *question)
 {
 	Question *open = this->usersock->questions;
+	CItem *item = CWorld_FindBySerial(g_World, question->serial);
+	CItem *hand = this->mobile.equipment[0];
 	size_t n = nelem(this->usersock->questions);
 	size_t i;
 
-	question->holder = CPlayer_FindHolder(this, question->serial);
+	question->away = item == NULL ? 0 : CLocation_ChebyshevDistance(VT_GetLocation(item), VT_GetLocation(&this->mobile.container.item));
+	question->holder = findHolder(question->serial);
+	if (g_Recipient != 0 && hand != NULL && hand->serial == question->serial)
+		question->holder = g_Recipient;
 	for (i = 0; i < n && open[i].answer != 0; i++)
 		;
 	if (i == n) {
@@ -1493,12 +1528,36 @@ CPlayer_KeepQuestion(CPlayer *this, Question *question)
 }
 
 /*
+ * Custom - cancelAnswer
+ *
+ * Turns the answer to a cursor or a menu into that of a player who chooses
+ * nothing. A script that keeps others from its tool waits for it. Returns 0 for
+ * a color or a text, where the client sends no such answer.
+ */
+static int
+cancelAnswer(uint8_t *buf)
+{
+	switch (buf[0]) {
+	case PacketType_TARGET:
+		memset(&buf[7], 0, 12); // thing, place and graphic
+		memset(&buf[11], 0xFF, 4);
+		return 1;
+	case PacketType_PICKEDOBJ:
+		memset(&buf[7], 0, 2); // row
+		return 1;
+	}
+	return 0;
+}
+
+/*
  * Custom - CPlayer_TakeAnswer
  *
  * Closes the question that a packet answers. The answer to a menu gets the
- * picture and color that the server has put into its row. Returns 0 if the
- * client has no such question open, if the menu has no such row, or if the
- * thing that asked has gone to somebody else or lies in a shut container.
+ * picture and color that the server has put into its row. If the thing that
+ * asked is out of reach or lies in a shut container, the player has chosen
+ * nothing. Returns 0 if the client has no such question open, if the menu has
+ * no such row, if the thing has gone to somebody else, or if nothing is chosen
+ * and the script does not wait for that.
  */
 static int
 CPlayer_TakeAnswer(CPlayer *this, uint8_t *buf)
@@ -1512,9 +1571,7 @@ CPlayer_TakeAnswer(CPlayer *this, uint8_t *buf)
 	if (!readQuestion(buf, &answer))
 		return 1;
 	item = CWorld_FindBySerial(g_World, answer.serial);
-	if (item != NULL && !CPlayer_IsEditing(this) && isShut(item->parent, this))
-		return 0;
-	holder = CPlayer_FindHolder(this, answer.serial);
+	holder = findHolder(answer.serial);
 	for (i = nelem(this->usersock->questions); i > 0; i--) {
 		open = &this->usersock->questions[i - 1];
 		if (open->answer != answer.answer || open->serial != answer.serial || open->number != answer.number)
@@ -1523,6 +1580,11 @@ CPlayer_TakeAnswer(CPlayer *this, uint8_t *buf)
 			continue;
 		if (open->holder != 0 && open->holder != holder && holder != this->mobile.container.item.serial)
 			continue;
+		if (item != NULL && !CPlayer_IsEditing(this) && (isShut(item->parent, this) || isOutOfReach(item, this, open->away))) {
+			if (!cancelAnswer(buf))
+				return 0;
+			answer.last = 0;
+		}
 		if (open->answer == PacketType_PICKEDOBJ) {
 			row = htonl(open->row[answer.last]);
 			memcpy(&buf[9], &row, sizeof(row));
@@ -1531,6 +1593,36 @@ CPlayer_TakeAnswer(CPlayer *this, uint8_t *buf)
 		return 1;
 	}
 	return 0;
+}
+
+/*
+ * Custom - CPlayer_EndQuestions
+ *
+ * Ends what a thing that a player has taken, or a thing in it, has asked the
+ * others.
+ */
+static void
+CPlayer_EndQuestions(CPlayer *this, CItem *taken)
+{
+	CPlayer *other;
+	CItem *item;
+	Question *open;
+	size_t i;
+
+	for (other = g_PlayerList.head; other != NULL; other = other->next) {
+		if (other == this || other->usersock == NULL)
+			continue;
+		for (i = 0; i < nelem(other->usersock->questions); i++) {
+			open = &other->usersock->questions[i];
+			if (open->answer == 0)
+				continue;
+			item = CWorld_FindBySerial(g_World, open->serial);
+			while (item != NULL && item != taken)
+				item = item->parent;
+			if (item != NULL)
+				open->answer = 0;
+		}
+	}
 }
 
 /*
@@ -3440,7 +3532,7 @@ Steal_CheckAndResolve(CItem *item, CPlayer *player, CItem *owner)
  * with a reason code.
  *
  * MODIFIED: uses GetNearbyPlayers-based spatial queries instead of the
- * CItemMap spatial grid.
+ * CItemMap spatial grid. Ends what the item has asked others.
  * FIXED: a script may take the item out of what holds it and delete that, in
  * the WasGotten event. The binary goes on with freed memory, and with that of a
  * part of a pile that has gone back into the pile.
@@ -3703,6 +3795,7 @@ HandlePacket_REQ_GETOBJ(CPlayer *this, uint8_t *buf)
 	}
 
 	if (((int (*)(void *, void *, int))VT_FN(item, VT_EQUIP_ON_MOBILE))(item, mob, 0) == 1) {
+		CPlayer_EndQuestions(this, item);
 		SendEquipSound((CItem *)this);
 
 		// OBJMOVE broadcast if item location changed
@@ -3810,6 +3903,23 @@ DropObj_Bounce(CItem *source, CItem *item, CLocation *loc)
 }
 
 /*
+ * Custom - executeGive
+ *
+ * Executes the Give event of an entity for the thing in a player's hand. What
+ * the thing asks meanwhile is kept with the recipient (CPlayer_KeepQuestion).
+ */
+static int
+executeGive(CPlayer *this, CItem *entity, uint32_t serial)
+{
+	int result;
+
+	g_Recipient = findHolder(entity->serial);
+	result = (int)(intptr_t)Entity_ExecuteEvent(&entity->resourceEntity.entity, 0x1D, ((CItem *)this)->serial, serial);
+	g_Recipient = 0;
+	return result;
+}
+
+/*
  * 0x00494D33 - GetCanHoldFailReason
  *
  * Returns an error string for container hold failures.
@@ -3843,7 +3953,8 @@ GetCanHoldFailReason(int code)
  * can drop into a container the binary's spatial scan would miss
  * (e.g. a remote bank box parented to a far-away mobile, opened via
  * the custom .bank <name|0xSERIAL> command). A far-away mobile itself
- * stays out of reach, since a drop on a player opens a trade.
+ * stays out of reach, since a drop on a player opens a trade. Tells who gets
+ * the item while a Give event runs (executeGive).
  * FIXED: a script may delete the item, or what it is dropped on, in the
  * ObjAccess and WasDropped events. The binary goes on with freed memory.
  * FIXED: refuses what goes into a shut container by way of a bag or a pile in
@@ -4113,7 +4224,7 @@ trade_done:
 	if (VT_IsVendor(contEntity)) {
 		g_ScriptReturnFlag = 0;
 
-		eventResult = (int)(intptr_t)Entity_ExecuteEvent(&contEntity->resourceEntity.entity, 0x1D, ((CItem *)this)->serial, serialItem);
+		eventResult = executeGive(this, contEntity, serialItem);
 
 		if (!ValidateSerials((CItem *)this, playerSerial, contEntity, contSerial_saved, item, serialItem))
 			return;
@@ -4164,7 +4275,7 @@ mobile_container_path:
 	}
 
 container_event:
-	eventResult = (int)(intptr_t)Entity_ExecuteEvent(&contEntity->resourceEntity.entity, 0x1D, ((CItem *)this)->serial, serialItem);
+	eventResult = executeGive(this, contEntity, serialItem);
 
 	if (!ValidateSerials((CItem *)this, playerSerial, contEntity, contSerial_saved, item, serialItem))
 		return;
