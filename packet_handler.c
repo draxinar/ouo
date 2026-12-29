@@ -103,6 +103,7 @@ static void UseLight(CItem *entity); // 0x004DC350
 void OpenPaperdoll(CPlayer *player, uint32_t playerSerial, CItem *target); // 0x004DC388
 static void OpenSpellbook(CPlayer *player, uint32_t playerSerial, CItem *spellbook); // 0x004DC511
 static void DoDoubleClick(CPlayer *this, uint32_t playerSerial, CLocation *playerLoc, CItem *entity, int isPaperdoll); // 0x004DC611
+static int isShut(CItem *box, CPlayer *player);
 static void DeadDoubleClick(CPlayer *this, CItem *entity); // 0x004DCD62
 static void GetAccountString(uint8_t *buf, uint32_t *off, char str[31]);
 static CAccount *loginAccount(uint8_t *buf, char login[31]);
@@ -1495,18 +1496,22 @@ CPlayer_KeepQuestion(CPlayer *this, Question *question)
  * Closes the question that a packet answers. The answer to a menu gets the
  * picture and color that the server has put into its row. Returns 0 if the
  * client has no such question open, if the menu has no such row, or if the
- * thing that asked has gone to somebody else.
+ * thing that asked has gone to somebody else or lies in a shut container.
  */
 static int
 CPlayer_TakeAnswer(CPlayer *this, uint8_t *buf)
 {
 	Question answer;
 	Question *open;
+	CItem *item;
 	uint32_t holder, row;
 	size_t i;
 
 	if (!readQuestion(buf, &answer))
 		return 1;
+	item = CWorld_FindBySerial(g_World, answer.serial);
+	if (item != NULL && !CPlayer_IsEditing(this) && isShut(item->parent, this))
+		return 0;
 	holder = CPlayer_FindHolder(this, answer.serial);
 	for (i = nelem(this->usersock->questions); i > 0; i--) {
 		open = &this->usersock->questions[i - 1];
@@ -2290,11 +2295,36 @@ CItem_GetSortKey(CItem *ent)
 }
 
 /*
+ * Custom - isShut
+ *
+ * Tells whether a container keeps a player from what lies in it. It does if it
+ * or one around it is locked, or if the outermost one is locked down in a
+ * house and its script refuses. A container of NULL is the open ground.
+ */
+static int
+isShut(CItem *box, CPlayer *player)
+{
+	CItem *outer = NULL;
+	CItem *walk;
+	int level;
+
+	for (walk = box; walk != NULL; walk = walk->parent) {
+		if (CItem_GetTagInt(walk, "isLocked", &level))
+			return 1;
+		outer = walk;
+	}
+	return outer != NULL && CItem_HasScriptByName(outer, "lockdown") && Entity_ExecuteEvent((CEntity *)outer, 0x3D, 8, CMobile_GetSerial(&player->mobile), box->serial) == NULL;
+}
+
+/*
  * 0x004922FF - ValidateEntityAccess
  *
  * Walks entity parent chain, validates player can access it.
  * Zeroes *serialPtr on failure. GM bypass. Range check <= 18.
  * useCheck: 1 for use/interaction, 0 for cursor/target operations.
+ *
+ * FIXED: keeps a player from what lies in a shut container. The binary leaves
+ * that to the container's own use, which a client can leave out.
  */
 static void
 ValidateEntityAccess(CPlayer *player, uint32_t *serialPtr, int useCheck)
@@ -2309,6 +2339,11 @@ ValidateEntityAccess(CPlayer *player, uint32_t *serialPtr, int useCheck)
 
 	if (CPlayer_IsEditing(player))
 		return;
+
+	if (isShut(entity->parent, player)) {
+		*serialPtr = 0;
+		return;
+	}
 
 	// Walk parent chain to root
 	root = entity;
@@ -3379,6 +3414,8 @@ Steal_CheckAndResolve(CItem *item, CPlayer *player, CItem *owner)
  * FIXED: a script may take the item out of what holds it and delete that, in
  * the WasGotten event. The binary goes on with freed memory, and with that of a
  * part of a pile that has gone back into the pile.
+ * FIXED: looks at every container around the item. The binary looks at the
+ * innermost one alone, so a bag in a locked chest was open.
  */
 void
 HandlePacket_REQ_GETOBJ(CPlayer *this, uint8_t *buf)
@@ -3547,7 +3584,7 @@ HandlePacket_REQ_GETOBJ(CPlayer *this, uint8_t *buf)
 			topMobile = NULL;
 		} else if (!CPlayer_IsEditing(this)) {
 			// Check if the parent container allows access
-			if (!((int (*)(void *))VT_FN(item->parent, VT_HAS_ACCESSIBLE_CONTENTS))(item->parent)) {
+			if (!((int (*)(void *))VT_FN(item->parent, VT_HAS_ACCESSIBLE_CONTENTS))(item->parent) || isShut(item->parent, this)) {
 				PacketManager_MakePacket_GETOBJ_FAILED(obuf, 0x00);
 				SendToClient((CItem *)this, obuf, -1);
 				return;
@@ -3777,6 +3814,8 @@ GetCanHoldFailReason(int code)
  * stays out of reach, since a drop on a player opens a trade.
  * FIXED: a script may delete the item, or what it is dropped on, in the
  * ObjAccess and WasDropped events. The binary goes on with freed memory.
+ * FIXED: refuses what goes into a shut container by way of a bag or a pile in
+ * it. The binary looks at the bag alone.
  */
 void
 HandlePacket_REQ_DROPOBJ(CPlayer *this, uint8_t *buf)
@@ -3912,6 +3951,11 @@ HandlePacket_REQ_DROPOBJ(CPlayer *this, uint8_t *buf)
 				DropObj_Bounce((CItem *)this, item, &dropLoc);
 				return;
 			}
+		}
+
+		if (contEntity != NULL && isShut(contEntity->parent, this)) {
+			DropObj_Bounce((CItem *)this, item, &dropLoc);
+			return;
 		}
 	}
 

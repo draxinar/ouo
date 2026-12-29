@@ -5306,7 +5306,7 @@ GM_TargetUnlock(CPlayer *player, uint8_t type, uint32_t serial, uint16_t x, uint
 		CPlayer_SystemMessage(player, "Entity not found");
 		return;
 	}
-	CEntity_SetObjVar(target, "isLocked", 0, 0);
+	CResourceEntity_DetachScript(target, "isLocked");
 	char msg[80];
 	snprintf(msg, sizeof(msg), "Unlocked 0x%08X", serial);
 	CPlayer_SystemMessage(player, msg);
