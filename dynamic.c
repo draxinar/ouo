@@ -49,6 +49,11 @@
 #include "wombat_compile.h"
 #include "world.h"
 
+// The beginning of a saved line with a script. A string whose tag begins so keeps
+// such a line for a script that the server lacks. Behind that, the tag has the
+// place of the line among the scripts of the thing, from 0 on.
+#define WOM_SCR "wom_scr="
+
 /*
  * Custom - the names of a file that a save replaces.
  */
@@ -543,6 +548,41 @@ CMultiSlave_Save(CMultiSlave *slave, CDataBuffer *buf, int isComponent)
 }
 
 /*
+ * Custom - saveMissing
+ *
+ * Writes the line that a tag keeps for a missing script.
+ */
+static void
+saveMissing(const TagNode *node, CDataBuffer *b)
+{
+	const char *line = CString_GetData((CString *)(uintptr_t)node->value);
+
+	CDataBuffer_Append(b, WOM_SCR, strlen(WOM_SCR));
+	CDataBuffer_Append(b, line, strlen(line) + 1);
+}
+
+/*
+ * Custom - saveMissingAt
+ *
+ * Writes the lines for missing scripts at the place n and right behind it.
+ * Returns the place of the script that follows.
+ */
+static int
+saveMissingAt(CItem *obj, CDataBuffer *b, int n)
+{
+	const TagNode *node;
+	char tag[32];
+
+	for (;; n++) {
+		snprintf(tag, sizeof(tag), WOM_SCR "%d", n);
+		node = CItem_GetTagNodeRaw(obj, tag);
+		if (node == NULL || node->type != WTYPE_STRING)
+			return n;
+		saveMissing(node, b);
+	}
+}
+
+/*
  * 0x004C59EF - CItem::Save
  *
  * Serialises the common CItem/CEntity fields, tracking struct,
@@ -554,6 +594,8 @@ CMultiSlave_Save(CMultiSlave *slave, CDataBuffer *buf, int isComponent)
  *
  * CUSTOM (FEAT_CLOSED_ECONOMY): the line of a node that owes a bank ends with
  * the debt and the number of the bank's region.
+ *
+ * CUSTOM: writes the line of a script that the server lacks as it was read.
  */
 void
 CItem_Save(CItem *obj, CDataBuffer *b, int writeMarker)
@@ -675,6 +717,7 @@ CItem_Save(CItem *obj, CDataBuffer *b, int writeMarker)
 
 	if (obj->tagList != NULL) {
 		static const char *typeNames[] = { "int", "str", "ust", "loc", "obj", "lis", "voi", "unk" };
+		int place = saveMissingAt(obj, b, 0);
 
 		if (CItem_HasScripts(obj)) {
 			CVector scrVec;
@@ -755,6 +798,7 @@ CItem_Save(CItem *obj, CDataBuffer *b, int writeMarker)
 				}
 
 				CDataBuffer_Append(b, "", 1);
+				place = saveMissingAt(obj, b, place + 1);
 				scrIter++;
 			}
 			CVector_Destructor(&scrVec);
@@ -769,6 +813,13 @@ CItem_Save(CItem *obj, CDataBuffer *b, int writeMarker)
 			tagIter = (uintptr_t *)tagVec.begin;
 			while (tagIter != (uintptr_t *)tagVec.end) {
 				TagNode *node = (TagNode *)*tagIter;
+
+				if (node->type == WTYPE_STRING && strncmp(node->name, WOM_SCR, strlen(WOM_SCR)) == 0) {
+					if (atoi(node->name + strlen(WOM_SCR)) > place)
+						saveMissing(node, b);
+					tagIter++;
+					continue;
+				}
 
 				len = snprintf(buf, sizeof(buf), "wom_var=%3s %s ", typeNames[node->type], node->name);
 
@@ -1744,14 +1795,15 @@ needSkill(int id)
 /*
  * Custom - missScript
  *
- * Logs that a saved thing goes on without the script of line. After a way back
- * to older data, that is one which newer data brought. Ends the server when
- * the script is there and does not load.
+ * Logs that a saved thing goes on without the script of line, and keeps the
+ * line, the one at this place in a run, for the next save. After a way back to
+ * older data, that is a script which newer data brought, and will bring again.
+ * Ends the server when the script is there and does not load.
  */
 static void
-missScript(uint32_t serial, const char *line)
+missScript(CItem *obj, int place, const char *line)
 {
-	char name[128], file[144], buf[384];
+	char name[128], file[144], tag[32], buf[384];
 	FILE *fp;
 
 	if (sscanf(line, "%127s", name) != 1)
@@ -1760,10 +1812,16 @@ missScript(uint32_t serial, const char *line)
 	fp = FileManager_OpenByType(0x31, file, "rb");
 	if (fp != NULL) {
 		fclose_ServerSide(fp);
-		snprintf(buf, sizeof(buf), "0x%08X needs scripts/%s, which does not load", serial, file);
+		snprintf(buf, sizeof(buf), "0x%08X needs scripts/%s, which does not load", obj->serial, file);
 		refuseWorld(buf);
 	}
-	snprintf(buf, sizeof(buf), "0x%08X loses the script %s: there is no scripts/%s", serial, name, file);
+	// The lines of a thing can stand in two runs, which have the same places.
+	do {
+		snprintf(tag, sizeof(tag), WOM_SCR "%d", place);
+		place++;
+	} while (CItem_GetTagNodeRaw(obj, tag) != NULL);
+	Dynamic_LoadEntity(obj, tag, WTYPE_STRING, (uintptr_t)line);
+	snprintf(buf, sizeof(buf), "0x%08X goes on without the script %s: there is no scripts/%s", obj->serial, name, file);
 	EventLogger_Log(&g_EventLogger, 0, 0, 0, "", "load", "error", buf);
 }
 
@@ -1792,7 +1850,7 @@ Dynamic_LoadQueuedWomScripts(CItem *obj, CVector *womScrLines)
 			while (iter != (uintptr_t *)womScrLines->begin) {
 				iter--;
 				if (!WomScr_LoadFromLine(serial, (const char *)*iter))
-					missScript(serial, (const char *)*iter);
+					missScript(obj, (int)(iter - (uintptr_t *)womScrLines->begin), (const char *)*iter);
 			}
 		}
 	}
