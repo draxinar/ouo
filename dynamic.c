@@ -877,25 +877,50 @@ CItem_Save(CItem *obj, CDataBuffer *b, int writeMarker)
 }
 
 /*
+ * Custom - saveFromLast
+ *
+ * Saves the items of a chain, without those that have the flag skip, from the
+ * last to the first. Loading puts each in front of the others, so that the
+ * chain comes back in its order.
+ */
+static void
+saveFromLast(CItem *item, CDataBuffer *b, int skip)
+{
+	CVector items;
+	uintptr_t *p;
+	char type = 0;
+
+	CVector_Constructor(&items, &type);
+	for (; item != NULL; item = item->spatialNext) {
+		if ((item->itemFlags & skip) == 0)
+			CVector_PushBack(&items, (uintptr_t)item);
+	}
+	for (p = (uintptr_t *)items.end; p != (uintptr_t *)items.begin;) {
+		item = (CItem *)*--p;
+		((void (*)(CItem *, CDataBuffer *, int))VT_FN(item, VT_SAVE))(item, b, 1);
+	}
+	CVector_Destructor(&items);
+}
+
+/*
  * 0x004C6A1D - CContainer::Save
  *
  * Saves common CItem fields, then recursively saves children.
+ *
+ * FIXED: saves the children from the last to the first. The binary starts with
+ * the first, and as loading puts each in front of the others, a start turns
+ * every container around. On a board an answer then comes to the client before
+ * its notice, and stays out of sight.
  */
 void
 CContainer_Save(CContainer *cont, CDataBuffer *b, int writeMarker)
 {
-	CItem *child;
-
 	if (writeMarker)
 		CDataBuffer_Append(b, "@=C", 4);
 
 	CItem_Save(&cont->item, b, 0);
 
-	child = cont->contents;
-	while (child != NULL) {
-		((void (*)(CItem *, CDataBuffer *, int))VT_FN(child, VT_SAVE))(child, b, 1);
-		child = child->spatialNext;
-	}
+	saveFromLast(cont->contents, b, 0);
 }
 
 /*
@@ -3364,7 +3389,8 @@ isWritten(FILE *f)
  *
  * Serializes every spatial-grid block to an index and a data file. The index
  * has a third field for each block, which the binary writes as 0 and ignores.
- * That of the first block holds the next serial number for LoadDynamic0.
+ * That of the first block holds the next serial number for LoadDynamic0. The
+ * items of a block go out from the last to the first, as in CContainer_Save.
  * Returns 0, or the errno of the first error.
  */
 static int
@@ -3379,7 +3405,6 @@ WriteWorld(char *indexPath, char *dataPath)
 
 	for (blockIdx = 0; blockIdx < g_SpatialGrid.totalBlocks; blockIdx++) {
 		CItem *itemHead;
-		CItem *item;
 		CDataBuffer buf;
 		int extra = blockIdx == 0 ? (int)g_World->nextSerial : 0;
 
@@ -3395,13 +3420,7 @@ WriteWorld(char *indexPath, char *dataPath)
 			continue;
 		}
 
-		item = itemHead;
-		while (item != NULL) {
-			if (!(item->itemFlags & 0x08)) {
-				((void (*)(CItem *, CDataBuffer *, int))VT_FN(item, VT_SAVE))(item, &buf, 1);
-			}
-			item = item->spatialNext;
-		}
+		saveFromLast(itemHead, &buf, 0x08);
 
 		CDataBuffer_Append(&buf, "end", 4);
 
