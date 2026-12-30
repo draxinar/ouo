@@ -6254,6 +6254,9 @@ isWholeNotice(const uint8_t *buf)
  * with proper bounds for subject, allocate tempByte+1 for lines. The binary
  * also reads the texts that a notice promises from behind the end of its
  * packet. Ignore such a notice.
+ *
+ * FIXED: an answer to an answer goes to the notice of that one, where the client
+ * of 1.25.37 sends it by itself. The binary leaves that to the client.
  */
 void
 HandlePacket_BBOARD(CPlayer *this, uint8_t *buf)
@@ -6334,6 +6337,8 @@ HandlePacket_BBOARD(CPlayer *this, uint8_t *buf)
 		if (g_BBoardBroadcastMode == 0 && boardSerial != 0) {
 			board = CWorld_FindEntityInRange(g_World, (CEntity *)this, boardSerial, 0x12);
 			post = CWorld_FindEntityInRange(g_World, (CEntity *)this, replySerial, 0x12);
+			while (post != NULL && CBulletinBoard_FindNotice(post) != NULL)
+				post = CBulletinBoard_FindNotice(post);
 
 			if (board != NULL && ((int (*)(void *))VT_FN(board, VT_CHECK_DC))(board)) {
 				CBulletinBoard_PostMessage((CBulletinBoard *)board, this, post, subject, numLines, lines);

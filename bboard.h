@@ -16,6 +16,7 @@ void CBulletinBoard_SendBoardSummary(CBulletinBoard *bb, CPlayer *player, CItem 
 void CBulletinBoard_SendPostBody(CBulletinBoard *bb, CPlayer *player, CItem *post); // 0x00431DEC
 void CBulletinBoard_PostMessage(CBulletinBoard *bb, CPlayer *player, CItem *replyTo, char *subject, int numLines, uintptr_t *lines); // 0x00431E31
 void CBulletinBoard_RemovePost(CBulletinBoard *bb, CItem *post, CMobile *mob); // 0x00432135
+CItem *CBulletinBoard_FindNotice(CItem *post);
 void CBulletinBoard_PurgeDayOldPosts(CBulletinBoard *bb, uint32_t newDay); // 0x004321CE
 void *CBulletinBoard_ScalarDelete(CBulletinBoard *bb, int flags); // 0x00432230
 

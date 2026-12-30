@@ -71,6 +71,34 @@ countLines(CListNode *node, int size)
 	return n;
 }
 
+// Whether the item is a post, that is, whether it hangs on a bulletin board.
+static int
+isOnBoard(CItem *item)
+{
+	return item->parent != NULL && ((int (*)(void *))VT_FN(item->parent, VT_CHECK_DC))(item->parent);
+}
+
+/*
+ * Custom - CBulletinBoard_FindNotice
+ *
+ * Returns the post that this one answers, or NULL when that hangs elsewhere or
+ * came later. A client gets the oldest post first, and puts an answer under the
+ * line that it has for its notice by then.
+ */
+CItem *
+CBulletinBoard_FindNotice(CItem *post)
+{
+	CItem *notice;
+	uint32_t serial;
+
+	serial = CBulletinBoard_GetMsgId(post);
+	if (serial == 0 || !isOnBoard(post))
+		return NULL;
+	for (notice = post->spatialNext; notice != NULL && notice->serial != serial; notice = notice->spatialNext)
+		;
+	return notice;
+}
+
 /*
  * 0x00431404 - MakePacket_BBOARD
  *
@@ -79,6 +107,10 @@ countLines(CListNode *node, int size)
  *
  * FIXED: ends a post at the last line that fits into the packet. A post can
  * have 255 lines of 254 characters, twice as much as the packet holds.
+ *
+ * FIXED: an answer to something that has no line before it is a notice of its
+ * own. The binary names whatever the answer is to, and the client then looks
+ * for that thing's line on the board.
  */
 static void
 MakePacket_BBOARD(uint8_t *buf, int type, CItem *post, int flag)
@@ -98,10 +130,10 @@ MakePacket_BBOARD(uint8_t *buf, int type, CItem *post, int flag)
 	PutDWord(buf, post->serial);
 
 	if (flag != 0) {
-		uint32_t msgId;
+		CItem *notice;
 
-		msgId = CBulletinBoard_GetMsgId(post);
-		PutDWord(buf, msgId);
+		notice = CBulletinBoard_FindNotice(post);
+		PutDWord(buf, notice != NULL ? notice->serial : 0);
 
 		node = NULL;
 		tagResult = CResourceEntity_GetTagEntity(post, "poster");
