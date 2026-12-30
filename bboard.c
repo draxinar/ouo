@@ -441,6 +441,9 @@ CBulletinBoard_SendPostBody(CBulletinBoard *bb, CPlayer *player, CItem *post)
  * When player is set, the "poster" tag captures the player's name, body,
  * color, and equipped gear across 26 layers. The "postText" tag stores
  * the subject plus each body line.
+ *
+ * FIXED: the binary leaves out the msgOwner that RemovePost asks for. So it
+ * refuses the writer, whose client has a button to take the post down.
  */
 void
 CBulletinBoard_PostMessage(CBulletinBoard *bb, CPlayer *player, CItem *replyTo, char *subject, int numLines, uintptr_t *lines)
@@ -485,6 +488,8 @@ CBulletinBoard_PostMessage(CBulletinBoard *bb, CPlayer *player, CItem *replyTo, 
 	CEntity_SetObjVar(post, "msgTime", 0, g_GameTick);
 
 	if ((CItem *)player != NULL) {
+		CItem_SetMsgOwner(post, ((CItem *)player)->serial);
+
 		node = CEntity_SetObjVar(post, "poster", 5, 0);
 		list = (CList *)(uintptr_t)node->value;
 
