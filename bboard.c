@@ -19,6 +19,7 @@
 #include "list.h"
 #include "main.h"
 #include "packet_handler.h"
+#include "packet_manager.h"
 #include "packet_utils.h"
 #include "player.h"
 #include "region.h"
@@ -97,6 +98,16 @@ CBulletinBoard_FindNotice(CItem *post)
 	for (notice = post->spatialNext; notice != NULL && notice->serial != serial; notice = notice->spatialNext)
 		;
 	return notice;
+}
+
+// Whether the item answers post, or an answer to that.
+static int
+isAnswerTo(CItem *item, CItem *post)
+{
+	do {
+		item = CBulletinBoard_FindNotice(item);
+	} while (item != NULL && item != post);
+	return item == post;
 }
 
 /*
@@ -684,6 +695,38 @@ CBulletinBoard_RemoveAnswers(CItem *post)
 			((void (*)(void *))VT_FN(item, VT_DELETE))(item);
 	}
 	CVector_Destructor(&answers);
+}
+
+/*
+ * Custom - CBulletinBoard_ResendAnswers
+ *
+ * Takes the answers to a post that is about to leave its board, and the answers
+ * to these, out of the lists of the clients near by, and sends them anew. A
+ * client asks what an answer belongs to when it gets it, and by then the post
+ * has left.
+ */
+void
+CBulletinBoard_ResendAnswers(CItem *post)
+{
+	uint8_t buf[0x18];
+	CLocation *loc;
+	CItem *item;
+
+	if (!isOnBoard(post))
+		return;
+	loc = ((CLocation * (*)(void *)) VT_FN(post, VT_GET_LOCATION))(post);
+	for (item = ((CContainer *)post->parent)->contents; item != NULL && item != post; item = item->spatialNext) {
+		if (isAnswerTo(item, post)) {
+			PacketManager_MakePacket_DESTROY_OBJECT(buf, item->serial);
+			SendPacketInRange(buf, loc, 0x12);
+		}
+	}
+	for (item = post->spatialPrev; item != NULL; item = item->spatialPrev) {
+		if (isAnswerTo(item, post)) {
+			PacketManager_MakePacket_OBJ_TO_OBJ(buf, item, item->parent);
+			SendPacketInRange(buf, loc, 0x12);
+		}
+	}
 }
 
 /*

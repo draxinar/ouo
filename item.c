@@ -3127,6 +3127,9 @@ CItem_AddWeightToParent(CItem *item, CItem *parent)
  *
  * FIXED: clears the slot of a worn item also when it is the window of a trade.
  * The binary leaves it there.
+ *
+ * FIXED: sends the answers to a notice anew before it leaves its board. The
+ * binary leaves them in the lists of the clients, which go on to look at it.
  */
 void
 CItem_HideVT(CItem *item)
@@ -3200,6 +3203,7 @@ CItem_HideVT(CItem *item)
 
 		if (g_WorldActive != 0) {
 			if (!CItem_IsServerOnly(item)) {
+				CBulletinBoard_ResendAnswers(item);
 				PacketManager_MakePacket_DESTROY_OBJECT(buf, item->serial);
 
 				SendPacketInRange(buf, &localLoc, 0x12);

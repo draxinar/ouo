@@ -14,6 +14,7 @@
 
 #include "dat.h"
 
+#include "bboard.h"
 #include "blockmanager.h"
 #include "container.h"
 #include "egg.h"
@@ -721,6 +722,9 @@ CResourceEntity_CopyNodeScaled(CItem *entity, CResourceNode *src, int zeroFlag, 
  * FIXED: takes back what both sides have said to a trade when an item leaves its
  * window, and tells both. The binary does so in CItem_HideVT alone. An item that
  * changes its look comes through here, and then goes back into its owner's pack.
+ *
+ * FIXED: sends the answers to a notice anew before it leaves its board, as
+ * CItem_HideVT does.
  */
 void
 CResourceEntity_DetachFromSpatial(CItem *item)
@@ -751,6 +755,7 @@ CResourceEntity_DetachFromSpatial(CItem *item)
 	CResourceEntity_NotifyPreModify(item);
 	Block_RemoveTrackingNode(item);
 	CItem_UpdateContainInfo(item, 0);
+	CBulletinBoard_ResendAnswers(item);
 
 	session = CItem_FindSecuredContainer(item);
 	if (session != NULL) {
