@@ -594,7 +594,12 @@ BulletinBoard_GetMsgTime(CItem *post)
 /*
  * 0x004321CE - CBulletinBoard::PurgeDayOldPosts
  *
- * Removes posts older than 604800 ticks (one week).
+ * Removes posts that are a week old. One without a time stays until the script
+ * that made it takes it down.
+ *
+ * FIXED: the binary compares the milliseconds of g_GameTick with 604800, the
+ * seconds of a week. So at the end of each game day it removes every post of
+ * more than ten minutes, and each one without a time.
  */
 void
 CBulletinBoard_PurgeDayOldPosts(CBulletinBoard *bb, uint32_t newDay)
@@ -608,7 +613,7 @@ CBulletinBoard_PurgeDayOldPosts(CBulletinBoard *bb, uint32_t newDay)
 	while (item != NULL) {
 		next = item->spatialNext;
 		msgTime = BulletinBoard_GetMsgTime(item);
-		if ((int)(g_GameTick - (uint32_t)msgTime) >= 0x93A80)
+		if (msgTime != 0 && (int)(g_GameTick - (uint32_t)msgTime) >= 7 * 24 * 60 * 60 * 1000)
 			CBulletinBoard_RemovePost(bb, item, NULL);
 		item = next;
 	}
