@@ -2717,13 +2717,35 @@ CountMobilesInBox(uint16_t templateId, int x1, int y1, int z1, int x2, int y2, i
 }
 
 /*
+ * Custom - hasRoom
+ *
+ * Tells whether the sub-region of entry at index holds fewer creatures than its
+ * limit: the regionlimit (scalingWts), or area/2560 where the name contains
+ * "SCALING", and one at least. CResBankRegion_SpawnInSubRegion asks the same.
+ */
+static int
+hasRoom(CResBankRegion *region, ResSpawnEntry *entry, int index)
+{
+	SubRegion *sub = (SubRegion *)((char *)region->templateDb + entry->subRegionIds[index] * sizeof(SubRegion));
+	NPCTemplate *tmpl = CResManager_GetTemplateByID(entry->templateId);
+	int limit = entry->scalingWts[index];
+
+	if (strstr(sub->name, "SCALING") != NULL)
+		limit = ((int)sub->x2 - (int)sub->x1) * ((int)sub->y2 - (int)sub->y1) / 2560;
+	if (limit == 0)
+		limit = 1;
+
+	return countForLimit(region, entry, sub, tmpl != NULL && CResBankRegion_GetExactPosition(region, tmpl)) < limit;
+}
+
+/*
  * Custom - subRegionAt
  *
- * Returns the sub-region around (x, y, z) in which the director makes
- * templateId, or NULL.
+ * Returns the first sub-region around (x, y, z) in which the director makes
+ * templateId, or NULL. With room it returns the first that is below its limit.
  */
 static SubRegion *
-subRegionAt(uint16_t templateId, int16_t x, int16_t y, int16_t z)
+subRegionAt(uint16_t templateId, int16_t x, int16_t y, int16_t z, int room)
 {
 	CResBankRegion *region;
 	int i, j;
@@ -2746,7 +2768,7 @@ subRegionAt(uint16_t templateId, int16_t x, int16_t y, int16_t z)
 
 	for (j = 0; j < entry->numSubRegions; j++) {
 		sub = (SubRegion *)((char *)region->templateDb + entry->subRegionIds[j] * sizeof(SubRegion));
-		if (x >= sub->x1 && x <= sub->x2 && y >= sub->y1 && y <= sub->y2 && z >= sub->z1 && z <= sub->z2)
+		if (x >= sub->x1 && x <= sub->x2 && y >= sub->y1 && y <= sub->y2 && z >= sub->z1 && z <= sub->z2 && (!room || hasRoom(region, entry, j)))
 			return sub;
 	}
 
@@ -2768,71 +2790,22 @@ subRegionAt(uint16_t templateId, int16_t x, int16_t y, int16_t z)
 int
 LocationInTemplateSubRegion(uint16_t templateId, int16_t x, int16_t y, int16_t z)
 {
-	return subRegionAt(templateId, x, y, z) != NULL;
+	return subRegionAt(templateId, x, y, z, 0) != NULL;
 }
 
 /*
  * Helper - DensityAtCapForRespawn
  *
- * CUSTOM: returns 1 if the sub-region containing (x, y) is at or
- * above its density cap for templateId. The per-NPC respawn queue
- * (egg.c PendingNPCRespawn_Tick) asks before it calls SpawnAgain, which
- * has no density check of its own; without the gate the queue would
- * compound spawns past the cap on every cycle.
- *
- * Cap mirrors CResBankRegion_SpawnInSubRegion: regionlimit
- * (scalingWts) by default; overridden to area/2560 when the
- * sub-region's name contains "SCALING". Both count with countForLimit.
+ * CUSTOM: returns 1 if the director would leave the place of a dead creature
+ * alone, since each sub-region of templateId around (x, y, z) is at its limit.
+ * The per-NPC respawn queue (egg.c PendingNPCRespawn_Tick) asks before it calls
+ * SpawnAgain, which has no density check of its own. Without the gate the queue
+ * would compound spawns past the cap on every cycle.
  */
 int
-DensityAtCapForRespawn(uint16_t templateId, int16_t x, int16_t y)
+DensityAtCapForRespawn(uint16_t templateId, int16_t x, int16_t y, int16_t z)
 {
-	CResBankRegion *region;
-	int i, j;
-	ResSpawnEntry *entry;
-	NPCTemplate *tmpl;
-	SubRegion *sub;
-	int existing;
-	int cap;
-
-	region = CResBankManager_GetRegionByLocation(x, y);
-	if (region == NULL || region == g_ResBankManager.noRegion)
-		return 0;
-
-	entry = NULL;
-	for (i = 0; i < region->entryCount; i++) {
-		if (region->spawnEntries[i].templateId == templateId) {
-			entry = &region->spawnEntries[i];
-			break;
-		}
-	}
-	if (entry == NULL)
-		return 0;
-
-	for (j = 0; j < entry->numSubRegions; j++) {
-		sub = (SubRegion *)((char *)region->templateDb + entry->subRegionIds[j] * sizeof(SubRegion));
-		if ((int)x < (int)sub->x1 || (int)x > (int)sub->x2)
-			continue;
-		if ((int)y < (int)sub->y1 || (int)y > (int)sub->y2)
-			continue;
-
-		cap = entry->scalingWts[j];
-		if (strstr(sub->name, "SCALING") != NULL) {
-			int dx = (int)sub->x2 - (int)sub->x1;
-			int dy = (int)sub->y2 - (int)sub->y1;
-			cap = (dx * dy) / 2560;
-		}
-
-		// Floor at 1 to match SpawnInSubRegion's cap==0 fix.
-		if (cap == 0)
-			cap = 1;
-
-		tmpl = CResManager_GetTemplateByID(templateId);
-		existing = countForLimit(region, entry, sub, tmpl != NULL && CResBankRegion_GetExactPosition(region, tmpl));
-		return existing >= cap;
-	}
-
-	return 0;
+	return LocationInTemplateSubRegion(templateId, x, y, z) && subRegionAt(templateId, x, y, z, 1) == NULL;
 }
 
 /*
@@ -3009,8 +2982,9 @@ findSpotInShop(SubRegion *sub, int moveType, CLocation *spot)
  *
  * Makes a creature in the place of one of templateId that was made at
  * (x, y, z). A shopkeeper gets a place in that shop, as from the director:
- * somebody may stand on the old one. Where the shop has none, its floor lies
- * out of the box, and only the old one is left.
+ * somebody may stand on the old one. Of two shops around the place it is the
+ * one that lacks a keeper. Where the shop has no place, its floor lies out of
+ * the box, and only the old one is left.
  */
 void
 SpawnAgain(uint16_t templateId, int16_t x, int16_t y, int16_t z)
@@ -3020,7 +2994,7 @@ SpawnAgain(uint16_t templateId, int16_t x, int16_t y, int16_t z)
 	CLocation spot;
 
 	tmpl = CResManager_GetTemplateByID(templateId);
-	sub = subRegionAt(templateId, x, y, z);
+	sub = subRegionAt(templateId, x, y, z, 1);
 	spawningAgain = 1;
 	if (tmpl != NULL && tmpl->type == 4 && sub != NULL && findSpotInShop(sub, GetCreatureHeight(templateId), &spot))
 		SpawnAtPointForLocation(templateId, spot.x, spot.y, spot.z, 0);
@@ -3064,7 +3038,8 @@ extendOverShop(CResBankRegion *region, ResSpawnEntry *entry, SubRegion *box)
  *
  * Counts the creatures that the limit of entry in sub is for. The man and the
  * woman of a trade, whose templates are 1000 apart, share it. A shopkeeper
- * (noWander) counts in all the rooms of the shop.
+ * (noWander) counts in all the rooms of the shop, whose boxes have less than
+ * 2560 tiles.
  */
 static int
 countForLimit(CResBankRegion *region, ResSpawnEntry *entry, SubRegion *sub, int noWander)

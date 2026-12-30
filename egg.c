@@ -98,12 +98,12 @@ PendingNPCRespawn_Tick(void)
 		// slot in CountMobilesInBox isn't double-counted.
 		*pp = p->next;
 		ResBank_Await(p->templateId, p->x, p->y, -1);
-		// Drop the entry if the target sub-region is at cap.
+		// Drop the entry if each sub-region around the place is at cap.
 		// SpawnAgain has no density check of its own, so without this
 		// gate the queue would compound spawns beyond cap on every
 		// cycle and templates like lich / skeleton / zombie / spider
 		// grow monotonically while the server idles.
-		if (!DensityAtCapForRespawn(p->templateId, p->x, p->y))
+		if (!DensityAtCapForRespawn(p->templateId, p->x, p->y, p->z))
 			SpawnAgain(p->templateId, p->x, p->y, p->z);
 		free(p);
 	}
