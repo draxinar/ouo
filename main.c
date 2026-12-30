@@ -193,7 +193,8 @@ StaticInit_WeaponManager(void)
  * A stop while the world loads ends the process at once. Each pass deletes
  * what scripts have deleted while it was held (CItem_DeleteLate), and logs out
  * the players whom scripts have logged out (CPlayer_LogOutLate).
- * FIXED: 10-second warning threshold (binary has > 0xA).
+ * FIXED: 10-second warning threshold (binary has > 0xA). Ticks go on when the
+ * milliseconds begin again (the binary compares now with lastTickTime + 0xFA).
  *
  * CUSTOM skips (Win32-only, no Linux equivalent): dialog HWND spin-wait,
  * client-path registry read, two CCriticalSection allocations,
@@ -300,7 +301,7 @@ Server_Loop(void)
 
 		if (g_LoopFlag9E4 == 0) {
 			now = GetTickCount_UO();
-			if (lastTickTime + TICK_INTERVAL_MS <= now) {
+			if (now - lastTickTime >= TICK_INTERVAL_MS) {
 				RecordTickTiming(lastTickTime);
 				AccumulateTimingStats();
 				lastTickTime = now;
