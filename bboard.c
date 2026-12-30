@@ -435,6 +435,38 @@ CBulletinBoard_SendPostBody(CBulletinBoard *bb, CPlayer *player, CItem *post)
 }
 
 /*
+ * Custom - dropOldNote
+ *
+ * Takes down the oldest note that player has on bb when more than MAX_NOTES
+ * hang there. The packet that lists a board has room for 128 notices, so many
+ * notes would hide the bounties and the travellers.
+ */
+static void
+dropOldNote(CBulletinBoard *bb, uint32_t player)
+{
+	enum { MAX_NOTES = 10 };
+	CItem *item, *oldest;
+	uint32_t age, maxAge;
+	int n;
+
+	n = 0;
+	oldest = NULL;
+	maxAge = 0;
+	for (item = bb->container.contents; item != NULL; item = item->spatialNext) {
+		if (CItem_GetMsgOwner(item) != player)
+			continue;
+		n++;
+		age = g_GameTick - (uint32_t)BulletinBoard_GetMsgTime(item);
+		if (oldest == NULL || age > maxAge) {
+			oldest = item;
+			maxAge = age;
+		}
+	}
+	if (n > MAX_NOTES)
+		((void (*)(void *))VT_FN(oldest, VT_DELETE))(oldest);
+}
+
+/*
  * 0x00431E31 - CBulletinBoard::PostMessage
  *
  * Creates a new post item in the board with msgId/msgDay/msgTime ObjVars.
@@ -444,6 +476,8 @@ CBulletinBoard_SendPostBody(CBulletinBoard *bb, CPlayer *player, CItem *post)
  *
  * FIXED: the binary leaves out the msgOwner that RemovePost asks for. So it
  * refuses the writer, whose client has a button to take the post down.
+ *
+ * MODIFIED: a player keeps ten posts on a board (dropOldNote).
  */
 void
 CBulletinBoard_PostMessage(CBulletinBoard *bb, CPlayer *player, CItem *replyTo, char *subject, int numLines, uintptr_t *lines)
@@ -536,6 +570,9 @@ CBulletinBoard_PostMessage(CBulletinBoard *bb, CPlayer *player, CItem *replyTo, 
 	}
 
 	CString_Destructor(&str);
+
+	if (player != NULL)
+		dropOldNote(bb, ((CItem *)player)->serial);
 }
 
 /*
