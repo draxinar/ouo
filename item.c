@@ -14,6 +14,7 @@
 
 #include "dat.h"
 
+#include "bboard.h"
 #include "combat.h"
 #include "container.h"
 #include "corpse.h"
@@ -1537,6 +1538,10 @@ CItem_DeleteCheck2(CItem *item)
  *
  * FIXED: a script may delete something else in that event, which comes in the
  * middle of many functions. The binary goes on with that in freed memory.
+ *
+ * FIXED: a notice takes its answers with it, before its script may put up
+ * another one. The binary leaves them on the board, whose client goes on to look
+ * at the notice of each answer in its list.
  */
 void
 CItem_PrepareDelete(CItem *item)
@@ -1549,6 +1554,7 @@ CItem_PrepareDelete(CItem *item)
 		return;
 	CItem_SetDeleteFlag(item, 1);
 	CItem_HoldAll(&held, item);
+	CBulletinBoard_RemoveAnswers(item);
 	Entity_ExecuteEvent(&item->resourceEntity.entity, DeleteEntity);
 	CItem_LetGo(&held);
 }

@@ -469,18 +469,21 @@ CBulletinBoard_SendPostBody(CBulletinBoard *bb, CPlayer *player, CItem *post)
 /*
  * Custom - dropOldNote
  *
- * Takes down the oldest note that player has on bb when more than MAX_NOTES
- * hang there. The packet that lists a board has room for 128 notices, so many
- * notes would hide the bounties and the travellers.
+ * Takes down the oldest note on bb of whoever has just written post, when more
+ * than MAX_NOTES of them hang there. The packet that lists a board has room for
+ * 128 notices, so many notes would hide the bounties and the travellers. The
+ * one that post answers stays, for it would take post along.
  */
 static void
-dropOldNote(CBulletinBoard *bb, uint32_t player)
+dropOldNote(CBulletinBoard *bb, CItem *post)
 {
 	enum { MAX_NOTES = 10 };
 	CItem *item, *oldest;
-	uint32_t age, maxAge;
+	uint32_t player, answered, age, maxAge;
 	int n;
 
+	player = CItem_GetMsgOwner(post);
+	answered = CBulletinBoard_GetMsgId(post);
 	n = 0;
 	oldest = NULL;
 	maxAge = 0;
@@ -488,6 +491,8 @@ dropOldNote(CBulletinBoard *bb, uint32_t player)
 		if (CItem_GetMsgOwner(item) != player)
 			continue;
 		n++;
+		if (item->serial == answered)
+			continue;
 		age = g_GameTick - (uint32_t)BulletinBoard_GetMsgTime(item);
 		if (oldest == NULL || age > maxAge) {
 			oldest = item;
@@ -604,7 +609,7 @@ CBulletinBoard_PostMessage(CBulletinBoard *bb, CPlayer *player, CItem *replyTo, 
 	CString_Destructor(&str);
 
 	if (player != NULL)
-		dropOldNote(bb, ((CItem *)player)->serial);
+		dropOldNote(bb, post);
 }
 
 /*
@@ -647,6 +652,38 @@ CBulletinBoard_RemovePost(CBulletinBoard *bb, CItem *post, CMobile *mob)
 
 	if (post != NULL)
 		((void (*)(void *))VT_FN(post, VT_DELETE))(post);
+}
+
+/*
+ * Custom - CBulletinBoard_RemoveAnswers
+ *
+ * Deletes the answers to a post. One that is being deleted already, as when its
+ * own script deletes the post, is left alone, and so is one that a script puts
+ * up while the others go.
+ */
+void
+CBulletinBoard_RemoveAnswers(CItem *post)
+{
+	CVector answers;
+	CItem *board;
+	CItem *item;
+	uintptr_t *answer;
+	char type = 0;
+
+	if (!isOnBoard(post))
+		return;
+	board = post->parent;
+	CVector_Constructor(&answers, &type);
+	for (item = ((CContainer *)board)->contents; item != NULL; item = item->spatialNext) {
+		if (CBulletinBoard_FindNotice(item) == post)
+			CVector_PushBack(&answers, item->serial);
+	}
+	for (answer = (uintptr_t *)answers.begin; answer != (uintptr_t *)answers.end; answer++) {
+		item = CWorld_FindBySerial(g_World, (uint32_t)*answer);
+		if (item != NULL && item->parent == board && !CItem_HasDeleteFlag(item))
+			((void (*)(void *))VT_FN(item, VT_DELETE))(item);
+	}
+	CVector_Destructor(&answers);
 }
 
 /*
