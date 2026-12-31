@@ -973,7 +973,7 @@ extern int g_ScriptLoadCount; // 0x0063E100
 extern int g_SdbLoaded; // 0x0063E104
 extern CScriptCompiler *g_ScriptCompiler; // 0x0063E128
 extern NodePool g_NodePool; // 0x0063E150
-extern char g_ConvoReturnStr[1024]; // 0x00644998, 256 in the binary
+extern char g_ConvoReturnStr[1024]; // 0x00644998, 4096 in the binary
 extern ThreadList g_activeThreadList; // 0x006482A0
 extern int g_ScriptRecursionDepth; // 0x006482A4
 extern AnimSequence g_AnimSequence; // 0x00698840

@@ -181,8 +181,8 @@ int g_ScriptReturnFlag;
  * 0x00644998 - Conversation return string buffer
  *
  * Set by setConvoRet handler, read by conversation dispatch.
- * Binary: standalone global char[256] at 0x00644998. A rumor of human.m can be
- * longer than that.
+ * Binary: standalone global char[4096] at 0x00644998. A client shows 1,023
+ * letters of an answer.
  */
 char g_ConvoReturnStr[1024];
 
