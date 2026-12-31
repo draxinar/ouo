@@ -5094,7 +5094,7 @@ GM_TargetMulti(CPlayer *player, uint8_t type, uint32_t serial, uint16_t x, uint1
 	loc.x = (int16_t)x;
 	loc.y = (int16_t)y;
 	loc.z = (int8_t)z;
-	CItem *multi = CMultiManager_Create(&g_MultiManager, multiType, &loc, 0, NULL);
+	CItem *multi = CMultiManager_MakeMulti(&g_MultiManager, multiType, &loc, 0);
 	if (multi != NULL) {
 		const char *mname = GMNameEntry_ReverseLookup(gm_multi_names, GM_MULTI_NAMES_COUNT, multiType);
 		char msg[120];
