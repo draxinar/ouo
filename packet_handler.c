@@ -9731,13 +9731,17 @@ SendOpenGump(CPlayer *player, uint32_t playerSerial, uint32_t containerSerial, u
  * If target != self AND target IsPlayer AND player is not editing AND
  * target fameLevel < 3: truncates title at last comma. Otherwise uses
  * full title.
+ *
+ * FIXED: a title without a comma, as of somebody without a skill of 25,
+ * stays whole. The binary empties it, and for an empty one it looks for the
+ * comma in front of the buffer.
  */
 void
 OpenPaperdoll(CPlayer *player, uint32_t playerSerial, CItem *target)
 {
 	CString title;
 	char buf[60];
-	int i;
+	char *comma;
 	uint8_t obuf[68];
 
 	CString_DefaultConstructor(&title);
@@ -9752,10 +9756,9 @@ OpenPaperdoll(CPlayer *player, uint32_t playerSerial, CItem *target)
 		// Truncate at last comma for low-fame players
 		strncpy(buf, CString_GetBuffer(&title), 59);
 		buf[59] = '\0';
-		i = (int)strlen(buf) - 1;
-		while (i != 0 && buf[i] != ',')
-			i--;
-		memset(buf + i, 0, 60 - i);
+		comma = strrchr(buf, ',');
+		if (comma != NULL)
+			memset(comma, 0, (size_t)(buf + sizeof(buf) - comma));
 	}
 
 	PacketManager_MakePacket_OPEN_PAPERDOLL(obuf, target->serial, buf, ((CMobile *)target)->combatByte1);
