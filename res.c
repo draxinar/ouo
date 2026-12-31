@@ -436,12 +436,16 @@ EntityMap_ForEachValidateZ(uintptr_t *first, uintptr_t *end, char cmp)
  * Corrects an entity's Z against terrain. Skips contained entities. If terrain
  * has a valid Z, drops the entity there; otherwise sends players home and
  * places loose items into the world.
+ *
+ * FIXED: an item without a home comes to rest on a chest that stands there. The
+ * binary deletes it, and all that is in it, when a house goes: a bag beside a
+ * box, or a chest above another on the next floor.
  */
 void
 CEntityMap_ValidateEntityZ(CEntityMap *this, CItem *entity)
 {
 	CLocation loc;
-	int validZ;
+	int found, validZ;
 
 	USED(this);
 
@@ -453,7 +457,13 @@ CEntityMap_ValidateEntityZ(CEntityMap *this, CItem *entity)
 
 	CLocation_SetLoc(&loc, CEntity_GetLocation(&entity->resourceEntity.entity));
 
-	if (CTerrainManager_GetValidZAtEntity(entity, &validZ, ((uint32_t (*)(CItem *))VT_FN(entity, VT_GET_HEIGHT))(entity))) {
+	found = CTerrainManager_GetValidZAtEntity(entity, &validZ, ((uint32_t (*)(CItem *))VT_FN(entity, VT_GET_HEIGHT))(entity));
+	if (!found && !VT_IsPlayer(entity) && !CItem_HasHome(entity)) {
+		validZ = CTerrainManager_GetRestZ(entity);
+		found = validZ != -128;
+	}
+
+	if (found) {
 		loc.z = (int16_t)validZ;
 		((void (*)(CItem *))VT_FN(entity, VT_HIDE))(entity);
 		((void (*)(CItem *, CLocation *))VT_FN(entity, VT_DROP_AT_FEET))(entity, &loc);

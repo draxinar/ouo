@@ -2308,16 +2308,17 @@ SurfaceInfo_IsLoose(SurfaceInfo *s)
  * Custom - CTerrainManager_GetRestZ
  *
  * Returns the height at which an entity comes to rest: the highest top of the
- * carriers that have their foot below it, or -128 without one. So it goes up on
- * a chest that reaches above it, and down where a door is in the way. The
- * ground and a flat floor count at its own height, too. A loose thing there is
- * beside it.
+ * carriers that have their foot below it. So it goes up on a chest that reaches
+ * above it, and down where a door is in the way. The ground and a flat floor
+ * count at its own height, too. A loose thing there is beside it. What lies
+ * below the ground comes up to it. Returns -128 where nothing carries goods, as
+ * at sea.
  */
 int
 CTerrainManager_GetRestZ(CItem *entity)
 {
 	int z = (int)(int16_t)CEntity_GetLocation(&entity->resourceEntity.entity)->z;
-	int restZ = -128;
+	int restZ = -128, groundZ = -128;
 	CVector list;
 	char typeTag = 0;
 	SurfaceInfo *s;
@@ -2327,11 +2328,13 @@ CTerrainManager_GetRestZ(CItem *entity)
 	Terrain_BuildCarriers(&list, entity);
 	for (s = (SurfaceInfo *)list.begin; s != (SurfaceInfo *)list.end; s++) {
 		topZ = SurfaceInfo_GetTopZ(s);
+		if (s->item == NULL)
+			groundZ = topZ;
 		if (topZ > restZ && (s->z < z || (s->z == z && (s->item == NULL || (topZ == z && !SurfaceInfo_IsLoose(s))))))
 			restZ = topZ;
 	}
 	CVector_DestructorSI(&list);
-	return restZ;
+	return restZ == -128 ? groundZ : restZ;
 }
 
 /*
