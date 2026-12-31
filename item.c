@@ -6894,6 +6894,26 @@ CItem_LetOut(CItem *item)
 }
 
 /*
+ * Custom - CItem_DeleteWithFall
+ *
+ * Deletes item, and what stands on it falls, as Script_deleteObject does. item
+ * may be a multi that is not in the world itself.
+ */
+void
+CItem_DeleteWithFall(CItem *item)
+{
+	CVector above;
+	char type = 0;
+
+	CVector_Constructor(&above, &type);
+	if (!item->resourceEntity.entity.removedFromWorld && !((int (*)(void *))VT_FN(item, VT_HAS_CONTAINER))(item))
+		CItem_GetContainerItems(item, &above);
+	((void (*)(void *))VT_FN(item, VT_DELETE))(item);
+	CBlockManager_RestoreItems(&g_SpatialGrid, &above);
+	CVector_Destructor(&above);
+}
+
+/*
  * Custom - CItem_DeleteLate
  *
  * Deletes what scripts have deleted while it was held, as Script_deleteObject
@@ -6907,9 +6927,7 @@ void
 CItem_DeleteLate(void)
 {
 	CItem *item;
-	CVector above;
 	uint32_t serial;
-	char type = 0;
 	int i, n, round;
 
 	for (round = 0; round < 0x40 && CVector_GetCount(&g_lateDeletes) > 0; round++) {
@@ -6918,14 +6936,8 @@ CItem_DeleteLate(void)
 			serial = (uint32_t)((uintptr_t *)g_lateDeletes.begin)[i];
 			((uintptr_t *)g_lateDeletes.begin)[i] = 0;
 			item = CWorld_FindBySerial(g_World, serial);
-			if (item == NULL)
-				continue;
-			CVector_Constructor(&above, &type);
-			if (!item->resourceEntity.entity.removedFromWorld && !((int (*)(void *))VT_FN(item, VT_HAS_CONTAINER))(item))
-				CItem_GetContainerItems(item, &above);
-			((void (*)(void *))VT_FN(item, VT_DELETE))(item);
-			CBlockManager_RestoreItems(&g_SpatialGrid, &above);
-			CVector_Destructor(&above);
+			if (item != NULL)
+				CItem_DeleteWithFall(item);
 		}
 		CVector_Erase(&g_lateDeletes, g_lateDeletes.begin, (uintptr_t *)g_lateDeletes.begin + n);
 	}

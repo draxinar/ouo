@@ -857,7 +857,7 @@ GM_TargetRemove(CPlayer *player, uint8_t type, uint32_t serial, uint16_t x, uint
 	}
 	char msg[80];
 	snprintf(msg, sizeof(msg), "Removed 0x%08X", serial);
-	((void (*)(void *))VT_FN(target, VT_DELETE))(target);
+	CItem_DeleteWithFall(target);
 	CPlayer_SystemMessage(player, msg);
 }
 
@@ -4335,7 +4335,7 @@ GM_TargetMRemove(CPlayer *player, uint8_t type, uint32_t serial, uint16_t x, uin
 	} else {
 		char msg[80];
 		snprintf(msg, sizeof(msg), "Removed 0x%08X", serial);
-		((void (*)(void *))VT_FN(target, VT_DELETE))(target);
+		CItem_DeleteWithFall(target);
 		CPlayer_SystemMessage(player, msg);
 	}
 
