@@ -1151,7 +1151,10 @@ CEditorObj_GetGMCallStatus(CEditorObj *this)
  * FIXED: a chest holds things up as a surface does, since the goods of a table
  * come to rest on one. The walk goes up to the highest top it has met. The
  * binary takes the top of the last thing, so a flat one ends the walk below
- * what stands on another beside it.
+ * what stands on another beside it. And the walk ends at a floor above, and
+ * passes over what stands on something beside the pile. The binary takes all of
+ * it: whoever takes the lowest of a pile up to the ceiling brings down the goods
+ * on the floor above.
  */
 static void
 CItem_CollectSurfaceItems(CItem *this, CVector *outList)
@@ -1159,7 +1162,8 @@ CItem_CollectSurfaceItems(CItem *this, CVector *outList)
 	CVector localVec;
 	char typeFlag;
 	CLocation loc;
-	int maxZ;
+	int maxZ, end;
+	char held[512] = { 0 };
 	uintptr_t *iter;
 
 	typeFlag = 0;
@@ -1178,6 +1182,7 @@ CItem_CollectSurfaceItems(CItem *this, CVector *outList)
 	if (!CItem_HoldsUp(this))
 		goto cleanup;
 
+	end = CTerrainManager_GetPileEnd(this, maxZ, held);
 	CBlockManager_GetItemsAtLocationXYZ(&g_SpatialGrid, &localVec, &loc);
 
 	Vector_SortByZ(localVec.begin, localVec.end, localVec.type);
@@ -1188,10 +1193,16 @@ CItem_CollectSurfaceItems(CItem *this, CVector *outList)
 		int16_t foundZ = found->resourceEntity.entity.location.z;
 		int topZ;
 
-		if ((int)foundZ > maxZ)
+		if ((int)foundZ > maxZ || (int)foundZ >= end)
 			break;
 
 		topZ = (int)foundZ + ((int (*)(void *))VT_FN(found, VT_GET_SURFACE_H))(found);
+		if (held[foundZ + 128]) {
+			if (CItem_HoldsUp(found))
+				held[topZ + 128] = 1;
+			iter++;
+			continue;
+		}
 		if (topZ > maxZ)
 			maxZ = topZ;
 

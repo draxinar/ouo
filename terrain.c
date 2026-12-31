@@ -2335,6 +2335,39 @@ CTerrainManager_GetRestZ(CItem *entity)
 }
 
 /*
+ * Custom - CTerrainManager_GetPileEnd
+ *
+ * Returns the height of the floor above a thing with its top at topZ, where the
+ * pile on it ends, or 128 without one. Sets held[z + 128] for each height z at
+ * which a loose thing beside the pile carries goods. held has 512 bytes.
+ */
+int
+CTerrainManager_GetPileEnd(CItem *thing, int topZ, char *held)
+{
+	int end = 128;
+	CVector list;
+	char typeTag = 0;
+	SurfaceInfo *s;
+
+	CVector_Constructor(&list, &typeTag);
+	Terrain_BuildCarriers(&list, thing);
+	for (s = (SurfaceInfo *)list.begin; s != (SurfaceInfo *)list.end; s++) {
+		int carryZ = SurfaceInfo_GetTopZ(s);
+
+		if (s->item == thing || carryZ < topZ)
+			continue;
+		if (SurfaceInfo_IsLoose(s)) {
+			if (s->z < topZ)
+				held[carryZ + 128] = 1;
+		} else if (carryZ < end) {
+			end = carryZ;
+		}
+	}
+	CVector_DestructorSI(&list);
+	return end;
+}
+
+/*
  * 0x0061BB98 - direction corner lookup table
  *
  * Four {dx, dy} rows indexed by dir/2, laid out as the binary lays them

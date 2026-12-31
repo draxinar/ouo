@@ -267,5 +267,6 @@ void MapFileManager_WriteBlock(int offset, void *data, int length); // 0x004DE4F
 void MapFileManager_FlushBlock(int offset); // 0x004DE501
 int LOS_GetHeight(CItem *ent);
 int CTerrainManager_GetRestZ(CItem *entity);
+int CTerrainManager_GetPileEnd(CItem *thing, int topZ, char *held);
 
 #endif /* TERRAIN_H_ */
