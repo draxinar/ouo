@@ -72,6 +72,7 @@ static void CollectMovementVisibilityExclude(
 static void StaticInit_LoginScriptList(void); // 0x0045A733
 static int CItem_GetMurderCount(CItem *entity); // 0x0048FFAA
 static void startInTown(CPlayer *this, CLocation *loc);
+static const char *laterTitle(int skill);
 
 // 0x00647CD8
 CPlayerList g_PlayerList;
@@ -2407,6 +2408,10 @@ CPlayer_SetBodyTypeAndRefresh(CPlayer *this, uint16_t bodyType)
  *
  * Builds the paperdoll title string, dispatching on role (GM,
  * counselor, murderer, or normal) and on human vs non-human body.
+ *
+ * MODIFIED: laterTitle names ten skills as Origin did in 1999. Three of them,
+ * Meditation, Stealth and Remove Trap, are later than the demo, whose default
+ * is "NO TITLE".
  */
 void
 CPlayer_PaperdollTitle_VT(CPlayer *this, CString *title)
@@ -2526,6 +2531,11 @@ CPlayer_PaperdollTitle_VT(CPlayer *this, CString *title)
 	default:
 		CString_AppendCStr(title, ", Grandmaster ");
 		break;
+	}
+
+	if (laterTitle(bestSkill) != NULL) {
+		CString_AppendCStr(title, laterTitle(bestSkill));
+		return;
 	}
 
 	switch (bestSkill) {
@@ -6933,4 +6943,38 @@ startInTown(CPlayer *this, CLocation *loc)
 			break;
 	}
 	CLocation_Set(loc, town->x, town->y, town->z);
+}
+
+/*
+ * Custom - laterTitle
+ *
+ * Returns the title that Origin's patch notes of February 24, 1999 give a
+ * skill, or NULL if it keeps that of the demo. The notes also name Hiding and
+ * Lockpicking, whose title is the same in the demo.
+ */
+static const char *
+laterTitle(int skill)
+{
+	switch (skill) {
+	case 12:
+		return "Cartographer";
+	case 14:
+		return "Scout";
+	case 19:
+		return "Detective";
+	case 20:
+		return "Shepherd";
+	case 23:
+		return "Scribe";
+	case 28:
+	case 33:
+		return "Pickpocket";
+	case 46:
+		return "Stoic";
+	case 47:
+	case 48:
+		return "Rogue";
+	default:
+		return NULL;
+	}
 }
