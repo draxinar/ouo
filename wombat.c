@@ -235,6 +235,10 @@ AnimSequence g_AnimSequence; /* 0x00698840 */
  * never writes. Both are harmless on the Windows stack and both are
  * undefined behaviour: the trailing-byte tests are guarded with a length
  * check, and the allocator slot is zeroed. Nothing reads that byte back.
+ *
+ * FIXED: each line counts once. The binary asks for the end of the file
+ * before it reads, so an empty word follows the last line, and a script with
+ * a word more than the file gets that one.
  */
 int
 CScriptStringDB_Load(CScriptStringDB *db, const char *path)
@@ -252,9 +256,7 @@ CScriptStringDB_Load(CScriptStringDB *db, const char *path)
 	CSdbStrVector_Init(db);
 	allocByte = 0;
 
-	while (!feof_ServerSide(f)) {
-		fgets_ServerSide(line, 0x400, f);
-
+	while (fgets_ServerSide(line, sizeof(line), f) != NULL) {
 		len = strlen(line);
 		if (len > 0 && line[len - 1] == '\n')
 			line[len - 1] = '\0';
