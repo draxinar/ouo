@@ -2266,6 +2266,43 @@ SendVerOk(uint32_t value, void *unused, CItem *target)
 }
 
 /*
+ * Custom - CTerrainManager_GetRestZ
+ *
+ * Returns the height at which an entity comes to rest on what stands below
+ * it, be that a surface or not: the top of a chest. An entity in the midst
+ * of something, or with nothing below, rests where it is.
+ */
+int
+CTerrainManager_GetRestZ(CItem *entity)
+{
+	CLocation loc;
+	CVector list;
+	char typeTag = 0;
+	SurfaceInfo *s;
+	int savedIgnore;
+	int z, topZ, restZ;
+
+	CLocation_SetLoc(&loc, &entity->resourceEntity.entity.location);
+	z = (int)(int16_t)loc.z;
+	restZ = -128;
+
+	savedIgnore = g_IgnoreMobiles;
+	g_IgnoreMobiles = 1;
+	CVector_Constructor(&list, &typeTag);
+	Terrain_BuildSurfaceList(&list, loc, 0, NULL, 0);
+	g_IgnoreMobiles = savedIgnore;
+
+	for (s = (SurfaceInfo *)list.begin; s != (SurfaceInfo *)list.end; s++) {
+		topZ = SurfaceInfo_GetTopZ(s);
+		if (s->z < z && topZ > restZ)
+			restZ = topZ;
+	}
+
+	CVector_DestructorSI(&list);
+	return restZ == -128 || restZ > z ? z : restZ;
+}
+
+/*
  * 0x0061BB98 - direction corner lookup table
  *
  * Four {dx, dy} rows indexed by dir/2, laid out as the binary lays them

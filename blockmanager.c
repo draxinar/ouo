@@ -585,6 +585,10 @@ CBlockManager_GetItemsAtLocation(CBlockManager *this, CVector *list, CLocation *
  * resolves a new Z via the terrain manager the whole group is shifted by
  * the same delta; otherwise each player is sent home and each item is
  * replaced via CItem_PlaceInWorld.
+ *
+ * FIXED: an item without a home comes to rest on what stands there. The binary
+ * deletes it, and all that is in it, when somebody takes away a table that
+ * stands over a chest.
  */
 int
 CBlockManager_RestoreItems(CBlockManager *this, CVector *list)
@@ -631,22 +635,26 @@ CBlockManager_RestoreItems(CBlockManager *this, CVector *list)
 				zDelta = outZ - origZ;
 			} else {
 				validHeight = 0;
+				zDelta = CTerrainManager_GetRestZ(entity) - origZ;
 			}
 		}
 
-		if (validHeight) {
+		// FIXED: only what has a home goes there.
+		// Ultima Online Patch Notes for 02/24/1999
+		// "A problem with putting tables over chests causing
+		// items to disappear was corrected. As a result, you
+		// can now freely stack chests and crates."
+		if (validHeight || !(VT_IsPlayer(entity) || CItem_HasHome(entity))) {
 			if (zDelta != 0) {
 				CLocation_SetLoc(&localLoc, CEntity_GetLocation(&entity->resourceEntity.entity));
 				localLoc.z = (int16_t)((int16_t)localLoc.z + (int16_t)zDelta);
 				((void (*)(void *))VT_FN(entity, VT_HIDE))(entity);
 				((void (*)(void *, CLocation *))VT_FN(entity, VT_DROP_AT_FEET))(entity, &localLoc);
 			}
+		} else if (VT_IsPlayer(entity)) {
+			CPlayer_ReturnToHome((CPlayer *)entity);
 		} else {
-			if (VT_IsPlayer(entity)) {
-				CPlayer_ReturnToHome((CPlayer *)entity);
-			} else {
-				CItem_PlaceInWorld(entity, 1);
-			}
+			CItem_PlaceInWorld(entity, 1);
 		}
 	}
 
