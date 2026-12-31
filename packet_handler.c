@@ -1803,10 +1803,10 @@ BroadcastToRangeWithLOS(uint8_t *buf, CLocation *loc, int maxCount, int range)
  * later append two hue words (104 bytes).
  *
  * MODIFIED: starts the character in the city of the index byte, which the
- * binary reads and ignores. The account check and the five-character-per-
- * account limit are custom. The fixed name and password fields are copied
- * into terminated buffers before use, since the packet fields carry no
- * guaranteed terminator.
+ * binary reads and ignores. The account check, the five-character-per-
+ * account limit and the refusal of a blank name are custom. The fixed name
+ * and password fields are copied into terminated buffers before use, since
+ * the packet fields carry no guaranteed terminator.
  *
  * FIXED: a connection keeps the character it plays. The binary gives it
  * the new one, and the first goes on pointing at the connection after it
@@ -1881,6 +1881,15 @@ HandlePacket_LOGIN(CUserSock *this, uint8_t *buf)
 	characterNameBuf[sizeof(characterNameBuf) - 1] = '\0';
 	memcpy(characterPasswordBuf, characterPassword, sizeof(characterPasswordBuf) - 1);
 	characterPasswordBuf[sizeof(characterPasswordBuf) - 1] = '\0';
+
+	// Custom: the client shows the slot of a nameless character as free.
+	if (strspn(characterNameBuf, " \t\r\n\v\f") == strlen(characterNameBuf)) {
+		Log_Game(this->addr, "'%s' character create rejected (no name)", this->account->login);
+		PacketManager_MakePacket_LOGIN_REJECT(&obuf[0], 0x00);
+		Socket_Copy_To_CSocketBuffer(&this->socket, &obuf[0], -1);
+		return;
+	}
+
 	GetByte(buf, &off, &genre);
 	GetByte(buf, &off, &strength);
 	GetByte(buf, &off, &dexterity);
