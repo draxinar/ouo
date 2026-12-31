@@ -154,7 +154,7 @@ __extension__ typedef struct CUserSock CUserSock;
 __extension__ typedef struct CVector CVector;
 __extension__ typedef struct SeqLocNode SeqLocNode;
 __extension__ typedef struct StdPtrList StdPtrList;
-extern const char *g_ReputationTitles[6][5]; // 0x006173B0
+extern const char *g_ReputationTitles[11][5]; // 0x006173B0
 extern char g_PlayerSpeakBuf[256]; // 0x006459B8
 extern StdPtrList g_loginScriptList; // 0x00645B30
 extern CPlayerList g_PlayerList; // 0x00647CD8

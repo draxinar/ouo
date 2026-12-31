@@ -132,10 +132,10 @@ static CItem *g_DoMoveEntity;
  * 0x006173B0 - reputation title lookup table
  *
  * Indexed as g_ReputationTitles[5 - karmaLevel][fameLevel].
- * karmaLevel 0-5 (from CMobile_GetKarmaLevel), fameLevel 0-4
+ * karmaLevel -5 to 5 (from CMobile_GetKarmaLevel), fameLevel 0 to 4
  * (from CMobile_GetFameLevel). NULL entries produce no title prefix.
  */
-const char *g_ReputationTitles[6][5] = {
+const char *g_ReputationTitles[11][5] = {
 	// karma 5 (row 0 = 5 - 5)
 	{ "Trustworthy", "Estimable", "Great", "Glorious", "Glorious" },
 	// karma 4 (row 1 = 5 - 4)
@@ -148,6 +148,16 @@ const char *g_ReputationTitles[6][5] = {
 	{ NULL, "Upstanding", "Reputable", "Distinguished", "Distinguished" },
 	// karma 0 (row 5 = 5 - 0)
 	{ NULL, NULL, "Notable", "Renowned", "" },
+	// karma -1 (row 6 = 5 + 1)
+	{ NULL, "Disreputable", "Notorious", "Infamous", "Dishonored" },
+	// karma -2 (row 7 = 5 + 2)
+	{ "Unsavory", "Dishonorable", "Ignoble", "Sinister", "Sinister" },
+	// karma -3 (row 8 = 5 + 3)
+	{ "Scoundrel", "Malicious", "Vile", "Villainous", "Dark" },
+	// karma -4 (row 9 = 5 + 4)
+	{ "Despicable", "Dastardly", "Wicked", "Evil", "Evil" },
+	// karma -5 (row 10 = 5 + 5)
+	{ "Outcast", "Wretched", "Nefarious", "Dread", "Dread" },
 };
 
 /*
