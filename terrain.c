@@ -2266,40 +2266,72 @@ SendVerOk(uint32_t value, void *unused, CItem *target)
 }
 
 /*
+ * Custom - Terrain_BuildCarriers
+ *
+ * Fills list with what can carry goods at the place of an entity: the ground,
+ * surfaces and chests.
+ */
+static void
+Terrain_BuildCarriers(CVector *list, CItem *entity)
+{
+	CLocation loc;
+	CVector all;
+	char typeTag = 0;
+	SurfaceInfo *s;
+	int savedIgnore = g_IgnoreMobiles;
+
+	CLocation_SetLoc(&loc, &entity->resourceEntity.entity.location);
+	CVector_Constructor(&all, &typeTag);
+	g_IgnoreMobiles = 1;
+	Terrain_BuildSurfaceList(&all, loc, 0, NULL, 0);
+	g_IgnoreMobiles = savedIgnore;
+	for (s = (SurfaceInfo *)all.begin; s != (SurfaceInfo *)all.end; s++) {
+		if ((s->flags & (TF_SURFACE | TF_BRIDGE)) != 0 || (s->item != NULL && CItem_HoldsUp(s->item)))
+			CVector_PushBackSI(list, s);
+	}
+	CVector_DestructorSI(&all);
+}
+
+/*
+ * Custom - SurfaceInfo_IsLoose
+ *
+ * Reports whether s is a thing of its own, and no part of the map or of a
+ * house or ship.
+ */
+static int
+SurfaceInfo_IsLoose(SurfaceInfo *s)
+{
+	return s->item != NULL && VT_IsDynamic(s->item) && !((int (*)(void *))VT_FN(s->item, VT_IS_IN_WORLD))(s->item);
+}
+
+/*
  * Custom - CTerrainManager_GetRestZ
  *
- * Returns the height at which an entity comes to rest on what stands below
- * it, be that a surface or not: the top of a chest. An entity in the midst
- * of something, or with nothing below, rests where it is.
+ * Returns the height at which an entity comes to rest: the highest top of the
+ * carriers that have their foot below it, or -128 without one. So it goes up on
+ * a chest that reaches above it, and down where a door is in the way. The
+ * ground and a flat floor count at its own height, too. A loose thing there is
+ * beside it.
  */
 int
 CTerrainManager_GetRestZ(CItem *entity)
 {
-	CLocation loc;
+	int z = (int)(int16_t)CEntity_GetLocation(&entity->resourceEntity.entity)->z;
+	int restZ = -128;
 	CVector list;
 	char typeTag = 0;
 	SurfaceInfo *s;
-	int savedIgnore;
-	int z, topZ, restZ;
+	int topZ;
 
-	CLocation_SetLoc(&loc, &entity->resourceEntity.entity.location);
-	z = (int)(int16_t)loc.z;
-	restZ = -128;
-
-	savedIgnore = g_IgnoreMobiles;
-	g_IgnoreMobiles = 1;
 	CVector_Constructor(&list, &typeTag);
-	Terrain_BuildSurfaceList(&list, loc, 0, NULL, 0);
-	g_IgnoreMobiles = savedIgnore;
-
+	Terrain_BuildCarriers(&list, entity);
 	for (s = (SurfaceInfo *)list.begin; s != (SurfaceInfo *)list.end; s++) {
 		topZ = SurfaceInfo_GetTopZ(s);
-		if (s->z < z && topZ > restZ)
+		if (topZ > restZ && (s->z < z || (s->z == z && (s->item == NULL || (topZ == z && !SurfaceInfo_IsLoose(s))))))
 			restZ = topZ;
 	}
-
 	CVector_DestructorSI(&list);
-	return restZ == -128 || restZ > z ? z : restZ;
+	return restZ;
 }
 
 /*

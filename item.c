@@ -1147,6 +1147,11 @@ CEditorObj_GetGMCallStatus(CEditorObj *this)
  * Walks the spatial grid at (entity X, entity Y, z + surfaceHeight) and
  * appends each not-in-world item above the surface to outList, skipping
  * self and duplicates. Inner helper for GetContainerItems.
+ *
+ * FIXED: a chest holds things up as a surface does, since the goods of a table
+ * come to rest on one. The walk goes up to the highest top it has met. The
+ * binary takes the top of the last thing, so a flat one ends the walk below
+ * what stands on another beside it.
  */
 static void
 CItem_CollectSurfaceItems(CItem *this, CVector *outList)
@@ -1170,7 +1175,7 @@ CItem_CollectSurfaceItems(CItem *this, CVector *outList)
 	if (!CBlockManager_IsValidCoord(&g_SpatialGrid, (int16_t)loc.x, (int16_t)loc.y))
 		goto cleanup;
 
-	if (!(((int (*)(void *))VT_FN(this, VT_GET_FLAGS))(this) & 0x200))
+	if (!CItem_HoldsUp(this))
 		goto cleanup;
 
 	CBlockManager_GetItemsAtLocationXYZ(&g_SpatialGrid, &localVec, &loc);
@@ -1181,11 +1186,14 @@ CItem_CollectSurfaceItems(CItem *this, CVector *outList)
 	while (iter != (uintptr_t *)localVec.end) {
 		CItem *found = (CItem *)*iter;
 		int16_t foundZ = found->resourceEntity.entity.location.z;
+		int topZ;
 
 		if ((int)foundZ > maxZ)
 			break;
 
-		maxZ = (int)foundZ + ((int (*)(void *))VT_FN(found, VT_GET_SURFACE_H))(found);
+		topZ = (int)foundZ + ((int (*)(void *))VT_FN(found, VT_GET_SURFACE_H))(found);
+		if (topZ > maxZ)
+			maxZ = topZ;
 
 		if (Vector_Find(outList->begin, outList->end, iter) != outList->end) {
 			iter++;
@@ -6951,4 +6959,18 @@ CItem_TakeOff(CItem *item, CItem *mob)
 		((void (*)(void *))VT_FN(item, VT_HIDE))(item);
 	g_takeOffs = off.outer;
 	return off.done;
+}
+
+/*
+ * Custom - CItem_HoldsUp
+ *
+ * Reports whether goods stand on item: a surface, or a container that is not
+ * flat.
+ */
+int
+CItem_HoldsUp(CItem *item)
+{
+	int flags = ((int (*)(void *))VT_FN(item, VT_GET_FLAGS))(item);
+
+	return (flags & TF_SURFACE) != 0 || ((flags & TF_CONTAINER) != 0 && ((int (*)(void *))VT_FN(item, VT_GET_HEIGHT))(item) > 0);
 }

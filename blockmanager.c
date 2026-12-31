@@ -635,7 +635,9 @@ CBlockManager_RestoreItems(CBlockManager *this, CVector *list)
 				zDelta = outZ - origZ;
 			} else {
 				validHeight = 0;
-				zDelta = CTerrainManager_GetRestZ(entity) - origZ;
+				outZ = CTerrainManager_GetRestZ(entity);
+				if (outZ != -128)
+					zDelta = outZ - origZ;
 			}
 		}
 
