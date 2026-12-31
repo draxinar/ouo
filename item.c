@@ -537,6 +537,9 @@ CItem_HasMultiDeleteTag(CItem *item)
  * decay event so the hint is recorded, then keep the binary-faithful
  * "carried items do not accumulate decay" behavior. See
  * Hint_WakeCarriedMagic.
+ *
+ * FIXED: what stands on an item falls when it decays, as when somebody takes
+ * it. In the binary it stays in the air.
  */
 void
 CItem_DecayTick(CItem *item)
@@ -546,6 +549,8 @@ CItem_DecayTick(CItem *item)
 	int newDecay;
 	uint32_t serial;
 	int eventResult;
+	CVector above;
+	char typeFlag = 0;
 
 	etype = CItem_ClassifyEntityByVtable(item);
 
@@ -650,7 +655,11 @@ CItem_DecayTick(CItem *item)
 	newDecay = (int)item->decayCount + increment;
 
 	if (newDecay >= (int)CItem_GetGlobalDecayMax(item)) {
+		CVector_Constructor(&above, &typeFlag);
+		CItem_GetContainerItems(item, &above);
 		CItem_PlaceInWorld(item, 0);
+		CBlockManager_RestoreItems(&g_SpatialGrid, &above);
+		CVector_Destructor(&above);
 	} else {
 		item->decayCount = (uint8_t)newDecay;
 	}
