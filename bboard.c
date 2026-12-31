@@ -627,6 +627,10 @@ CBulletinBoard_PostMessage(CBulletinBoard *bb, CPlayer *player, CItem *replyTo, 
  * 0x004320EE - CBulletinBoard::FindByMsgId
  *
  * Returns 1 if any post on bb has msgId equal to serial.
+ *
+ * FIXED: only an answer counts that hangs under what it answers. One that is a
+ * notice of its own by now goes its own way, and in the binary RemovePost does
+ * not let the other go before it.
  */
 static int
 CBulletinBoard_FindByMsgId(CBulletinBoard *bb, uint32_t serial)
@@ -634,7 +638,7 @@ CBulletinBoard_FindByMsgId(CBulletinBoard *bb, uint32_t serial)
 	CItem *item;
 
 	for (item = bb->container.contents; item != NULL; item = item->spatialNext) {
-		if (CBulletinBoard_GetMsgId(item) == serial)
+		if (CBulletinBoard_GetMsgId(item) == serial && CBulletinBoard_FindNotice(item) != NULL)
 			return 1;
 	}
 	return 0;
